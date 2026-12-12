@@ -10,7 +10,9 @@ listed here.
   references in docs, READMEs, code comments and scripts must reach an existing
   file and heading (GitHub slug rules), and a `FILE.md, "Section title"`
   reference must name a title that is in that file. It found one reference cut
-  by a line wrap in the QoS driver comment, fixed.
+  by a line wrap in the QoS driver comment, fixed. The test fixture
+  `driver.c`, which cannot carry an SPDX header (the test expects its line
+  numbers), is annotated in `REUSE.toml`.
 - Releases: confd v1.22.0. The web UI gains the time zone setting
   (`POSIX_TZ_STRING`, Config > Services) beside the NTP server, applied at once
   through `apply.sh tz`. The asset hashes in src/release-sha256.txt are the
