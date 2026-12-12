@@ -5,6 +5,15 @@ listed here.
 
 ## Unreleased
 
+- `network.sh` no longer turns off a management VLAN the switch driver has
+  suspended. Any later `network.sh addr` or `vlan` (so `apply.sh network`, the
+  management address trial and its revert) saw the held VID in
+  `service_vids`, refused it and wrote 0 to `odi_switch.mgmt_vlan`, which
+  dropped the VID the driver was keeping for when the OLT lets go, and made
+  `vlan-status` say off instead of suspended. A VID the parameter already holds
+  is now left alone (the address of the device still follows `MGMT_VLAN_ADDR`);
+  a VID the parameter does not hold is refused as before. Test:
+  `network_vlan_test.sh`. Refs #457.
 - The management VLAN (`MGMT_VLAN`) can no longer take a VLAN the OLT uses
   for a service. A stick lost its internet service when `MGMT_VLAN=2` was set
   on a line whose OLT adds VLAN 2 to the untagged frames: the management

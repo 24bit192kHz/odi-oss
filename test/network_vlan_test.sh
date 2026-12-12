@@ -249,6 +249,7 @@ run vlan > /dev/null
 t "2 is not 20: allowed" "2 192.168.40.2/30" "$(dev)"
 : > "$T/svc"
 echo "2" > "$T/svc"
+echo 0 > "$T/param"
 keys 2 192.168.40.2/30
 out=$(run vlan -n)
 t "dry run says the same" "1" "$(echo "$out" | grep -c 'MGMT_VLAN off: MGMT_VLAN=2: VLAN 2 is used by the OLT')"
@@ -274,6 +275,41 @@ t "status, on" "network: management VLAN 4000 on (mgmt 4000 192.168.40.2/30)" "$
 echo 4000 > "$T/clash"
 t "status, suspended" "network: management VLAN 4000 suspended: VLAN 4000 is used by the OLT for a service; MGMT_VLAN stays set and the VLAN comes back when the OLT stops using it" "$(run vlan-status)"
 t "status changes nothing" "0" "$(changes)"
+: > "$T/clash"
+
+# 15. A suspended VLAN survives the scripts that run network.sh again (addr,
+#     vlan, the management address trial and its revert): the VID is in
+#     service_vids and in the parameter, so the parameter stays, the VLAN
+#     comes back when the OLT lets go, and vlan-status says suspended.
+: > "$T/svc"; : > "$T/clash"
+rm -rf "$T/sys/mgmt"
+keys 4000 192.168.40.2/30
+echo 0 > "$T/param"
+run vlan > /dev/null
+echo 4000 > "$T/svc"; echo 4000 > "$T/clash"
+for m in vlan addr; do
+	out=$(run $m)
+	t "suspended, $m: the parameter keeps the VID" "4000" "$(param)"
+	t "suspended, $m: the device stays" "4000 192.168.40.2/30" "$(dev)"
+	t "suspended, $m: no refusal line" "0" "$(echo "$out" | grep -c 'MGMT_VLAN off')"
+	t "suspended, $m: never wrote the parameter" "0" "$(grep -c 'switch 0' "$T/iplog")"
+	t "suspended, $m: status says suspended" "1" "$(run vlan-status | grep -c 'management VLAN 4000 suspended')"
+done
+# A new address while suspended still reaches the device.
+keys 4000 192.168.41.2/30
+run vlan > /dev/null
+t "suspended, new address: the device takes it" "4000 192.168.41.2/30" "$(dev)"
+t "suspended, new address: the parameter keeps the VID" "4000" "$(param)"
+# Another VID in the list while the parameter holds a different one is still refused.
+keys 4001 192.168.41.2/30
+echo "4001" > "$T/svc"
+run vlan > /dev/null
+t "a different VID in the list: refused as before" "none 0" "$(dev) $(param)"
+# The OLT lets go: the next run with the list empty is a plain on.
+: > "$T/svc"; : > "$T/clash"
+keys 4000 192.168.40.2/30
+run vlan > /dev/null
+t "released: on again" "4000 192.168.40.2/30 4000" "$(dev) $(param)"
 : > "$T/clash"
 
 echo "$pass passed, $fail failed"

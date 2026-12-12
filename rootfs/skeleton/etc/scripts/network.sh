@@ -615,6 +615,7 @@ VLAN_PARENT=${VLAN_PARENT:-eth0.2}
 VLAN_PARAM=${VLAN_PARAM:-/sys/module/odi_switch/parameters/mgmt_vlan}
 VLAN_SVC=${VLAN_SVC:-/sys/module/odi_switch/parameters/service_vids}
 VLAN_CLASH=${VLAN_CLASH:-/sys/module/odi_switch/parameters/mgmt_vlan_clash}
+VLAN_HELD=
 
 # odi_val KEY: one odi-only key of odi.conf, the first line wins.
 odi_val() { sed -n "s/^$1=//p" "$ODI_CONF" 2>/dev/null | head -n 1 | tr -d ' \t'; }
@@ -663,7 +664,10 @@ vlan_service() {
 }
 
 # vlan_parse VID ADDR: sets VLAN_VID, VLAN_IP and VLAN_LEN, or returns 1 with
-# VLAN_WHY.
+# VLAN_WHY. A VID the switch already holds (VLAN_HELD, set by mgmt_vlan from
+# odi_switch.mgmt_vlan) is not refused for being in the service list: the
+# driver suspended it, and turning the parameter off here would drop the VID
+# the driver is keeping for when the OLT lets go of it.
 vlan_parse() {
 	VLAN_WHY=''
 	case $1 in
@@ -674,7 +678,7 @@ vlan_parse() {
 		VLAN_WHY="MGMT_VLAN=$1 is not a VLAN id 2 to 4094"
 		return 1
 	fi
-	if vlan_service "$1"; then
+	if [ "$VLAN_HELD" != "$1" ] && vlan_service "$1"; then
 		VLAN_WHY="MGMT_VLAN=$1: VLAN $1 is used by the OLT for a service"
 		return 1
 	fi
@@ -757,6 +761,7 @@ vlan_status() {
 mgmt_vlan() {
 	_vv=$(odi_val MGMT_VLAN)
 	VLAN_VID=0
+	VLAN_HELD=$(cat "$VLAN_PARAM" 2>/dev/null)
 	if [ -n "$_vv" ] && [ "$_vv" != 0 ]; then
 		if [ -f "$SAFE_FLAG" ]; then
 			echo "network: safe-mode boot, MGMT_VLAN not applied"
