@@ -19,7 +19,9 @@ Run by `make lint`, from the repository root. Reads every tracked file
      An anchor cut by a line wrap (it ends in a hyphen) is reported.
   3. `FILE.md, "Section title"`: the title must occur in FILE.md, as a
      heading, a bold lead-in or plain text (whitespace and case ignored).
-     The reference may wrap over lines and comment leaders.
+     The reference may wrap over lines and comment leaders. Outside *.md
+     only comment lines (and Python docstrings) count, so a shell argument
+     like `cp README.md "$T/"` is not a title.
   4. With --paths only, advisory and never fatal: a repo path named in
      markdown prose that is not tracked. Too many generated and relative
      names for a gate, so it is a way to look, not a rule.
@@ -116,6 +118,11 @@ REF = re.compile(
 TITLE = re.compile(
     r"((?:[\w.+-]+/)*[A-Z][\w+-]*\.md)`?,? (?:section |under |in )?\(?"
     r"[“\"]([^\"”]{3,80})[”\"]")
+# A comment line: a shell, Python or config `#`, a C `//`, `/*`, `*` (a
+# continuation, but not a case pattern `*)`) or `*/`, a `;` or `--` line, and
+# a `@#` comment inside a make recipe. Text inside a Python triple-quoted
+# string is prose too.
+COMMENT = re.compile(r"^\s*(?:@#+|#+|//+|/\*+|\*(?=\s|$)|\*/|;+|--)\s?")
 LINK = re.compile(r"\]\(\s*<?([^)\s>]*)>?(?:\s+[^)]*)?\)")
 LINKDEF = re.compile(r"^\s{0,3}\[[^\]]+\]:\s*<?(\S+?)>?(?:\s|$)")
 PROSE_PATH = re.compile(
@@ -255,27 +262,46 @@ def main(argv):
                     elif a not in slugs[tf]:
                         report(f, n, "%s#%s: no such heading anchor in %s"
                                % (name, a, tf))
-        # titles may wrap: collapse newlines and comment leaders first
-        # (the name may end its line, so the next character may be a newline)
-        if re.search(r"\.md`?,?\s", body):
-            joined = re.sub(r"\n[ \t]*(?:[#*/;]+ ?|//)?[ \t]*", " ", body)
+        # titles may wrap: join the text of the lines, and keep where each
+        # line starts so a report names the line of the file name. A *.md
+        # file is prose, all of it; anywhere else only a comment line is, so
+        # a shell argument like cp README.md "$T/" is not a title.
+        segs = []
+        triple = False
+        for n, line in enumerate(body.split("\n"), 1):
             if f.endswith(".md"):
-                joined = re.sub(r"\n[ \t]*", " ", body)
-            for m in TITLE.finditer(joined):
-                name, title = m.group(1), m.group(2)
-                tf = resolve_md(f, name)
-                if tf is None:
+                segs.append((n, line.strip()))
+                continue
+            if f.endswith(".py"):
+                opens = len(re.findall(r'\"\"\"|\'\'\'', line)) % 2
+                if triple or opens:
+                    segs.append((n, line.strip()))
+                    triple ^= bool(opens)
                     continue
-                want = norm_space(re.sub(r"[`*]", "", title)).rstrip(".,")
-                if want not in flat(tf):
-                    # the line of the same occurrence of the file name
-                    k = joined.count(name, 0, m.start(1))
-                    pos = -1
-                    for _ in range(k + 1):
-                        pos = body.find(name, pos + 1)
-                    n = body.count("\n", 0, max(pos, 0)) + 1
-                    report(f, n, '%s "%s": the title is not in that file'
-                           % (name, title))
+            c = COMMENT.match(line)
+            if c:
+                segs.append((n, line[c.end():].strip()))
+        joined, starts, last = "", [], None
+        for n, text in segs:
+            # a gap between comment blocks must not join a name to a title
+            joined += (" " if last in (None, n - 1) else " \0 ")
+            starts.append((len(joined), n))
+            joined += text
+            last = n
+        has_md = re.search(r"\.md`?,?(?:\s|$)", joined)
+        for m in (TITLE.finditer(joined) if has_md else ()):
+            name, title = m.group(1), m.group(2)
+            tf = resolve_md(f, name)
+            if tf is None:
+                continue
+            want = norm_space(re.sub(r"[`*]", "", title)).rstrip(".,")
+            if want not in flat(tf):
+                n = 1
+                for off, ln in starts:
+                    if off <= m.start(1):
+                        n = ln
+                report(f, n, '%s "%s": the title is not in that file'
+                       % (name, title))
         # 4. advisory prose paths
         if want_paths and f.endswith(".md"):
             for n, line, code in mdlines[f]:

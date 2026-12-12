@@ -45,6 +45,7 @@ expect 'README.md:21: GUIDE.md "A section that was removed"' "title that is not 
 expect "driver.c:2: docs/GUIDE.md#gone" "comment reference, unknown anchor"
 expect "driver.c:2: docs/GUIDE.md#setup-: anchor cut by a line wrap" "anchor cut by a wrap"
 expect 'driver.c:3: docs/GUIDE.md "Not a title"' "comment reference, title"
+expect 'script.sh:7: GUIDE.md "A comment title that is gone"' "title in a comment line of a script"
 expect 'wrap.c:1: docs/GUIDE.md "A wrapped title that is gone"' "title after a name that ends its line"
 
 refuse "README.md:4:" "good links (heading, duplicate -1, code in heading, same file)"
@@ -53,12 +54,14 @@ refuse "README.md:7:" "good prose references"
 refuse "README.md:11:" "an inline code span"
 refuse "README.md:14:" "a fenced example"
 refuse "driver.c:1:" "a good comment reference"
+refuse "script.sh:4:" "a shell argument cp README.md \"\$T/\" is not a title"
+refuse "script.sh:5:" "a quoted word after a name on a code line is not a title"
 refuse "README.md:23:" "a link to the checker itself (not scanned, but tracked)"
 refuse "README.md:24:" "a link into a fixtures directory (not scanned, but tracked)"
 
 n=$(printf '%s\n' "$out" | grep -c '^[^ ]*:[0-9]*: ')
-if [ "$n" = 11 ]; then echo "ok    exactly the 11 bad references"; pass=$((pass + 1))
-else echo "FAIL  $n reports, wanted 11"; printf '%s\n' "$out" | sed 's/^/        /'; fail=$((fail + 1)); fi
+if [ "$n" = 12 ]; then echo "ok    exactly the 12 bad references"; pass=$((pass + 1))
+else echo "FAIL  $n reports, wanted 12"; printf '%s\n' "$out" | sed 's/^/        /'; fail=$((fail + 1)); fi
 
 # The tree itself: the check make lint runs.
 if tree=$(python3 -I tools/check-doc-links.py 2>&1); then

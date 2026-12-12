@@ -19,6 +19,9 @@ listed here.
   A `FILE.md, "Title"` reference whose line wraps right after the file name
   and its comma (as in `cfgstore.c`) is checked too; the prefilter needed a
   space after the name.
+  A quoted argument after a file name in code, such as `cp README.md
+  "$T/"`, is no longer read as a missing title: outside markdown only
+  comment lines (and Python docstrings) are searched for titles.
 - Releases: confd v1.22.0. The web UI gains the time zone setting
   (`POSIX_TZ_STRING`, Config > Services) beside the NTP server, applied at once
   through `apply.sh tz`. The asset hashes in src/release-sha256.txt are the
