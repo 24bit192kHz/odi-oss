@@ -139,22 +139,30 @@ def main(argv):
             want_paths = True
         else:
             sys.exit(__doc__)
-    files = [f for f in tracked(root)
+    alltracked = tracked(root)
+    files = [f for f in alltracked
              if "fixtures" not in f.split("/") and f not in SELF]
-    fileset = set(files)
+    # What a reference may point at is every tracked path, the fixtures and
+    # this tool included; only the files read as referrers are cut down.
+    fileset = set(alltracked)
     dirs = set()
-    for f in files:
+    for f in alltracked:
         d = os.path.dirname(f)
         while d:
             dirs.add(d)
             d = os.path.dirname(d)
+    set_files = set(files)
     by_base = {}
     for f in files:
         if f.endswith(".md"):
             by_base.setdefault(os.path.basename(f), []).append(f)
 
+    # Anchors are read from every tracked markdown file, so a reference
+    # into a fixture resolves; only the referrers (files) are scanned.
     texts, slugs, mdlines = {}, {}, {}
-    for f in files:
+    for f in alltracked:
+        if f not in set_files and not f.endswith(".md"):
+            continue
         t = read_text(os.path.join(root, f))
         if t is None:
             continue

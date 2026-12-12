@@ -52,6 +52,8 @@ refuse "README.md:7:" "good prose references"
 refuse "README.md:11:" "an inline code span"
 refuse "README.md:14:" "a fenced example"
 refuse "driver.c:1:" "a good comment reference"
+refuse "README.md:23:" "a link to the checker itself (not scanned, but tracked)"
+refuse "README.md:24:" "a link into a fixtures directory (not scanned, but tracked)"
 
 n=$(printf '%s\n' "$out" | grep -c '^[^ ]*:[0-9]*: ')
 if [ "$n" = 10 ]; then echo "ok    exactly the 10 bad references"; pass=$((pass + 1))

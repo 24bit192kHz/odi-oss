@@ -19,3 +19,6 @@ Bad: [anchor](docs/GUIDE.md#no-such-heading), [file](docs/NOPE.md),
 
 Bad in prose: docs/GUIDE.md#missing-one and docs/NOPE.md#x
 and GUIDE.md, "A section that was removed".
+
+Good, the skipped paths still exist: [tool](tools/check-doc-links.py),
+[data](fixtures/data.txt).
