@@ -33,9 +33,12 @@
 #
 #   - the re-registration does not end with the ONU in O5 and services:
 #     result refused (the OLT deactivated the ONU three times, or disabled
-#     it), timeout (no O5 within the 150 s omcid waits), no_light (still
-#     dark at the 600 s cap: not a refusal), no_services,
-#     sn_not_applied, pw_not_applied or failed;
+#     it), timeout (no O5 within the 150 s omcid waits), no_services,
+#     sn_not_applied, pw_not_applied or failed. no_light (still dark at
+#     the 600 s cap) is not among them in practice: the watcher gives
+#     apply.sh only APPLY_S (170 s), so on a dark line it sees the reload
+#     still running and its revert is refused until omcid is done (the
+#     trial then ends as revert_failed);
 #   - within WATCH_S (600 s, the MIB reset loop window) of a good result, a
 #     MIB reset loop starts on a line that had none before the trial
 #     (omcli state, "mib resets");

@@ -169,9 +169,12 @@ listed here.
   the weights unchanged. The P-bit on the wire stays unmeasured. The
   `event=unsupported` entry no longer lists the DSCP map and the rate
   limiter as refused. Refs #526.
-- Docs: `docs/TOOLS.md` listed the results that send an identity trial back
-  without `no_light` (the ONU still dark at the cap), which
-  `identity-trial.sh` handles like the others.
+- Docs: `docs/TOOLS.md` and the header of `identity-trial.sh` said a
+  `no_light` result sends an identity trial back at once. With the defaults
+  it does not: `no_light` only exists at the dark cap (600 s after
+  `gponact`) and the watcher gives `apply.sh omci` 170 s, so on a dark line
+  the revert is refused while omcid is still applying and the trial ends as
+  `revert_failed`. Both now say that. The watcher is not changed.
 - Docs: the `diag` command list of `docs/TOOLS.md` names
   `pon get transceiver monitoring-type` and `limits`, which `diag` has and
   `src/diag/README.md` describes. The comment of `gpon_proc_parse_state()`

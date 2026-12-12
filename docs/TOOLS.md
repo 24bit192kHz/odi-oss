@@ -1912,11 +1912,18 @@ changes it back, so `try` stores nothing. It writes the values to
 store (`cfgstore.c`), and starts a watcher in the background that runs
 `apply.sh omci` (170 s: omcid waits 150 s for O5) and judges the outcome:
 
-- `refused`, `timeout`, `no_light`, `no_services`, `sn_not_applied`, `pw_not_applied` or `failed` (any other result but `ok` and `held` too): the trial
+- `refused`, `timeout`, `no_services`, `sn_not_applied`, `pw_not_applied` or `failed` (any other result but `ok` and `held` too): the trial
   goes back at once: the RAM file is removed and `apply.sh omci --revert`
   re-registers with the stored identity (the re-registration guard lets a
   revert through and does not count it; "omcid", "Re-registrations are
   counted");
+- a line that stays dark: `no_light` only exists at the dark cap, 600 s after
+  `gponact`, but the watcher gives `apply.sh omci` 170 s. With the defaults
+  `apply.sh` returns with the reload still running, the watcher takes the
+  any-other-result branch and calls the revert, and `apply.sh omci --revert`
+  is refused while omcid is still applying, so the trial ends as
+  `revert_failed` instead of going back. Not fixed yet: the watcher does not
+  wait for `reload_done`;
 - `ok`: the trial watches for 600 s, the MIB reset loop window. A loop that
   starts then, on a line that had none before the trial (`omcli state`, `mib
   resets`), goes back too. At the end of the window, or at `keep`, the
