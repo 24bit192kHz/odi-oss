@@ -256,7 +256,8 @@ def main(argv):
                         report(f, n, "%s#%s: no such heading anchor in %s"
                                % (name, a, tf))
         # titles may wrap: collapse newlines and comment leaders first
-        if re.search(r"\.md`?,? ", body):
+        # (the name may end its line, so the next character may be a newline)
+        if re.search(r"\.md`?,?\s", body):
             joined = re.sub(r"\n[ \t]*(?:[#*/;]+ ?|//)?[ \t]*", " ", body)
             if f.endswith(".md"):
                 joined = re.sub(r"\n[ \t]*", " ", body)

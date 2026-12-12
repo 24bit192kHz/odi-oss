@@ -16,6 +16,9 @@ listed here.
   A link to the checker itself or to a file under a `fixtures` directory is
   no longer reported as a missing path: those are skipped as referrers, not
   as targets.
+  A `FILE.md, "Title"` reference whose line wraps right after the file name
+  and its comma (as in `cfgstore.c`) is checked too; the prefilter needed a
+  space after the name.
 - Releases: confd v1.22.0. The web UI gains the time zone setting
   (`POSIX_TZ_STRING`, Config > Services) beside the NTP server, applied at once
   through `apply.sh tz`. The asset hashes in src/release-sha256.txt are the
