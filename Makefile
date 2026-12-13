@@ -223,6 +223,7 @@ test-host:
 	bash test/mcast_probe_test.sh
 	bash test/count_proof_test.sh
 	bash test/vlan_probe_test.sh
+	bash test/egress_probe_test.sh
 	bash test/dscp_probe_test.sh
 	bash test/odi_igmp_rx_test.sh
 	bash test/odi_switch_mmio_bounds_test.sh
@@ -392,7 +393,7 @@ test-qemu:
 DEVICE_SCRIPTS = rootfs/skeleton/etc/init.d/* rootfs/skeleton/etc/scripts/*.sh \
 	rootfs/skeleton/etc/scripts/flash tools/regdump/dump.sh \
 	tools/mcast-probe/mcast-probe.sh tools/mcast-probe/count-proof.sh \
-	tools/mgmt-vlan/vlan-probe.sh \
+	tools/mgmt-vlan/vlan-probe.sh tools/mgmt-vlan/egress-probe.sh \
 	tools/storm-control/storm-probe.sh \
 	test/qemu/diag-stub.sh test/qemu/memhog.sh
 

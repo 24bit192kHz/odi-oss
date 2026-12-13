@@ -5,6 +5,18 @@ listed here.
 
 ## Unreleased
 
+- `tools/mgmt-vlan/egress-probe.sh`: a measurement, run by hand on a stick,
+  of whether the frames the stick sends on its management VLAN leave the
+  host port tagged, and which switch state decides it. It sets `MGMT_VLAN`
+  and `MGMT_VLAN_ADDR`, applies them, reads the VLAN row of the VID (and a
+  reference row) through the table engine with the egress tag modes and the
+  VLAN, S-VLAN, isolation and ACL registers around them, and pings an
+  address nobody holds out of `mgmt` while the far side captures; when the
+  row still has the host port in its untag set, it clears that one bit for a
+  second round of pings and puts it back. It puts the keys and the row back
+  on every way out (`restore` after a SIGKILL). Host test:
+  `test/egress_probe_test.sh`. Nothing in the image uses it. Refs #457
+
 - Docs: SETTINGS.md says ME 7 reports image 0 active and committed on a trial
   boot too, while `sw_commit` still names the other slot; it does not follow
   `sw_commit`, so the OLT sees no change at commit or fall-back. The `live`
