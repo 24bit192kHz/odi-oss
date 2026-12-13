@@ -8,7 +8,8 @@ listed here.
 - Docs: QUALIFICATION.md gives the version of the RTL9302C switch report on
   pull request #556 (v1.20.0) and what its diagnostics bundle shows: the lane
   in sync at 11 s of uptime in `2500basex`, 1 s after the boot watch started,
-  and four drops in the boot before, two in each mode, each back after 48 s
+  and four drops in the retained end of the boot before (4 KB of a boot of
+  5.8 days), two in each mode, each back after 48 s
   by the keeper's own clock (the outage itself within about 5 s of that) with
   the stick up.
 
