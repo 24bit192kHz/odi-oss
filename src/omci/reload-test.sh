@@ -455,6 +455,26 @@ for v in 1 4095; do
 		"$($Q cli/build/omcli vlan 2>&1 | grep '^mcast vid')"
 done
 printf 'OMCI_MCAST_VID=abc\n' > "$ODI"
+# A VID a unicast rule owns (the manual tag, VID 10): not applied, said once;
+# then the manual tag and the key move to 11 in one edit: said again, for 11.
+owned_n() { grep -c "OMCI_MCAST_VID $1 is a VLAN of a unicast rule of the line, not applied" "$log" | tr -d ' '; }
+printf 'OMCI_MCAST_VID=10\n' > "$ODI"
+old_id=$(st id)
+done_n=$(grep -c 'event=reload_done' "$log")
+kill -HUP "$pid"
+wait_done "$old_id" 15 || bad "MCAST_VID 10: the reload did not finish"
+wait_count "$log" 'event=reload_done' $((done_n + 1)) 15 || bad "MCAST_VID 10: no end line of the reload"
+check "MCAST_VID on the manual VID 10: said once that it is not applied" "1" "$(owned_n 10)"
+check "MCAST_VID on the manual VID 10: no rule" "1" "$(mcv_n)"
+store 1 11 0
+printf 'OMCI_MCAST_VID=11\n' > "$ODI"
+old_id=$(st id)
+done_n=$(grep -c 'event=reload_done' "$log")
+kill -HUP "$pid"
+wait_done "$old_id" 15 || bad "MCAST_VID 11: the reload did not finish"
+wait_count "$log" 'event=reload_done' $((done_n + 1)) 15 || bad "MCAST_VID 11: no end line of the reload"
+check "MCAST_VID moved with the manual VID to 11: said for 11 too" "1" "$(owned_n 11)"
+check "and not again for 10" "1" "$(owned_n 10)"
 stop_omcid
 rm -f "$ODI"
 

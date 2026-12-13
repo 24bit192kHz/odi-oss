@@ -2362,6 +2362,9 @@ void bdgconn_rebuild(void)
  * unicast rule of the line also names is not applied: that rule already owns
  * the VID. Returns how many descriptors were installed. */
 static int mcast_vid_bad_said;
+/* The VID a unicast rule owned at the last rebuild, 0 for none: the line is
+ * said once per VID, and again when the key names another VID a unicast rule
+ * also owns. */
 static int mcast_vid_skip_said;
 
 static int mcast_vid_install(const struct omci_class *c47, const struct omci_class *c281,
@@ -2404,10 +2407,10 @@ static int mcast_vid_install(const struct omci_class *c47, const struct omci_cla
 		if (!(dir & OMCI_DIR_DS))
 			continue;
 		if (uc_vids[vid >> 3] >> (vid & 7) & 1u) {
-			if (!mcast_vid_skip_said)
+			if (mcast_vid_skip_said != vid && !skipped)
 				out_fmt("   mcast: OMCI_MCAST_VID %d is a VLAN of a unicast rule of "
 					"the line, not applied\n", (long)vid);
-			skipped = 1;
+			skipped = vid;
 			continue;
 		}
 		out_fmt("   [%s] 281/%04x gem %d rule %s vid %d pri %d\n",
