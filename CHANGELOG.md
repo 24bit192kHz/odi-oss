@@ -5,6 +5,14 @@ listed here.
 
 ## Unreleased
 
+- OMCI: `OMCI_MCAST_VID`, and the multicast tag control of a profile (ME 309
+  attribute 16), no longer stand down for a VID that an extended VLAN discard
+  names. A discard is an upstream ACL row on the UNI ports with no downstream
+  row and no VLAN row, so there is nothing for the multicast rule to share a
+  row with. A unicast rule that names the VID in a filter or a tag it adds
+  still stands them down, now written up in SETTINGS.md with the reason. The
+  VLAN list kept off the management VLAN still counts a discarded VID. Refs #596.
+
 - OMCI: `OMCI_MCAST_VID` reads leading zeros as the other numeric keys of
   omcid do: `0210` is 210 and `02104` is 2104, where `0210` was accepted and
   `02104` refused for its length. A value past 4094, with a sign or a space, or

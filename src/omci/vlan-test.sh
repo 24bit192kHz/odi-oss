@@ -1626,6 +1626,34 @@ for z in "0210:210" "02104:2104" "002104:2104"; do
 		"$(grep -c 'OMCI_MCAST_VID is not a VID' /tmp/omcid-171-mcv-zero.log)" "0"
 done
 
+# (e) a VID the OLT table only discards (an upstream ACL row on the UNI ports:
+# no downstream row, no VLAN row) is not a VLAN a unicast rule owns: the key
+# is applied. A translation that names the same VID is one, and stands it down.
+DROP2104=f8000000841c0000c00f8000000f8000
+TRANS2104=f8000000841c0000400f800000082c14
+mcv_table() { # <name> <entry>...: the unbridged session, type 0, the entries and the default discards
+	n=$1; shift
+	printf 'OMCI_MCAST_VID=2104\n' > /var/config/odi.conf
+	# shellcheck disable=SC2086
+	sessionx 8100 8100 "$@" "$DEF1" "$DEF2" | awk 'substr($0, 9, 8) == "002f0ffe" { next } { print }' > "/tmp/s171-$n.txt"
+	store 0 0
+	run171 "$n" "/tmp/s171-$n.txt"
+}
+mcv_table mcv-drop "$DROP2104"
+check "a discard of VID 2104 is in the table (an ACL rule)" \
+	"$(rebuild /tmp/omcid-171-mcv-drop.log 0 | grep -c 'ext-vlan discard vid 2104')" "1"
+check "OMCI_MCAST_VID 2104 beside a discard of 2104: the key is applied" \
+	"$(mcv_lines /tmp/omcid-171-mcv-drop.log)" "281/8ffe gem 4094 rule mcast-vid vid 2104 pri -1"
+check "and nothing is said about a unicast rule owning the VID" \
+	"$(grep -c 'is a VLAN of a unicast rule of the line' /tmp/omcid-171-mcv-drop.log)" "0"
+mcv_table mcv-trans "$TRANS2104"
+check "OMCI_MCAST_VID 2104 beside a translation of 2104: stands down, as before" \
+	"$(mcv_lines /tmp/omcid-171-mcv-trans.log)" ""
+check "and says so once" \
+	"$(grep -c 'OMCI_MCAST_VID 2104 is a VLAN of a unicast rule of the line, not applied' /tmp/omcid-171-mcv-trans.log)" "1"
+store 0 0
+rm -f /var/config/odi.conf
+
 # (b) key 2104, unbridged: one downstream-only rule per UNI-side ingress.
 mcv_run on unbridged "OMCI_MCAST_VID=2104"
 check "unbridged multicast GEM, key 2104: one rule, on the multicast GEM, VID 2104 only" \

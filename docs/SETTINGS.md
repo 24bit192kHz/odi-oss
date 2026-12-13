@@ -505,7 +505,7 @@ If the OLT does attach the multicast GEM to the bridge, the key does nothing.
 It also does nothing when a unicast rule of the line names the same VID: omcid
 says so once (`OMCI_MCAST_VID <vid> is a VLAN of a unicast rule of the line, not
 applied` in its log; `omcli vlan` still shows the key), since that rule already
-carries the VID. An OLT may name the VID only once joins reach it: on the line
+carries the VID. A VID an extended VLAN discard of the line names (an upstream ACL row on the UNI ports, with no downstream row and no VLAN row) does not stand the key down, nor the multicast tag control of a profile, since there is no row of the line to share. A unicast rule that names the VID only upstream (a filter, or a tag it adds, with no downstream half) still does, as a precaution read from the driver and not run: `vlan_row_of()` ORs the member ports of every row that names a VLAN, so the egress-untagged bit that a downstream pop sets for the UNI would be shared with the key's rule, which is written tagged. No line has been seen to need the narrower form. An OLT may name the VID only once joins reach it: on the line
 of #593, about 4 s after the IGMP proxy of the router started, the OLT added a
 bridge port of TP type 5 on the internet GEM with a VLAN filter of the stream
 VID, so the stick then had a rule of that VID both ways, and the key stood down
