@@ -205,11 +205,15 @@ listed here.
   52 is carried out), and did not say why a `rate_limiter` line can still
   appear (commands 59 and 60 limit the UNI port only; a request for another
   port, or for a slot or class the switch has none of, is still refused).
-- Docs: `docs/SETTINGS.md` no longer says that no Linux host has been tried
-  against `HOST_SERDES=2500basex` (an OpenWrt RB5009 with phylink linked at
-  2.5G on v1.19.0, #554) or that `hisgmii` has not run on hardware with this
-  image (community reports in `docs/QUALIFICATION.md` ran its trials and, in
-  #478, its link watch). The phylink row of QUALIFICATION.md cites #554.
+- Comments: the `omcli` command table comment rewritten by the consistency
+  pass carried an apostrophe, which AGENTS.md forbids in code comments;
+  rephrased.
+- Docs: `docs/SETTINGS.md` no longer says that no host with phylink has been
+  tried against `HOST_SERDES=2500basex` (an OpenWrt RB5009 with phylink linked
+  at 2.5G on v1.19.0, #554) or that `hisgmii` has not run on hardware with
+  this image (community reports in `docs/QUALIFICATION.md` ran its trials
+  and, in #478, read the sync bit across link drops). The phylink row of
+  QUALIFICATION.md cites #554.
 - Docs: `docs/TOOLS.md` said `flash set` only changes a key already in the
   XML files and that every key written is also what the stock image reads.
   The odi-only keys go to `/etc/config/odi.conf` (created by `set`, removed
@@ -231,6 +235,8 @@ listed here.
   `OMCI_CUSTOM_MCAST`. The list of what makes the ONU re-register left out
   `OMCI_FIXED_ME`, `OMCI_PRIVATE_ME`, `OMCI_VEIP`, `OMCI_POTS_PORTS`,
   `OMCI_POTS_SLOT_ID`, `OMCI_VEIP_SLOT_ID` and bit 64 of `OMCI_CUSTOM_ME`.
+  The header of `apply.sh` left out bit 64 of `OMCI_CUSTOM_ME` from that
+  list too (comment only).
   The apply classes table did not name `apply.sh mgmt-vlan` (LIVE) or
   `apply.sh igmp` (SERVICE RESTART), which the keys it governs use.
 - Releases: confd v1.22.0. The web UI gains the time zone setting
