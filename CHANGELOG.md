@@ -17,9 +17,10 @@ listed here.
   both back, and puts them back as found if they do not read as written.
   `/proc/odi_omci` has a new line `stag8100 <0|1>`, 1 only when the setting is
   on and verified. omcid reads that line at every rebuild of the bridge rules
-  (the OLT's provisioning, a respawn that resumes, `apply.sh omci`) and, only
-  on 1, plans the class 171 tables with an outer 0x8100 tag as the S-tag: of
-  two 0x8100 tags a rule names the outer is the S-tag, and a tag a rule adds
+  (the OLT's provisioning, a rebuild a resumed omcid had pending,
+  `apply.sh omci`) and, only on 1, plans the class 171 tables with an outer
+  0x8100 tag as the S-tag: of two 0x8100 tags a rule names the outer is the
+  S-tag, and a tag a rule adds
   that ends up outermost is pushed as the S-tag (the reported service: VLAN
   1001 pushed in front of the router's VLAN 7, and taken off downstream). A
   rule that would leave three tags is left out, said once in the omcid log,

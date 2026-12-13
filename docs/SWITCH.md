@@ -1514,8 +1514,8 @@ the defaults put back and a readback that fails.
 both registers verified; `0` otherwise; no line on a driver without the
 setting, which is the same as `0`. omcid reads it at every rebuild of the
 bridge rules (`bdgconn_plan()` in `src/omci/respond/apply_bridge.c`, which the
-OLT's provisioning, a respawn that resumes and the `apply.sh omci` reload all
-go through), never once at start, and says in its log when it goes to `1` (and
+OLT's provisioning, the rebuild a resumed omcid had pending at the kill and
+the `apply.sh omci` reload all go through), never once at start, and says in its log when it goes to `1` (and
 back). Only on `1` does it plan the class 171 tables with
 `evtocd_plan_stag()` (`src/omci/extvlan.c`):
 
