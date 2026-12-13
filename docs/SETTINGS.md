@@ -495,8 +495,10 @@ and `not applied OMCI_MCAST_VID` while an edit waits for `apply.sh omci`). It is
 the same downstream-only shape the stick builds when the OLT does bridge the
 multicast GEM, limited to one VID, because the classifier cannot match a GEM
 port (docs/SWITCH.md, "CF rows"). The CPU port is never a member, nothing goes
-upstream, and igmpd and `GPON_MCAST_DROP` work as before. Frames of other VIDs
-on that GEM are still dropped; a second VID is not supported.
+upstream, and igmpd and `GPON_MCAST_DROP` work as before. The key adds nothing
+for frames of other VIDs on that GEM: they are dropped unless another rule of
+the line passes their VID, since a classifier row compares the tag and not the
+GEM port. A second VID is not supported.
 
 If the OLT does attach the multicast GEM to the bridge, the key does nothing.
 It also does nothing when a unicast rule of the line names the same VID: omcid
