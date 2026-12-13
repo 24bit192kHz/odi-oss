@@ -9,8 +9,8 @@ listed here.
   off, or before the first bridge rule) now answers on it tagged. The frames
   it sent on `mgmt` left the host port untagged there, so the router received
   its replies in its untagged VLAN; on a provisioned stick they were tagged.
-  Read from the code, the one switch state between the two that bears on it
-  is the untag set of the VLAN row of the VID (every egress tag mode is 0 in
+  The one switch state between the two that bears on it (read from the code,
+  and measured) is the untag set of the VLAN row of the VID (every egress tag mode is 0 in
   both): the boot leaves every row with all ports untagged, and only the
   OLT's provisioning (cmd 51) rewrote rows 2 to 4094 with none, which is why
   the design measurement, taken on a provisioned stick, needed no VLAN row.
@@ -22,8 +22,11 @@ listed here.
   no other traffic is tagged differently. Host tests: the order of the row and
   the rules (`test/odi_switch_mgmt_test.c`), and the row against the boot
   sweep, cmd 51 before and after the VLAN, a MIB reset and a service taking
-  the VID (`test/odi_switch_mgmt_row_test.c`, new). Not yet measured on a
-  stick. docs/SWITCH.md, "The VLAN row". Refs #457
+  the VID (`test/odi_switch_mgmt_row_test.c`, new). On the ISP2
+  stick, laser off: the requests on the VLAN left untagged with the row as
+  the boot left it, tagged with only the host port bit cleared by hand, and
+  tagged with this image, which holds the row; provisioned, tagged before
+  and after. docs/SWITCH.md, "The VLAN row". Refs #457
 
 - `tools/mgmt-vlan/egress-probe.sh`: a measurement, run by hand on a stick,
   of whether the frames the stick sends on its management VLAN leave the

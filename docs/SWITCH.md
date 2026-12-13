@@ -2617,12 +2617,19 @@ provisioned (O5), its ARP requests left tagged (802.1Q, the VID, priority
 0); booted with `/etc/config/optics.off` (laser off, O1, nothing ever
 provisioned), the same requests left untagged. A reporter without fibre saw
 the same from the router side: the tagged frames reached `mgmt`, and the
-replies arrived untagged in the PVID VLAN of his switch. That the row is
-what differs is read from the code (the table above), and the hold is
-host-tested; neither is measured on a stick yet:
-`tools/mgmt-vlan/egress-probe.sh` reads the row and the registers around it
-in both states and, on an image without the hold, clears the one bit by hand
-while the far side captures.
+replies arrived untagged in the PVID VLAN of his switch. Then
+`tools/mgmt-vlan/egress-probe.sh` on the same stick, the same capture:
+provisioned, row 2222 read 0; laser off, it read 0xf0 and every other
+register it reads (the egress tag modes, `VLAN_SETUP`, `VLAN_INGRESS_CHECK`,
+the PVIDs, the SVLAN words, the port isolation, the ACL words) read as when
+provisioned. Laser off, the requests left untagged with the row at 0xf0,
+tagged (802.1Q 2222) with the row written 0xe0 by hand, the host port bit
+alone cleared, and untagged again once it was put back. The image with the
+hold, laser off: the row went from 0xf0 to 0xe0 when the VLAN came up, and
+the requests left tagged; provisioned, the row stayed 0 with the VLAN on and
+after it went off, the requests left tagged, and the untagged LAN and the
+services were as before. The row given back at 0xf0 after the VLAN goes off
+on a never-provisioned stick is host-tested only.
 
 ### A VLAN the OLT uses
 
