@@ -31,6 +31,11 @@ VALUE=$(/etc/scripts/flash get IGMP_SNOOPING 2>/dev/null | sed 's/^[^=]*=//' | g
 # whatever IGMP_SNOOPING says, and the multicast stays flooded as without it.
 S8100=$(/etc/scripts/flash get SVLAN_TPID_8100 2>/dev/null | sed 's/^[^=]*=//' | grep . || true)
 [ "$S8100" = "1" ] && exec /etc/scripts/respawn-off.sh
+# The key is read at boot (REBOOT class): cleared without a reboot, the
+# switch keeps the setting until the next one, and the driver says so in the
+# stag8100 line of /proc/odi_omci. igmpd stays off while it does, so an
+# apply.sh igmp in between does not start it on such a switch.
+grep -qx 'stag8100 1' /proc/odi_omci 2>/dev/null && exec /etc/scripts/respawn-off.sh
 
 # IGMP_PON_DROP says whether the PON also drops IPv4 multicast no row names,
 # the one part that can cut a stream. Strictly opt-in: only 1 asks for it,

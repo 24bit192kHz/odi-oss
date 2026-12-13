@@ -35,9 +35,9 @@ listed here.
   PON port an uplink again (the driver requires that bit before it sets the
   flag). Off, nothing is written. Only for such lines: on a single-tagged line
   every downstream frame was dropped with the TPID at 0x8100. igmpd is not
-  started while the key is 1 (`svc-igmpd.sh`), since it takes the outer tag
-  to be 0x88a8; the stick tags and the other C-tag rules do not suit such a
-  line. Checked in the host tests against the table the reporter described,
+  started while the key is 1, or while the driver still reports the setting
+  on (`svc-igmpd.sh`), since it takes the outer tag to be 0x88a8; the stick
+  tags and the other C-tag rules do not suit such a line. Checked in the host tests against the table the reporter described,
   not yet on such a line. The #520 table is not planned: its single-tag rule
   is a default rule that adds a tag, and copies a priority into an S-tag.
   Refs #586.

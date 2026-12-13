@@ -1562,7 +1562,8 @@ checked in the host tests against the table the reporter of #586 described
 (rows, not captured bytes), not yet on such a line. IGMP snooping does not run
 with it: igmpd takes the outer tag to be 0x88a8 (the tags it reads, and the one
 it puts on a report when the rule adds an S-tag, `src/igmp/uplink.c`), so
-`svc-igmpd.sh` does not start it while `SVLAN_TPID_8100` is 1. The rules that do
+`svc-igmpd.sh` does not start it while `SVLAN_TPID_8100` is 1, or while the
+driver still says `stag8100 1` (a key cleared without the reboot). The rules that do
 not come from class 171 (the stick tags, `VLAN_MANU_MODE` 1; the class 84
 pass-through rules; the class 78 tag; the class 309 multicast tag) are C-tag
 rules, built as without the setting, and the phone ports' host lane refuses an

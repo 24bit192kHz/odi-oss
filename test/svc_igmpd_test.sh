@@ -20,7 +20,9 @@ no() { echo "FAIL  $1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/       
 eq() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1" "wanted [$2], got [$3]"; fi; }
 
 mkdir -p "$T/etc/scripts" "$T/etc/config" "$T/bin"
-sed -e "s|/etc/|$T/etc/|g" -e "s|/bin/igmpd|$T/bin/igmpd|g" "$V" > "$T/svc.sh"
+mkdir -p "$T/proc"
+sed -e "s|/etc/|$T/etc/|g" -e "s|/bin/igmpd|$T/bin/igmpd|g" \
+    -e "s|/proc/odi_omci|$T/proc/odi_omci|g" "$V" > "$T/svc.sh"
 cat > "$T/etc/scripts/respawn-off.sh" <<'EOF'
 #!/bin/sh
 echo OFF
@@ -83,6 +85,14 @@ eq "SVLAN_TPID_8100=0 leaves the daemon to IGMP_SNOOPING" \
    "RUN igmpd 0 /var/log/services.log $T/bin/igmpd -w" "$(FAKE_S8100=0 run 1)"
 eq "SVLAN_TPID_8100=yes is read as off" \
    "RUN igmpd 0 /var/log/services.log $T/bin/igmpd -w" "$(FAKE_S8100=yes run 1)"
+# The key is read at boot: cleared without a reboot, the driver keeps the
+# setting, and /proc/odi_omci says so. igmpd stays off while it does.
+printf 'registered: type=1 pid=1\nstag8100 1\nframes_delivered 0\n' > "$T/proc/odi_omci"
+eq "SVLAN_TPID_8100 cleared, driver still at stag8100 1: parks" OFF "$(FAKE_S8100=0 run 1)"
+printf 'registered: type=1 pid=1\nstag8100 0\nframes_delivered 0\n' > "$T/proc/odi_omci"
+eq "stag8100 0 from the driver leaves the daemon to IGMP_SNOOPING" \
+   "RUN igmpd 0 /var/log/services.log $T/bin/igmpd -w" "$(FAKE_S8100=0 run 1)"
+rm -f "$T/proc/odi_omci"
 
 # The gate is a real key: flash knows it, and init has the entry.
 grep -q 'IGMP_SNOOPING' rootfs/skeleton/etc/scripts/flash && ok "flash lists IGMP_SNOOPING as an odi-only key" || no "flash lists IGMP_SNOOPING"
