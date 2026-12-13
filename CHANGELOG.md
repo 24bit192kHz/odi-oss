@@ -59,6 +59,15 @@ listed here.
   adds a tag, and copies a priority into an S-tag. `IGMP_SNOOPING` in
   SETTINGS.md and `apply.sh igmp` name the gate. Refs #586.
 
+- Docs: LICENSING.md says how CVE scan findings are triaged and lists the three
+  busybox 1.38.0 findings (CVE-2026-38753, -38754, -38755) with their decision
+  and the date checked, 2026-12-13, and what the rootfs scripts do with values
+  that reach them from the web UI.
+
+- Tests: host_serdes_test no longer calls `/usr/bin/timeout`, which macOS lacks:
+  the "re-latching in the phase" watch never ran there, so that check failed on
+  a Mac. A plain-sh watchdog bounds the watch instead.
+
 - Tests: host_serdes_test no longer uses a bare `sed -i`, which BSD sed (macOS)
   reads as a backup suffix, so `make test-host` fails on a Mac; it uses a
   `sedi` helper as identity_test does. `make lint` now refuses a bare
