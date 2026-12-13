@@ -619,6 +619,9 @@ one the store happens to hold, and set it in `OMCI_SW_VER1`. omcid reports
 image 0 as the active and committed image whichever flash slot this image runs
 from (image 1 only after an OLT download moves the flags, below), so the
 active version the OLT reads is `OMCI_SW_VER1` in slot 0 and in slot 1 alike.
+It answers the same on a trial boot, while `sw_commit` still names the other
+slot: ME 7 does not follow `sw_commit`, so the OLT sees no change when the
+trial is committed or falls back.
 The stock firmware reports the version of the slot it runs from (`nv getenv
 sw_version0`, `sw_version1`), which is the slot this image did not replace, so
 the stored `OMCI_SW_VER1` can be an older version, or another slot's.
