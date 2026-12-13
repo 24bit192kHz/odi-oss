@@ -10,7 +10,8 @@
  * alone (a trap; measured with this rule on a stick, docs/SWITCH.md),
  * decision 1 with an empty mask drops it. The class word applies the
  * forwarding decision alone (0x10). The VLAN row of the VID is held by
- * odi_switch_cf.c, which owns the VLAN table writes (odi_sw_vlan_mgmt_row()).
+ * odi_switch_cf.c, which makes every write of VLAN rows 2 to 4094
+ * (odi_sw_vlan_mgmt_row()); the replay table records write rows 0 and 1 only.
  */
 #ifdef __KERNEL__
 #include <linux/printk.h>

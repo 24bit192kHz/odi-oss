@@ -2531,8 +2531,11 @@ replies of a reporter's stick without fibre, whose router saw them arrive
 in its PVID VLAN.
 
 So the driver holds the row (`odi_sw_vlan_mgmt_row()`, `odi_switch_cf.c`,
-which owns every VLAN table write). While the management VLAN is on, every
-write of its row goes in with bit 4 clear, whoever makes it: the boot sweep,
+which makes every write of VLAN rows 2 to 4094; the only other VLAN table
+writes in the driver are the raw table records of the register replays,
+`odi_replay.c`, which write rows 0 and 1 alone, never a management VID).
+While the management VLAN is on, every write of its row the driver makes
+goes in with bit 4 clear, whoever asks for it: the boot sweep,
 both passes of cmd 51 (the first pass writes 0xf0 to every row, so without
 this a provisioning would leave the host port untagged for the length of
 the sweep), a service leaving, a pass-any-VID service coming or going. The
