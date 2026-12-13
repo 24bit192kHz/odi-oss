@@ -21,8 +21,9 @@ listed here.
   while a service of the OLT holds the VID. Only that bit of that row changes;
   no other traffic is tagged differently. Host tests: the order of the row and
   the rules (`test/odi_switch_mgmt_test.c`), and the row against the boot
-  sweep, cmd 51 before and after the VLAN, a MIB reset and a service taking
-  the VID (`test/odi_switch_mgmt_row_test.c`, new). On the ISP2
+  sweep, cmd 51 before and after the VLAN, a MIB reset, a service taking
+  the VID and a row read or write that times out
+  (`test/odi_switch_mgmt_row_test.c`, new). On the ISP2
   stick, laser off: the requests on the VLAN left untagged with the row as
   the boot left it, tagged with only the host port bit cleared by hand, and
   tagged with this image, which holds the row; provisioned, tagged before

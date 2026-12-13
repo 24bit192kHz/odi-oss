@@ -6,7 +6,7 @@
  * writes the VLAN table: the boot sweep (every row 0xf0, all four ports
  * untagged), cmd 51 (a first pass of 0xf0 over every row, then rows 2..4094
  * from the services), a service leaving, a pass-any-VID service, and a
- * service that takes the VID itself.
+ * service that takes the VID itself; and a row read or write that times out.
  *
  * What it pins: while the management VLAN is on, its row never has the host
  * port in its untag set, on a stick the OLT never provisioned as on one it
@@ -55,14 +55,33 @@ static uint32_t watch_vid;		/* a row whose writes are counted below */
 static unsigned int watch_writes;	/* writes of it */
 static unsigned int watch_untagged;	/* writes of it with the host port untagged */
 static unsigned int row_writes[4096];	/* writes per row since vlan_mark() */
+static uint32_t fail_row;		/* a row whose next writes time out */
+static unsigned int fail_writes;	/* how many of them */
+static int fail_stuck;			/* the engine is stuck on one of them */
 
 static void engine(uint32_t off, uint32_t val)
 {
 	uint32_t row;
 
-	if (off != ODI_SW_TABLE_CMD_OFF || !(val & (1U << 31)) || (val & 7U) != VLAN_KIND)
+	if (off != ODI_SW_TABLE_CMD_OFF || !(val & (1U << 31)))
+		return;
+	if (fail_stuck) {
+		/* The operation after a timed-out write finishes again. */
+		fail_stuck = 0;
+		odi_mock.poll_stuck = 0;
+		odi_mock.regs[odi_mock_slot(ODI_SW_TABLE_STATUS_OFF)] = 0;
+	}
+	if ((val & 7U) != VLAN_KIND)
 		return;
 	row = (val >> 9) & 0xfffU;
+	if ((val & (1U << 3)) && row == fail_row && fail_writes) {
+		/* This write never finishes; the row is taken as written, the
+		 * worst case for whoever has to put it back. */
+		fail_writes--;
+		fail_stuck = 1;
+		odi_mock.poll_stuck = 1;
+		odi_mock.regs[odi_mock_slot(ODI_SW_TABLE_STATUS_OFF)] = ODI_SW_TABLE_STATUS_IN_PROGRESS;
+	}
 	if (val & (1U << 3)) {
 		vlan[row] = odi_mock.regs[odi_mock_slot(ODI_SW_TABLE_WRITE_WORD(0))];
 		row_writes[row]++;
@@ -264,6 +283,16 @@ int main(void)
 	odi_mock.poll_stuck = 0;
 	odi_mock.regs[odi_mock_slot(ODI_SW_TABLE_STATUS_OFF)] = 0;
 	ok(rows_as_ref(0), "no row changed");
+
+	puts("the row read answers, its write times out:");
+	boot(0);
+	fail_row = 4000;
+	fail_writes = 1;
+	ok(odi_sw_mgmt_apply(4000) != 0, "the management VLAN refused");
+	ok(fail_writes == 0, "the write of row 4000 was the one that timed out");
+	ok(odi_sw_mgmt_vid == 0 && odi_sw_vlan_mgmt_vid() == 0, "no rule, no row held");
+	ok(vlan[4000] == SENTINEL && rows_as_ref(0), "row 4000 written back to the sweep word");
+	fail_row = 0;
 
 	odi_mock_write_hook = NULL;
 	if (failures) {

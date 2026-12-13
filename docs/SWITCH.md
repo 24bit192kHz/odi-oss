@@ -2706,8 +2706,9 @@ management VID from each port, other VIDs, untagged, the CPU), its action
 by bit, the order of the writes (the VLAN row before the rules, back after
 them), a change of VID, the refusals, every failed write and the frame test
 of the hook; `test/odi_switch_mgmt_row_test.c` the VLAN row against the boot
-sweep, cmd 51 before and after the VLAN, a MIB reset, a pass-any-VID service
-and a service taking the VID, with a model of the table engine (the row
+sweep, cmd 51 before and after the VLAN, a MIB reset, a pass-any-VID service,
+a service taking the VID and a row read or write that times out, with a
+model of the table engine (the row
 never untags the host port while the VLAN is on, not even inside one cmd 51,
 and gets its own word back after); `test/network_vlan_test.sh`
 the keys, the order of the switch rule and the device, and every refusal.
