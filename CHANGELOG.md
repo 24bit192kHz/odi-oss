@@ -5,6 +5,11 @@ listed here.
 
 ## Unreleased
 
+- Tests: host_serdes_test no longer uses a bare `sed -i`, which BSD sed (macOS)
+  reads as a backup suffix, so `make test-host` fails on a Mac; it uses a
+  `sedi` helper as identity_test does. `make lint` now refuses a bare
+  `sed -i` in `test/*.sh` and `tools/`.
+
 - Docs: KERNEL.md names the writer of each replay table: the `rcS` step loop
   and `rcS.pon` for the sdkinit verbs on `/proc/odi_init`, and `omci_start()`
   in `rcs-lib.sh` (a `switch_init` write to `/proc/odi_omci`) for modload.
