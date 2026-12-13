@@ -502,6 +502,14 @@ If the OLT does attach the multicast GEM to the bridge, the key does nothing.
 It also does nothing when a unicast rule of the line names the same VID: omcid
 says so once, since that rule already carries the VID.
 
+A VID the key applied counts as a VLAN of the OLT for the management VLAN
+(`MGMT_VLAN`): omcid lists it in `odi_switch.service_vids` like the VLANs of the
+other rules, so `MGMT_VLAN` equal to it is suspended (`event=mgmt_vlan ...
+suspended`) instead of trapping the stream to the CPU. It is listed only while
+a rule was applied: with the key unset or invalid, with the GEM bridged, or
+with a unicast rule owning the VID (already in the list as that rule's), the
+key adds nothing to it (docs/SWITCH.md, "A VLAN the OLT uses").
+
 ```
 /etc/scripts/flash set OMCI_MCAST_VID 2104
 /etc/scripts/apply.sh omci

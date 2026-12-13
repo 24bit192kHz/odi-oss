@@ -1899,5 +1899,31 @@ check "multicast replace 4000 -> 100: both VIDs are in the list" \
 check "MGMT_VLAN 100 on the VID the replace rule writes: suspended" \
 	"$(grep -c '^event=mgmt_vlan vid=100 action=suspended ' /tmp/omcid-guard-rep.log)" "1"
 
+# g. OMCI_MCAST_VID: the rule it applies is a VLAN of the OLT as much as the
+#    others (the stream reaches the host port on it), so MGMT_VLAN equal to it
+#    is suspended. Not listed when the key is unset, invalid, or the GEM is
+#    bridged (no rule applied).
+tci_store isp2 1
+mcv_session > /tmp/s-guard-mcv.txt
+grep -v '^#' "$FIX/omci-session-isp2.txt" > /tmp/s-guard-mcvb.txt
+echo "OMCI_MCAST_VID=2104" > /var/config/odi.conf
+guard mcv 2104 /tmp/s-guard-mcv.txt
+check "OMCI_MCAST_VID 2104 applied: the VID is in the list" \
+	"$(listed /tmp/omcid-guard-mcv.log 1 | tr ',' '\n' | grep -c '^2104$')" "1"
+check "MGMT_VLAN 2104 on the OMCI_MCAST_VID rule: suspended" \
+	"$(grep -c '^event=mgmt_vlan vid=2104 action=suspended ' /tmp/omcid-guard-mcv.log)" "1"
+guard mcvb 2104 /tmp/s-guard-mcvb.txt
+check "OMCI_MCAST_VID 2104, GEM bridged (no rule): not in the list" \
+	"$(listed /tmp/omcid-guard-mcvb.log 1 | tr ',' '\n' | grep -c '^2104$')" "0"
+check "and MGMT_VLAN 2104 is not suspended" "$(grep -c '^event=mgmt_vlan vid=2104 action=suspended ' /tmp/omcid-guard-mcvb.log)" "0"
+echo "OMCI_MCAST_VID=4095" > /var/config/odi.conf
+guard mcvbad 4095 /tmp/s-guard-mcv.txt
+rm -f /var/config/odi.conf
+guard mcvoff 2104 /tmp/s-guard-mcv.txt
+check "OMCI_MCAST_VID invalid: the list is the one of the key unset" \
+	"$(listed /tmp/omcid-guard-mcvbad.log 1)" "$(listed /tmp/omcid-guard-mcvoff.log 1)"
+check "and with the key unset the list holds the unicast VIDs only" \
+	"$(listed /tmp/omcid-guard-mcvoff.log 1 | tr ',' '\n' | grep -c '^2104$')" "0"
+
 if [ "$fail" -eq 0 ]; then echo "all ok"; else echo "FAILED ($fail)"; fi
 suite_exit

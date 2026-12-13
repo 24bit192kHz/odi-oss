@@ -1947,6 +1947,12 @@ static uint8_t uc_vids[MCV_VIDMAP_BYTES];
  * svc_vids_publish() also counts as VLANs of the OLT. */
 static uint16_t mc_ani[32];
 static int mc_nani;
+/* The rule mcast_vid_install() applied in this rebuild (OMCI_MCAST_VID), for
+ * svc_vids_publish(); mcast_vid_on is 0 when none was. It is not in uc_vids:
+ * mcast_vid_install() reads uc_vids to see whether a unicast rule owns the
+ * VID. */
+static struct mcv_rule mcast_vid_rule;
+static int mcast_vid_on;
 static struct mcv_out mcv, mcv_said;
 static int mcv_said_valid;
 
@@ -2243,6 +2249,13 @@ static void svc_vids_publish(void)
 			svc[mcv.rule[k].vid >> 3] |= (uint8_t)(1u << (mcv.rule[k].vid & 7));
 		mcv_mark(svc, &mcv.rule[k].vr);
 	}
+	/* The OMCI_MCAST_VID rule, when it was applied: its VID is the one the
+	 * stream reaches the host port on. */
+	if (mcast_vid_on) {
+		if (mcast_vid_rule.vid >= 1 && mcast_vid_rule.vid <= 4094)
+			svc[mcast_vid_rule.vid >> 3] |= (uint8_t)(1u << (mcast_vid_rule.vid & 7));
+		mcv_mark(svc, &mcast_vid_rule.vr);
+	}
 	for (int k = 0; k < mcv.nskip; k++)
 		if (mcv.skip[k].vid >= 1 && mcv.skip[k].vid <= 4094)
 			svc[mcv.skip[k].vid >> 3] |= (uint8_t)(1u << (mcv.skip[k].vid & 7));
@@ -2403,8 +2416,11 @@ static int mcast_vid_install(const struct omci_class *c47, const struct omci_cla
 		for (int g = 0; g < ning; g++) {
 			if (ingress_iphost[g])
 				continue;
-			if (bdgconn_add(ingress[g], (uint16_t)port, OMCI_DIR_DS, &rule.vr) >= 0)
+			if (bdgconn_add(ingress[g], (uint16_t)port, OMCI_DIR_DS, &rule.vr) >= 0) {
 				added++;
+				mcast_vid_rule = rule;
+				mcast_vid_on = 1;
+			}
 		}
 	}
 	mcast_vid_skip_said = skipped;
@@ -2424,6 +2440,7 @@ static int bdgconn_plan(void)
 
 	for (unsigned i = 0; i < sizeof uc_vids; i++)
 		uc_vids[i] = 0;
+	mcast_vid_on = 0;
 	if (!c47 || !c266 || !c268 || !c281 || !c84)
 		return -1;
 	for (int i = 0; i < MIB_ROWS && ning < 8; i++) {

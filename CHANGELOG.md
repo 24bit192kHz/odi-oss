@@ -535,7 +535,11 @@ listed here.
   VLAN row only for VIDs 2 to 4094), and a value that is not a VID is ignored
   whole, logged once. Applied by `apply.sh omci` as a rebuild in place, no
   re-registration; a change of the key to or from an invalid value is seen by
-  that reload too. Refs #593
+  that reload too. The VID of an applied rule is published to
+  `odi_switch.service_vids` with the other VLANs of the OLT, so `MGMT_VLAN`
+  equal to it is suspended by the management VLAN guard; it is not listed
+  with the key unset or invalid, with the GEM bridged, or when a unicast rule
+  owns the VID (that rule lists it). Refs #593, Refs #457
 
 - OMCI: the private WAN connection class 249 (`WANConfigCataDeti`, which
   some vendor firmware acts on and omcid only stores) is now one of the
