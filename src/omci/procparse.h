@@ -9,6 +9,9 @@
  *                    who holds each packet-redirect type
  *                    (kernel/extra/drivers/net/ethernet/odi/odi_omci.c,
  *                    odi_omci_proc_show).
+ *                    A "stag8100 <0|1>" line: 1 only when the driver has
+ *                    written the S-VLAN TPID 0x8100 setting and read both
+ *                    registers back (pp_stag8100).
  *   /proc/odi_gpon/status
  *                    a "sn <16 hex digits>" line -- the serial number the
  *                    GPON block ranges with -- and "alloc_ids <n> <id>...",
@@ -101,6 +104,28 @@ static inline int pp_redirect_holder(const char *buf, unsigned len, unsigned typ
 		}
 	}
 	return 0;
+}
+
+/* Whether the switch runs the S-VLAN TPID 0x8100 setting (odi_switch.stag8100,
+ * docs/SWITCH.md#s-vlan-tpid-0x8100), from the "stag8100" line of
+ * /proc/odi_omci: 1 when the driver wrote the two registers and read them
+ * back as written, 0 when the setting is off or did not take, -1 when there
+ * is no such line (a driver without the setting, or a truncated read).
+ * omcid plans an S-tag over a C-tag only on 1 (stag8100_now() in
+ * respond/apply_bridge.c); -1 is "cannot tell" and means the same as 0. */
+static inline int pp_stag8100(const char *buf, unsigned len)
+{
+	int at = pp_find_line(buf, len, "stag8100");
+	unsigned i;
+
+	if (at < 0)
+		return -1;
+	i = (unsigned)at + 9;
+	if (i >= len || (buf[i] != '0' && buf[i] != '1'))
+		return -1;
+	if (i + 1 < len && buf[i + 1] != '\n')
+		return -1;
+	return buf[i] - '0';
 }
 
 /* The eight serial-number bytes from the "sn" line of /proc/odi_gpon/status:

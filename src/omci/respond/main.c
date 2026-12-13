@@ -77,7 +77,7 @@ static void catch_signals(int fd, uint32_t tid)
 static void usage(void)
 {
 	out("usage: omcid [-a] [-r] [-d] [-f] [-w units] [-c caps-hex] [-s state]\n"
-	    "             [-g file] [-l file] [-m file] [-n file] [-p file] [-t file] [-u file] [-i file] [-j seconds] [-k pid] [-h]\n"
+	    "             [-g file] [-o file] [-l file] [-m file] [-n file] [-p file] [-t file] [-u file] [-i file] [-j seconds] [-k pid] [-h]\n"
 	    "\n"
 	    "The OMCI responder: registers for redirect type 1 and answers the\n"
 	    "OLT, and serves the omcli and omcicli queues.\n"
@@ -92,6 +92,8 @@ static void usage(void)
 	    "              of asking the driver (test only, see docs/BOOT.md)\n"
 	    "  -g file     read the Alloc-IDs and the serial from this file\n"
 	    "              instead of /proc/odi_gpon/status (test only)\n"
+	    "  -o file     read the S-VLAN TPID line (stag8100) from this file\n"
+	    "              instead of /proc/odi_omci (test only)\n"
 	    "  -l file     read the UNI link bit from this file instead of\n"
 	    "              the odi_switch host_link parameter (test only)\n"
 	    "  -M dir      the odi_switch parameter directory: service_vids is\n"
@@ -207,6 +209,11 @@ int main(int argc, char **argv)
 		 * file, the same reason as -s: qemu has no kernel of ours. */
 		else if (str_eq(argv[i], "-g") && i + 1 < argc) {
 			gpon_proc_path = argv[++i];
+		}
+		/* -o file: the /proc/odi_omci shape (its stag8100 line), for
+		 * the same reason. */
+		else if (str_eq(argv[i], "-o") && i + 1 < argc) {
+			omci_proc_path = argv[++i];
 		}
 		/* -l file: the UNI link bit (0 or 1), for the same reason. */
 		else if (str_eq(argv[i], "-l") && i + 1 < argc) {

@@ -46,6 +46,23 @@ int main(void)
 	   "malformed entry skipped");
 	ok(holder("registered: type=1 pid=", 1, &pid) == 0, "truncated pid: not a hit");
 
+	puts("/proc/odi_omci stag8100 line");
+	{
+		static const char on[] = "registered: type=1 pid=5\nstag8100 1\nframes_delivered 0\n";
+		static const char off[] = "registered:\nstag8100 0\n";
+		static const char last[] = "registered:\nstag8100 1";
+
+		ok(pp_stag8100(on, (unsigned)strlen(on)) == 1, "stag8100 1");
+		ok(pp_stag8100(off, (unsigned)strlen(off)) == 0, "stag8100 0");
+		ok(pp_stag8100(last, (unsigned)strlen(last)) == 1, "last line, no newline");
+		ok(pp_stag8100("registered:\n", 13) == -1, "no line (an older driver): cannot tell");
+		ok(pp_stag8100("stag8100 2\n", 11) == -1, "a value other than 0 or 1");
+		ok(pp_stag8100("stag8100 10\n", 12) == -1, "two digits");
+		ok(pp_stag8100("stag8100 1", 9) == -1, "cut before the value");
+		ok(pp_stag8100("", 0) == -1, "empty read: cannot tell");
+		ok(pp_stag8100("xstag8100 1\n", 12) == -1, "only at a line start");
+	}
+
 	puts("/proc/odi_gpon/status state line");
 	{
 		static const char f[] = "state 5 (O5)\nonu_id 26\n";

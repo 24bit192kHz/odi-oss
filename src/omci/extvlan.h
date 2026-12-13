@@ -261,6 +261,22 @@ struct evtocd_plan {
 const char *evtocd_plan(const struct evtocd_entry *e, uint16_t input_tpid,
 			uint16_t output_tpid, struct evtocd_plan *p);
 
+/* evtocd_plan() for a switch whose S-VLAN TPID is `stag8100` ? 0x8100 :
+ * 0x88a8 (odi_switch.stag8100, the "stag8100" line of /proc/odi_omci;
+ * docs/SWITCH.md, "S-VLAN TPID 0x8100"). With 0 it is evtocd_plan(). With 1
+ * the S-tag is a 0x8100 tag, told from the C-tag by its place:
+ *  - of two 0x8100 tags a double-tag filter names, the outer is the S-tag;
+ *  - an added tag that ends up outermost is the S-tag, in front of the
+ *    router C-tag or alone on an untagged frame (the PON port, an S-VLAN
+ *    uplink, is taken to read the outermost 0x8100 tag as the S-tag);
+ *  - a rule that leaves the frame only a tag of its own is refused (it would
+ *    come back as an S-tag to a C-tag rule), and so is any 0x88a8 tag, and
+ *    an added tag that becomes the S-tag with its priority from the DSCP.
+ * A rule that leaves three tags returns evtocd_three_tags in either mode. */
+const char *evtocd_plan_stag(const struct evtocd_entry *e, uint16_t input_tpid,
+			     uint16_t output_tpid, int stag8100, struct evtocd_plan *p);
+extern const char evtocd_three_tags[];
+
 /* What an entry that discards the frames it matches comes to: the classifier
  * has no drop action, the ACL has one, and it compares the C-tag's VID and
  * priority of a frame on its way in. So the entries that can be done are the

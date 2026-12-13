@@ -36,4 +36,10 @@ int odi_switch_boot_init(void);
  */
 void odi_switch_pin_sync(void);
 
+/* odi_switch_port.c: true only when odi_switch.stag8100 is on and the two
+ * S-VLAN registers read back as written (odi_sw_stag8100_apply(),
+ * odi_switch_dal.h). /proc/odi_omci prints it as "stag8100".
+ */
+extern bool odi_sw_stag8100_active;
+
 #endif /* ODI_SWITCH_API_H */

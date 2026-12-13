@@ -23,6 +23,20 @@
 VALUE=$(/etc/scripts/flash get IGMP_SNOOPING 2>/dev/null | sed 's/^[^=]*=//' | grep . || true)
 [ "$VALUE" = "1" ] || exec /etc/scripts/respawn-off.sh
 
+# SVLAN_TPID_8100=1 (docs/SETTINGS.md) makes the switch take an outer 0x8100
+# tag for the S-tag. igmpd takes the S-tag to be a 0x88a8 one, in the frames
+# it reads and in the tag it puts on a report that a rule gives an S-tag
+# (src/igmp/uplink.c), so on such a line it would misread both tags and send
+# its reports up with the wrong one. It is not started while that key is 1,
+# whatever IGMP_SNOOPING says, and the multicast stays flooded as without it.
+S8100=$(/etc/scripts/flash get SVLAN_TPID_8100 2>/dev/null | sed 's/^[^=]*=//' | grep . || true)
+[ "$S8100" = "1" ] && exec /etc/scripts/respawn-off.sh
+# The key is read at boot (REBOOT class): cleared without a reboot, the
+# switch keeps the setting until the next one, and the driver says so in the
+# stag8100 line of /proc/odi_omci. igmpd stays off while it does, so an
+# apply.sh igmp in between does not start it on such a switch.
+grep -qx 'stag8100 1' /proc/odi_omci 2>/dev/null && exec /etc/scripts/respawn-off.sh
+
 # IGMP_PON_DROP says whether the PON also drops IPv4 multicast no row names,
 # the one part that can cut a stream. Strictly opt-in: only 1 asks for it,
 # unset or anything else snoops without dropping.

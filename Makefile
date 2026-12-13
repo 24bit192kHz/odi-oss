@@ -189,6 +189,7 @@ test-host:
 	bash test/host_serdes_test.sh
 	bash test/sfp_host_ddm_test.sh
 	bash test/host_pause_test.sh
+	bash test/svlan_tpid_test.sh
 	bash test/dns_test.sh
 	bash test/tz_test.sh
 	bash test/mcast_drop_test.sh

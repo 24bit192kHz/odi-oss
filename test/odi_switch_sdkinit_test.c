@@ -159,6 +159,36 @@ static void test_switch_verb_soc_enable_before_pbo_write(void)
 	      "switch verb: every write into the PBO block (0x00f0xxxx) comes after the IP-enable write");
 }
 
+/* The svlan verb writes SVLAN_UPLINK_PORTS as 0, which undoes the S-VLAN TPID
+ * 0x8100 setting: the flag /proc/odi_omci prints as stag8100 must go to 0 with
+ * it, and nothing else clears it. */
+static void test_svlan_verb_clears_stag8100(void)
+{
+	odi_mock_reset();
+	odi_reg_write(0x230ccU, 0x810088a8U);
+	odi_reg_write(0x230c4U, 0xfU);
+	odi_sw_stag8100 = true;
+	odi_sw_stag8100_apply();
+	CHECK(odi_sw_stag8100_active, "test setup: the setting is active");
+	CHECK(odi_switch_sdkinit_verb("l2") == 0, "l2 verb replays");
+	CHECK(odi_sw_stag8100_active, "another verb leaves the flag alone");
+	CHECK(odi_switch_sdkinit_verb("svlan") == 0, "svlan verb replays");
+	CHECK(odi_reg_read(0x230c4U) == 0U, "svlan verb: SVLAN_UPLINK_PORTS is 0 again");
+	CHECK(!odi_sw_stag8100_active, "svlan verb: stag8100 no longer reads 1");
+	/* The PON bit is out too, so writing the parameter again must not
+	 * report the setting as verified, and writes nothing. */
+	odi_sw_stag8100_apply();
+	CHECK(!odi_sw_stag8100_active, "applied again with the PON port not an uplink: stays 0");
+	CHECK(odi_reg_read(0x230c4U) == 0U && odi_reg_read(0x230ccU) == 0x81008100U,
+	      "applied again with the PON port not an uplink: registers untouched (TPID as the verb left it)");
+	/* switch_init sets the uplink bits again; then the setting applies. */
+	odi_reg_write(0x230c4U, 0xfU);
+	odi_sw_stag8100_apply();
+	CHECK(odi_sw_stag8100_active && odi_reg_read(0x230c4U) == 0xeU, "uplink bits set again: verified, 1 again");
+	odi_sw_stag8100 = false;
+	odi_sw_stag8100_active = false;
+}
+
 /* No sdkinit.bin (a scratch directory with nothing in it): the verb fails
  * with the loader error, not -ENOENT-as-success, and touches nothing.
  */
@@ -177,6 +207,7 @@ static int run_unit_checks(void)
 	test_zero_event_verb_ok();
 	test_empty_list_matches_table();
 	test_switch_verb_soc_enable_before_pbo_write();
+	test_svlan_verb_clears_stag8100();
 	test_missing_table_refused();
 	CHECK(odi_replay_fw_host_loads > 0 &&
 	      odi_replay_fw_host_loads == odi_replay_fw_host_releases,
