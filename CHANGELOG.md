@@ -6,7 +6,8 @@ listed here.
 ## Unreleased
 
 - Releases: confd v1.23.0 and metricsd v1.13.0. The web UI shows the device
-  name on the sign-in page and no longer flashes the default name first,
+  name on the sign-in page too (`docs/SETTINGS.md`, `ODI_DEVICE_NAME`, said it
+  keeps the fixed text there) and no longer flashes the default name first,
   refuses a management VLAN the OLT uses for a service (except the one the
   stick keeps suspended) and shows when it is suspended. metricsd bounds
   every child it runs for its whole life (a child that closed its output and
