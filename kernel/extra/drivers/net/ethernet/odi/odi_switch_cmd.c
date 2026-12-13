@@ -162,7 +162,7 @@ static int tcont_reserve(uint32_t t, uint32_t n)
 #define ODI_SW_CMD30_A408		0xde1U	/* cmd 30, the three UNI PHY words */
 #define ODI_SW_CMD30_A412		0x0U
 #define ODI_SW_CMD30_A400		0x3a00U
-#define ODI_SW_CMD62_AGE_TICKS		3000U	/* cmd 62 when omcid sends 0 */
+#define ODI_SW_CMD62_AGE_TICKS		3000U	/* cmd 62 for a 0 */
 #define ODI_SW_CMD62_AGE_ON_LINK_DOWN	1U
 
 static const struct odi_switch_flow_ops *odi_sw_flow_ops;
@@ -230,8 +230,9 @@ void odi_switch_cmd_reset_state(void)
 		odi_sw_flow_ops->clear();
 }
 
-/* cmd 62: the ageing time. The argument is a raw 4-byte value; omcid
- * sends 0, which keeps the captured default.
+/* cmd 62: the ageing time. The argument is a raw 4-byte value in tenths of
+ * a second (omcid sends ten times the OLT ageing time, 3000 for its 300 s
+ * default); a 0 keeps the captured default.
  */
 static int cmd_mac_age_time(void *buf, uint32_t len)
 {

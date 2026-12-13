@@ -7,9 +7,9 @@ is the reasoning behind the order, for someone about to change it.
 `docs/HACKING.md` has the recovery mechanism the boot confirms to.
 
 rcS is the `/etc/inittab` `sysinit` entry; `rcS.pon` (the PON steps, stages
-6 onward below) is a `once` entry started right after rcS returns, at the
+11 onward below) is a `once` entry started right after rcS returns, at the
 same moment init starts the daemon `respawn` entries (syslogd, klogd, ntpd,
-metricsd, confd, dropbear, omcid) -- init does not wait for a `once` entry,
+metricsd, confd, dropbear, omcid, and the opt-in igmpd) -- init does not wait for a `once` entry,
 so `rcS.pon` runs concurrently with all of them coming up. `rcs-lib.sh` holds
 the functions both scripts share (`config_mounted`, `crumb`,
 `confirm_watchdog`, the PON step helpers) so they never drift into two
@@ -27,7 +27,9 @@ of flash read) and writes the state file again with the result, adding an
 (`docs/FLASHING.md`, "Checking the other slot"). Nothing in the boot
 waits for it, and it is safe to run again by hand: the web UI runs it after a
 commit to refresh the notice, and a run after the first of a boot does not
-wait for syslogd.
+wait for syslogd. A third `once` entry, `/etc/scripts/trial-guard.sh`, acts
+only on a trial boot: it registers the 300 s `trial` watchdog client that
+sends a trial nobody reaches back (`docs/FLASHING.md`).
 
 ## The rules every stage follows
 
@@ -161,9 +163,9 @@ reset: a trial that never answered still says how far it got
    fallback it can also scan. devtmpfs normally provides them; rcS makes
    sixteen pairs if `/dev/ptyp0` is missing.
 8. **The daemons are not started here any more.** syslogd, klogd, ntpd,
-   metricsd, confd, dropbear and omcid are each their own `respawn` entry
-   in `/etc/inittab`
-   (`/etc/scripts/svc-*.sh`, `docs/SETTINGS.md`, "native over hand-rolled"):
+   metricsd, confd, dropbear, omcid and the opt-in igmpd are each their own
+   `respawn` entry in `/etc/inittab`
+   (`/etc/scripts/svc-*.sh`, `docs/SETTINGS.md`, "Resilience"):
    busybox init starts all of them the moment this script returns and
    restarts whichever one exits, forever, on its own, with no chance of
    losing track of the pid the way the old shell-loop `supervise()` once
@@ -186,12 +188,13 @@ reset: a trial that never answered still says how far it got
    whole there either is emptied (`log_trim`, `rcs-lib.sh`).
 10. **Registering the watchdog clients**
     (`echo "omcid 60" > /proc/odi_wdt/register`): a deadline the kernel
-    enforces once omcid's own main loop starts pinging it, independent of
-    the one-shot boot confirmation below -- missing it later in the boot
-    resets the board just as surely as never confirming does. This still
-    happens here, inside rcS, before the daemon respawn entries start:
-    only the deadline is set, nothing is armed, so it does not matter that
-    omcid itself has not started yet.
+    enforces, independent of the one-shot boot confirmation below --
+    missing it resets the board just as surely as never confirming does.
+    Registering arms it at once, counted from the write, so a client that
+    never pings is caught too (`odi_wdt.h`): this happens here, inside rcS,
+    just before init starts the respawn entries, and only when omcid is
+    about to start (no `modules.off`, no `omcid.off`, the binary present,
+    not a safe-mode boot); omcid then has 60 s to send its first ping.
 
 rcS returns here; everything from this point on is `rcS.pon`, the PON
 steps, running concurrently with the respawn entries just started.
@@ -206,7 +209,7 @@ steps, running concurrently with the respawn entries just started.
     resets the
     board at 120 s of uptime unless this is written, which is what reverts
     a trial that never gets here (a hung kernel, a wedged rcS, or one of
-    the three checks below failing). It needs no network REACHABILITY --
+    the four checks below failing). It needs no network REACHABILITY --
     no ARP, no ping (`confirm-arp`, in `rcS.dev`, is the development
     exception that adds an ARP reply from a configured host on top) -- but it does refuse to confirm
     unless management is at least POSSIBLE:
@@ -446,14 +449,17 @@ leave there is readable from the image the stick reverts to.
 - **`breadcrumbs.on`**: every crumb is also appended, timestamped, to
   `/etc/config/breadcrumbs` (truncated each boot, synced after each line),
   with the host SerDes registers after the network and the PON registers
-  after the PON steps. After the services it lowers the soft-lockup
-  threshold to 20 s (the default 60 s is later than the watchdog, 42 s
-  after the last kick, so it never spoke) and hung tasks to 30 s, starts a
+  after the PON steps. After the services it starts a
   30 s heartbeat (uptime, free memory, load) to the kernel log, and writes
   `/etc/config/trial-diag.txt`, a network snapshot from the inside: one
   section per write, synced, each under `timeout 5`, and no `diag`, whose
   ioctl can block where `timeout` cannot end it. A write to flash through a
   path the trial is the first test of, so it is off unless asked for.
+  It also writes 20 to `softlockup_thresh` and 30 to
+  `hung_task_timeout_secs`, which change nothing on this kernel: 6.18 has
+  no `softlockup_thresh` (the soft-lockup threshold is twice
+  `watchdog_thresh`, 20 s by default) and the hung-task timeout is already
+  30 s in the config, both under the watchdog's 42 s.
 - The same questions go to the kernel log when `breadcrumbs.on` is set
   **or the config partition did not mount**: then this is the only
   diagnostic the boot gets.
@@ -476,7 +482,8 @@ leave there is readable from the image the stick reverts to.
   line: a `/proc/odi_init` verb with its argument, or `omcimods` (the
   switch init, then the watchdog confirmation -- omcid starts as its own
   respawn entry regardless), `gponsn auto` or `gponpw auto` (the values from the config
-  store), or `gponact` (waits for the omcid registration first, bounded,
+  store), `gponkeep auto` (`GPON_KEEP_DISABLE` and its marker, as the
+  built-in list does), or `gponact` (waits for the omcid registration first, bounded,
   same as the built-in list). A plain `laser` line is the verb itself:
   it ignores `optics.off` and `ODI_LASER_UNVERIFIED`. It is how the order above was found, one step per
   boot. A wrong list means no PON.

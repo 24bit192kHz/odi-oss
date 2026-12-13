@@ -87,10 +87,9 @@ struct cmd {
 	const char *help;
 };
 
-/* Only the commands that read. The setters are the same transport and are the
- * next thing to add; until each one's payload has been read out of its handler
- * rather than guessed, sending it would be writing bytes into a live daemon on
- * a hunch. */
+/* The commands of the stock daemon, readers and setters. One that writes needs -f
+ * (F_WRITE), and one omcid does not carry out is refused against omcid
+ * (F_NOOMCID). */
 static const struct cmd cmds[] = {
 { "get",  "sn",        1,  ANS_FILE,  A_NONE,   0, "serial number" },
 { "get",  "log",       3,  ANS_FILE,  A_NONE,   0, "runtime log level" },
@@ -219,7 +218,6 @@ static void usage(void)
 	    "own commands are used instead -- `omcli help` for those. A command marked\n"
 	    "[stock daemon only] is refused when omcid is listening: omcid does not\n"
 	    "implement it, and sending it would print nothing and change nothing.\n");
-	out("  Read commands only for now; the setters come with their payloads.\n");
 	out_flush();
 }
 

@@ -21,7 +21,7 @@ runs keep the stock syntax and output (see [the contract](#the-exporter-contract
 |  | before | now |
 |---|---|---|
 | size | 373,280 bytes | 21,208 bytes |
-| commands | 1,973 parsed, 929 wired, a handful working on 6.18 | 31, all working on 6.18 |
+| commands | 1,973 parsed, 929 wired, a handful working on 6.18 | 43 (and `help`, `exit`), all working on 6.18 |
 | links | nothing | nothing |
 
 ## Commands
@@ -194,6 +194,8 @@ one diag per scrape and pipes this batch into it (its `diag_secs` table):
     pon get transceiver temperature
     pon get transceiver voltage
     pon get transceiver alarm-status
+    pon get transceiver limits
+    pon get transceiver monitoring-type
     gpon get onu-state
     gpon get alarm-status
     mib dump counter port all
@@ -256,12 +258,16 @@ again without the `exit`, against `test/exporter_eof.golden`. The golden
 files were produced by the diag this rework replaced (the one whose output
 had been checked against the stock CLI on a stick), built with the same fake
 answers, so the test proves the rework changed nothing the exporter reads.
-If the exporter ever sends a new command, add it to `test/exporter.txt`,
+The two commands the exporter added later, `limits` and `monitoring-type`,
+are not in that batch: `make transceiver-test` pins them with
+`test/transceiver.txt` and `test/transceiver.golden`. If the exporter ever
+sends a new command, add it to `test/exporter.txt`,
 check its output against the stock CLI on a stick, and only then regenerate
 the golden files.
 
-`register get` has callers of its own: `rcS` and `network.sh` read the
-first two fields of each output line (`0x<address> 0x<value>`). Keep that
+`register get` has callers of its own: `host-serdes.sh` (which
+`network.sh` runs), `mcast-drop.sh`, `diag-bundle.sh` and the development
+hooks of `rcS.dev` read the first two fields of each output line (`0x<address> 0x<value>`). Keep that
 layout too.
 
 ## Build

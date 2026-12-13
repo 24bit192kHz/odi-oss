@@ -36,7 +36,7 @@ in `odi_replay.h`):
 | board init | `odi_board_data.c`, compiled in | write | SoC |
 | sdkinit, one verb at a time | `sdkinit.bin` | read, then write | SoC, table rows, table fills |
 | module load | `modload.bin` | read, then write | table rows, table fills |
-| GPON boot init | `gpon_init.bin` | write, serial-number words substituted | table rows |
+| GPON boot init | `gpon_init.bin` | write, serial-number words substituted | none: the GPON table cleans are code ([GPON boot init](#gpon-boot-init)) |
 
 The read before a register write is the full-mask read-modify-write the
 capture shows (`reg = (reg & 0) | value`). It is kept as a real read: it
@@ -401,18 +401,20 @@ garbage and this one does not.
 ## Command leaves
 
 `odi_switch_dal.h` declares one leaf per group of switch-core writes an
-OMCI driver command makes; `odi_switch_cmd.c` calls them. Each leaf is the
-register sequence of the stock image for that command, captured on ISP1
-during provisioning (`test/fixtures/isp1-260922-boot5.txt`), with the
-fields that vary between instances as parameters.
-`test/odi_switch_dal_test.sh` replays each leaf into a bracket and
-compares it with the matching `test/fixtures/dal-cmd*.txt`, whose header
-names the capture lines it came from. The stock driver names of the
+OMCI driver command makes; `odi_switch_cmd.c` calls them. The leaves of
+commands 10, 23, 25, 30, 32, 51, 62 and 64 are the register sequence of the
+stock image for that command, captured on ISP1 during provisioning
+(`test/fixtures/isp1-260922-boot5.txt`), with the fields that vary between
+instances as parameters. `test/odi_switch_dal_test.sh` replays each of
+them into a bracket and compares it with the matching
+`test/fixtures/dal-cmd*.txt`, whose header names the capture lines it came
+from. The capture has no write of commands 11, 24, 53 or 67; where their
+registers come from is in their own sections. The stock driver names of the
 commands, from the command table of the shipped binary:
 
 | cmd | stock name | leaf | file |
 |---|---|---|---|
-| 10 | getTransceiverStatus | `odi_ddm_get` | `odi_ddm.c` |
+| 10 | getTransceiverStatus | `odi_ddm_get_stock` | `odi_ddm.c` |
 | 23 | setPriQueue | `odi_sw_ponmac_queue_add` (downstream), `odi_sw_ponq_queue_add` (upstream) | `odi_switch_qos.c` |
 | 24 | clearPriQueue | `odi_sw_ponq_queue_del` | `odi_switch_qos.c` |
 | 25 | cfgGemFlow | `odi_sw_gpon_usflow_set` (downstream), `odi_sw_ponq_us_gem_set`, `_sidvalid_set`, `_glb_th_set`, `_sid2qid_set` (upstream) | `odi_switch_ds_gem.c`, `odi_switch_qos.c` |
@@ -425,8 +427,9 @@ commands, from the command table of the shipped binary:
 | 67 | setUniPortRate | `odi_sw_uni_police_set`, `odi_sw_uni_shape_set` | `odi_switch_port.c` |
 | 64 | setFloodingPortMask | `odi_sw_l2_flood_mask_set` | `odi_switch_port.c` |
 
-- **cmd 62**: one write of `L2_LOOKUP_SETUP`, AGE_TICKS 3000 and
-  AGE_ON_LINK_DOWN 1. The leaf is a read-modify-write, because the
+- **cmd 62**: one write of `L2_LOOKUP_SETUP`, AGE_TICKS the value omcid
+  sends (the OLT ageing time in tenths of a second, 3000 for the 300 s
+  default; 3000 as well for a 0, as captured) and AGE_ON_LINK_DOWN 1. The leaf is a read-modify-write, because the
   register also holds CAM_FULL_ACTION, ARP_AS_KNOWN, the two multicast
   hash-mode bits and CAM_OFF; the capture shows one write because the
   register reads 0 at that point.
@@ -493,8 +496,9 @@ commands, from the command table of the shipped binary:
   sends `{type, data[32]}` with the type (2 temperature, 3 supply voltage,
   4 bias current, 5 Tx power, 6 Rx power, the `odi_ddm.h` selectors) as a
   big-endian word at bytes 0-3, and reads the A2h word back, big-endian,
-  at `data[0..1]`. The command is a DDM read through `odi_ddm_get()`,
-  both bytes under `odi_i2c_lock`. Its writes are the capture's: the
+  at `data[0..1]`. The command is a DDM read through `odi_ddm_get_stock()`
+  (each byte read once, as the capture has it), both bytes under
+  `odi_i2c_lock`. Its writes are the capture's: the
   A2h device select (0x234413a in `I2C_MASTER_SETUP`, port 1), the byte
   address in `I2C_BYTE_ADDR` (0xbc) and START in `I2C_CMD` (0xc4), once
   per byte; the five captured instances are A2h 98, 104, 102, 100 and 96,
@@ -673,7 +677,12 @@ for the thing in the second column.
 | 263 | 18 | the GEM block length (`what=gem_block_length`) | the PON block keeps its own block length |
 
 The other refused commands of the list above (54, 55, 56, 71) are never sent
-by omcid and have no line.
+by omcid and have no line. Two more lines can appear though their command is
+carried out: `what=rate_limiter` (class 298, command 59 or 60) when the OLT
+asks for a limit the switch cannot give: on the PON or CPU port or on no
+port, in a slot past the last or of a kind past 2
+([Storm control](#storm-control)); `what=dscp_pbit_map` (command 52) only
+under a kernel without the DSCP map, never this one.
 
 ### Downstream queues
 
@@ -1127,7 +1136,7 @@ read has measured.
 | EtherType filter on tagged frames | refused | the EtherType behind a tag is not known |
 | VID copied from a tag whose VID the filter does not name (any-VID priority remap) | refused | whether C-tag action 1 with no VID source keeps the VID is not known |
 | priority copied between the two tags | refused unless the source is named in the filter, then done with its value | the source codes other than keep and assign are not known |
-| priority from the DSCP (treatment priority 15 of an added or replaced C-tag) | done: the row's C-tag priority source is the DSCP map written by cmd 52; the way back matches the VID at any priority. Refused for an S-tag, on the host lane, and on a mapper that splits the priorities over several GEM ports (the GEM port would have to follow a priority nobody knows yet). **Not run on a stick yet**, [DSCP to priority](#dscp-to-priority) | the register facts below; what the chip does with a non-IP frame is not known |
+| priority from the DSCP (treatment priority 15 of an added or replaced C-tag) | done: the row's C-tag priority source is the DSCP map written by cmd 52; the way back matches the VID at any priority. Refused for an S-tag, on the host lane, and on a mapper that splits the priorities over several GEM ports (the GEM port would have to follow a priority nobody knows yet). **The register path read back on a stick**; a rule provisioned by an OLT and the P-bit on the wire are not run, [DSCP to priority](#dscp-to-priority) | the register facts below; what the chip does with a non-IP frame is not known |
 | entry that discards the C-tagged frames of one VID (RemoveTags 3, not a default rule), the priority named or not | done, one ACL row on the UNI ports (a row for each priority when the table has an entry of that VID naming some: those priorities are left out, since the ACL decides first); nothing downstream | the ACL drop above |
 | discard of untagged frames, of every VID, of S-tagged or double-tagged frames, one that names an EtherType, or in a table that acts on S-tags, or with a rule of the same filter or of a priority only beside it | refused | VID 0 reads like no tag; the C-tag field behind an S-tag is not known; nothing orders two rules of one filter |
 | default rules: single-tag discard | done: tagged frames the table does not name are not passed | no row matches them, so they have no stream and are dropped |
@@ -1245,8 +1254,12 @@ internal priority a weight would derive from it, is what the register map's
 action list says; it has not been measured here. `tools/dscp-probe/dscp-probe.sh`
 is the experiment for the stick: it writes a known map and reads it back,
 writes the action row at a free index and reads it back, and puts both back.
-What a frame's P-bit is on the wire needs a tagged capture past the PON port
-(a tester on the line) and is not covered.
+**Measured on the ISP2 test stick** (PR #611, the probe, everything put back):
+the map written through the registers read back word for word, the port
+priority and the weights were unchanged, and an action row with C-tag priority
+source 5 was stored and read back with its rule row invalid. What a
+frame's P-bit is on the wire needs a tagged capture past the PON port (a
+tester on the line) and is not measured.
 
 Where the facts came from: the register addresses and the action codes are
 from the field lists of the chip's register map (the source the other names
@@ -1285,7 +1298,9 @@ omcid builds the Ethernet PM classes from (`odi_sw_uni_mib[]` in
 `ctr <name> <value>` lines like `/proc/odi_gpon/counters`: the raw hardware
 values, 32-bit ones wrapping, never cleared by the driver. The receive
 counters are what the UNI took in from the host (upstream), the transmit
-counters what the switch sent to it (downstream).
+counters what the switch sent to it (downstream). On the ISP2 test stick
+every one of the 33 equalled what `diag mib dump counter port 0` showed, and
+over 10 s the frames by size added up to the frames by kind, both ways.
 
 ## Downstream AES
 
@@ -1965,8 +1980,9 @@ signal, the holder of the probes ending) leaves the switch as found;
 #### What is not known
 
 The copy rule follows another implementation's decoded layout and the one
-rule the stock replay writes; it has not been run here, and neither has a
-frame been matched against a static multicast row (the row layout was
+rule the stock replay writes; the probe run below copied the host IGMP to
+the CPU with it, but no frame has been matched against a static multicast
+row yet (the row layout was
 checked by reading it back, `docs/KERNEL.md`). Whether the lookup is keyed
 on the MAC or on the group address follows `L2_LOOKUP_SETUP` bit 23, which
 reads 0 here (MAC); another implementation measured the MAC-keyed row

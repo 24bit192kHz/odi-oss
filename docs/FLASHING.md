@@ -129,7 +129,7 @@ login keys a stick in service does not carry (`USER_NAME`, `USER_PASSWORD`,
 reads them.
 
 **Read it.** Read the partitions in order and stream them to the host; do not
-stage them on the stick, whose `/tmp` is RAM and cannot hold 8 MiB
+stage them on the stick, whose `/tmp` is RAM (a tmpfs capped at 8 MB) and cannot hold 8 MiB
 (`docs/ACCESS.md`, "Copying files: scp"). Reading the `...ro` nodes cannot
 change the flash:
 
@@ -182,10 +182,13 @@ at a time and verify each before the next:
   half-written rootfs.
 
   **Before you point the next boot at a slot you wrote or restored by
-  hand**, check it from the running slot. Nothing below is a CRC check: the
-  stick has no CRC32 tool (`cksum` is the POSIX CRC, not the uImage one), so
-  the header and data CRC that U-Boot verifies cannot be recomputed there.
-  What can be checked, with the applets `fwu.sh` itself relies on:
+  hand**, check it from the running slot. Running this image,
+  `nv slotcheck <slot>` checks the uImage magic, header CRC and data CRC
+  and the squashfs superblock ("Checking the other slot", below). Running
+  the stock firmware, nothing below is a CRC check: it has no CRC32 tool
+  (`cksum` is the POSIX CRC, not the uImage one), so the header and data CRC
+  that U-Boot verifies cannot be recomputed there. What can be checked on
+  either, with the applets `fwu.sh` itself relies on:
 
   1. Which slot is running and what the environment says, so you do not
      touch the running slot or the committed one:
@@ -208,8 +211,8 @@ at a time and verify each before the next:
      says `EOF on -` when every byte of the member matches (as in the write
      check above). A dump taken with "Backing up the whole flash" compares
      whole partitions by md5.
-  4. What is **not** checked: the uImage header CRC and data CRC, and that
-     the kernel matches the rootfs next to it. Both are left to U-Boot at
+  4. What is **not** checked: the uImage header CRC and data CRC (unless
+     `nv slotcheck` ran), and that the kernel matches the rootfs next to it. Both are left to U-Boot at
      boot, which refuses a bad kernel and boots the committed slot
      instead, so the check that settles it is the trial below.
 
@@ -284,8 +287,8 @@ snapshot is taken before the first boot after a serial is set.
    copy), but confirm it yourself — the failure this protects against is a
    trial reverting *into* the unproven image instead of away from it.
 
-4. **Copy the tarball to the stick.** `/tmp` is ramfs on a device with a few
-   MB of free RAM, so do not unpack the whole tarball — `fwu.sh` streams
+4. **Copy the tarball to the stick.** `/tmp` is a RAM tmpfs (capped at 8 MB)
+   on a device with a few MB of free RAM, so do not unpack the whole tarball — `fwu.sh` streams
    each member out of it with `tar -O` and needs only itself and the
    checksum file on disk beside it:
 
@@ -576,10 +579,10 @@ the network is otherwise indistinguishable from one that never booted at
 all.
 
 - **Turn on breadcrumbs before the trial, from the currently running
-  stick**: `: > /etc/config/breadcrumbs.on`. `rcS` and `services` then
+  stick**: `: > /etc/config/breadcrumbs.on`. `rcS` and `rcS.pon` then
   append one timestamped line per boot stage to `/etc/config/breadcrumbs` —
-  config partition mounted, network address assigned, `rcS` done,
-  `services` done. That file lives on the config partition, which
+  config partition mounted, each SDK init step, network address assigned,
+  `rcS` done, the watchdog registration, each PON step, PON steps done. That file lives on the config partition, which
   `fwu.sh` never writes, so it **survives the revert**: after a failed
   trial, read `/etc/config/breadcrumbs` from the old (now running again)
   image to see exactly how far the new one got. Leave it off for a first

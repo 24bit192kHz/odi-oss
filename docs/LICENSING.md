@@ -62,7 +62,7 @@ upstream license:
 | Linux kernel headers (used to build uClibc-ng) | matches the kernel version they are paired with | GPL-2.0, with the usual "headers do not make your program a derivative work" exception |
 | busybox | 1.38.0 | GPL-2.0 |
 | dropbear (+ its `scp`) | 2026.94 | MIT-style (dropbear's own license, not GPL) |
-| iproute2 | 7.2.0 | GPL-2.0 |
+| iproute2 | 7.3.0 | GPL-2.0 |
 
 `bridge-utils` is deliberately not built at all (`packages/bridge-utils/README.md`),
 so it does not appear above.

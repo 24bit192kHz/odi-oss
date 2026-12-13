@@ -33,9 +33,12 @@
 #
 #   - the re-registration does not end with the ONU in O5 and services:
 #     result refused (the OLT deactivated the ONU three times, or disabled
-#     it), timeout (no O5 within the 150 s omcid waits), no_light (still
-#     dark at the 600 s cap: not a refusal), no_services,
-#     sn_not_applied, pw_not_applied or failed;
+#     it), timeout (no O5 within the 150 s omcid waits), no_services,
+#     sn_not_applied, pw_not_applied or failed. no_light (still dark at
+#     the 600 s cap) is not among them in practice: the watcher gives
+#     apply.sh only APPLY_S (170 s), so on a dark line it sees the reload
+#     still running and its revert is refused until omcid is done (the
+#     trial then ends as revert_failed);
 #   - within WATCH_S (600 s, the MIB reset loop window) of a good result, a
 #     MIB reset loop starts on a line that had none before the trial
 #     (omcli state, "mib resets");
@@ -57,10 +60,13 @@
 # the services, the MIB resets from the OLT and whether they were a loop,
 # and after it the reload result and the deactivations omcid counted.
 #
-# A revert asked for while omcid is still re-registering waits for that
-# re-registration to end (omcid finishes one before the next, at most its
-# 150 s O5 wait). Every wait is bounded; every state change is one rename
-# of the state file, under a mkdir lock.
+# A revert asked for during the first apply is handed to the watcher, which
+# takes it once apply.sh omci has returned (at most APPLY_S). A reload still
+# running then, on a dark line up to the 600 s dark cap of omcid, refuses
+# the revert: apply.sh omci does not signal omcid while it applies, so the
+# trial ends as revert_failed and identity-trial.sh revert is run again.
+# Every wait is bounded; every state change is one rename of the state file,
+# under a mkdir lock.
 set -u
 
 # confd starts its children with no environment; export a PATH so that

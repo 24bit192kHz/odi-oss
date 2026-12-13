@@ -114,8 +114,10 @@ register get 0x701040 1
 
 dev_services() {
 	if [ -f /etc/config/breadcrumbs.on ]; then
-		# The soft-lockup default (60 s) is later than the hardware
-		# watchdog (42 s after the last kick), so it would never speak.
+		# Both are already below the hardware watchdog (42 s after the
+		# last kick) on this kernel: 6.18 has no softlockup_thresh (the
+		# soft-lockup threshold is twice watchdog_thresh, 20 s), and the
+		# hung-task timeout is 30 s in the config (docs/BOOT.md).
 		[ -w /proc/sys/kernel/softlockup_thresh ] && echo 20 > /proc/sys/kernel/softlockup_thresh
 		[ -w /proc/sys/kernel/hung_task_timeout_secs ] && echo 30 > /proc/sys/kernel/hung_task_timeout_secs
 		# Uptime, free memory and load every 30 s: it puts a time on

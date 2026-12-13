@@ -10,7 +10,7 @@
  * pretended.
  *
  * Every entry below is real. The hex is assembled from the captured
- * `omcicli mib get 171 --vendor` dump of isp1 (ref/vendor-mib-171.txt), field
+ * `omcicli mib get 171 --vendor` dump of isp1 (kept outside this tree), field
  * by field through the documented shifts, and the decode is asserted to return
  * the numbers that dump printed. That makes this a round trip against a device
  * capture rather than against itself.

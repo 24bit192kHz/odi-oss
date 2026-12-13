@@ -484,7 +484,8 @@ void odi_sw_uni_shape_set(uint32_t port, uint32_t units)
 /* ---- Storm control and the meter pool (cmd 59 and 60) --------------------
  *
  * Register facts from another open implementation's measurements of the same
- * chip, not read on this stick yet (docs/SWITCH.md#storm-control):
+ * chip; the broadcast class of port 0 was then measured on a stick of this
+ * tree, the other classes were not (docs/SWITCH.md#storm-control):
  *
  *   0x017048 / 0x017058  broadcast: enable (bit p), meter select (4 bits at
  *                        4p)
@@ -497,8 +498,8 @@ void odi_sw_uni_shape_set(uint32_t port, uint32_t units)
  *                        cleared by writing a one
  *
  * Every meter reads rate 0x7ffff and bucket 0x3fff out of reset: no limit.
- * Packet mode is the one measured to drop a storm class (broadcast and
- * unknown unicast); a byte-mode meter bound to a class set its latch without
+ * Packet mode is the one measured to drop a storm class (broadcast, on a
+ * stick of this tree); a byte-mode meter bound to a class set its latch without
  * a drop being seen, which is why the unit here is a packet and not a byte.
  */
 #define ODI_SW_STORM_EN_BASE(c)		((c) == ODI_SW_STORM_UC ? 0x17040U : \

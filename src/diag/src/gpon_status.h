@@ -16,7 +16,7 @@
 
 /* buf need not be NUL-terminated; len is the byte count the read returned
  * (short reads are fine, only the first line matters). Returns 0
- * and fills *state (0-7, per gpon_state_name()) on a well-formed "state N"
+ * and fills *state (0-7, the index of gpon_states[] in commands.c) on a well-formed "state N"
  * first line; -1 otherwise -- wrong prefix, no digits, or N out of range,
  * which the caller treats the same as the file being absent. */
 int gpon_proc_parse_state(const char *buf, unsigned len, uint32_t *state);

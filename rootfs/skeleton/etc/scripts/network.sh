@@ -73,7 +73,7 @@ addr|vlan) [ "${2:-}" = -n ] && DRY=1 ;;
 vlan-status) ;;
 configured) ;;
 primary) ;;
-*)    echo "usage: $0 [addr [-n]|vlan [-n]|vlan-status|configured|primary]" >&2; exit 1 ;;
+*)    echo "usage: $0 [boot|addr [-n]|vlan [-n]|vlan-status|configured|primary]" >&2; exit 1 ;;
 esac
 
 CONF=${CONF:-/var/config/lastgood.xml}
