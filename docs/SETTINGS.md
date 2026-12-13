@@ -78,7 +78,7 @@ is still waiting after an omcid respawn that resumes its MIB:
   ports, `OMCI_VEIP_SLOT_ID`, bit 64 of `OMCI_CUSTOM_ME`): **INTERRUPTS INTERNET**. omcid itself writes
   `gpondeact`, clears its MIB as a MIB reset does, holds three seconds, gives
   the driver the new serial number and password (`gponsn`, `gponpw`, the
-  same verbs rcS writes at boot), writes `gponact`, and the OLT sees the ONU
+  same verbs rcS.pon writes at boot), writes `gponact`, and the OLT sees the ONU
   range again, resets its MIB and provisions every service from scratch. The
   process stays up: no respawn, no snapshot resume, no second omcid. The
   report keys count only while the identity switch is on, since with it off

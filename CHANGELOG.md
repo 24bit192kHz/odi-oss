@@ -5,6 +5,9 @@ listed here.
 
 ## Unreleased
 
+- Docs: `docs/SETTINGS.md` (MIB reset) and `docs/KERNEL.md` (driver table)
+  still said rcS writes the PON verbs (`gponsn`, `gponpw`, `gponact`); the
+  `once` entry `rcS.pon` writes them since the PON steps left rcS.
 - Docs: `docs/SETTINGS.md` counted 24 stock keys this image acts on, 22 of
   them offered by the web UI (26 and 24; `docs/HACKING.md` and
   `docs/IMPROVEMENTS.md` gave the same old numbers), named web UI places
