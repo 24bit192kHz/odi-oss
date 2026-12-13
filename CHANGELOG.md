@@ -5,6 +5,19 @@ listed here.
 
 ## Unreleased
 
+- `make lint` checks the documentation references (`tools/check-doc-links.py`,
+  tested by `test/check_doc_links_test.sh`): markdown links and `file.md#anchor`
+  references in docs, READMEs, code comments and scripts must reach an existing
+  file and heading (GitHub slug rules), and a `FILE.md, "Section title"`
+  reference, also one that wraps over lines, must name a title that is in that
+  file. Outside markdown only comment lines are searched for titles, so a shell
+  argument such as `cp README.md "$T/"` is not one; a number after an anchor
+  (`file.md#anchor, #123`) is an issue number, not a second anchor. The
+  checker and the files under a `fixtures` directory are not read as referrers
+  but may be linked to. CHANGELOG.md is read as a target only. It found one
+  reference cut by a line wrap in the QoS driver comment, fixed. The test
+  fixture C files (`driver.c`, `wrap.c`), which cannot carry an SPDX header
+  (the test expects their line numbers), are annotated in `REUSE.toml`.
 - docs/TOOLS.md: how to give the stick NTP when the router serves NTP only on
   its LAN segments and reaches the stick through an address on its WAN port: a
   host route to one public NTP server, and source NAT plus one firewall rule

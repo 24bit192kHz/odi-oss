@@ -91,9 +91,10 @@ void odi_sw_ponmac_queue_add(uint32_t th)
 /* ---- The UNI egress scheduler: downstream queues (cmd 23, direction DS) ---
  *
  * Registers read on a stick and checked against another open
- * implementation's measurements of the same chip (docs/SWITCH.md#downstream-
- * queues); local to this file, like the UNI limit registers in
- * odi_switch_port.c, because they are not in the diag register table.
+ * implementation's measurements of the same chip, see
+ * docs/SWITCH.md#downstream-queues; local to this file, like the UNI limit
+ * registers in odi_switch_port.c, because they are not in the diag register
+ * table.
  *
  *   0x01c0b0 + 4p      priority to queue: eight 3-bit entries, priority i
  *                      at bits 3i+2..3i

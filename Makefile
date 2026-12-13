@@ -26,7 +26,7 @@ help:
 	@echo "  test-omci-respond  omcid unit tests (class 171 decode), test-igmp  igmpd unit tests"
 	@echo "  fuzz-omci       omcid on the host under libFuzzer, ASan and UBSan, FUZZ_SECONDS (60) per target (needs clang)"
 	@echo "  fuzz-omci-replay  the fuzz seeds and every input that once broke omcid (part of test-host)"
-	@echo "  lint            shellcheck every script here, the repo rules, REUSE compliance"
+	@echo "  lint            shellcheck every script here, the repo rules, doc links, REUSE compliance"
 	@echo "  check-applets   every command the on-device scripts run is in the image (part of lint)"
 	@echo "  cppcheck        static analysis of every C file here (about a minute on 8 cores; not part of test)"
 	@echo "  test-rcs        the rcS action trace against its goldens (needs out/busybox, docker)"
@@ -167,6 +167,7 @@ test-host:
 	bash test/config_backup_test.sh
 	bash test/bump_deps_test.sh
 	bash test/check_applets_test.sh
+	bash test/check_doc_links_test.sh
 	bash test/fetch_releases_test.sh
 	bash test/flash_test.sh
 	bash test/identity_test.sh
@@ -522,6 +523,11 @@ lint:
 		exit 1; \
 	fi
 	@echo "workflow actions pinned to commit SHAs: clean"
+	@# A documentation reference that points at nothing: a markdown link or
+	@# file.md#anchor to a heading that is gone, a file.md, "Title" whose
+	@# title was renamed (tools/check-doc-links.py says what it reads).
+	@python3 -I tools/check-doc-links.py
+	@echo "documentation links and anchors resolve: clean"
 	@./tools/check-doc-pins.sh
 	@echo "documented version pins match the code: clean"
 	@# REUSE: every file has a copyright and a license, in its header or in
