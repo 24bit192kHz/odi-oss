@@ -204,7 +204,8 @@ says how.
 ### Triage of scan findings
 
 The scan is `tools/cve-scan.sh` (the weekly `cve-scan.yml` and the release
-job, above). For busybox it queries the NVD by CPE name; it never fails a job.
+job, above). For busybox it queries the NVD by CPE name; a finding never fails
+a job (only a scan that cannot run does, and not in the release job).
 This repository does not run a third-party scanner such as grype; one that
 flags busybox 1.38.0 does so from the same kind of CPE match.
 
@@ -224,19 +225,29 @@ master was read at that date):
 | CVE | Function | Upstream fix | NVD severity (CVE.org vector) | Decision |
 |---|---|---|---|---|
 | CVE-2026-38753 | `awk_sub` use-after-free (awk) | none found in master; only a mailing-list patch | Medium 4.9, local | wait for upstream |
-| CVE-2026-38754 | `ifsbreakup` (ash) | commit a448b6d (2026-06-18) on master, in no release | Medium 5.1, local | wait for the release that carries it |
+| CVE-2026-38754 | `ifsbreakup` (ash) | commit a448b6d (authored 2026-06-18) on master, in no release | Medium 5.1, local | wait for the release that carries it |
 | CVE-2026-38755 | `evalcommand` per the NVD text; the one reference describes an `evalfun` recursion stack overflow | none found in master | Low 2.9, local | wait for upstream; the description and the reference disagree |
 
 The NVD record of each also carries a second score, 7.5 High with a network
 vector, from a different source (id 134c704f-9b21-4f2e-91b3-4a467353bcc0); the
 decisions above rest on the call sites, not on either score.
 
-Both ash and awk are enabled. The only shell the management daemon starts is
-`/bin/sh` on two constant scripts (`apply_omci` in confd `mib.c` and the
-reboot in `routes.c`), with no request data in them, so reaching these
-functions takes someone who can already run shell or awk on the stick. The
-boot and service scripts under `rootfs/skeleton` also run ash and awk; this
-check did not audit whether any of them feeds attacker-chosen text to awk.
+Both ash and awk are enabled. The only shell the management daemon starts
+with `sh` is `/bin/sh` on two constant scripts (`apply_omci` in confd `mib.c`
+and the reboot in `routes.c`), with no request data in them. It also runs
+scripts directly (`flash`, `identity.sh`, `mgmt-addr.sh`, `apply.sh`), and
+those take values from the web UI as arguments. What those scripts do with
+them, read 2026-12-13 under `rootfs/skeleton/etc/scripts`: the awk program
+text is a constant everywhere a value is involved, and the value goes in as
+data (`awk -v` in `flash` `add_default`, line 119; `ENVIRON` in `identity.sh`
+`set_odi`, line 280); the `eval` calls take a variable name from a constant
+list or from a key checked against one (`trial-lib.sh` lines 56 and 69,
+`mgmt-addr.sh` lines 122, 226 and 243), and the value is expanded quoted;
+`ntp-event.sh` writes the ntpd values with `printf '%s'` (line 36). Reaching
+`awk_sub` or `ifsbreakup` therefore still takes someone who can already run
+shell or awk on the stick. Not traced: scripts that read OMCI-provided text
+(the diag bundle and summary scripts run awk programs that are constants, over
+dumps that carry such text), and `dropbear` logins, which are a shell by design.
 
 ## Public references this code is written against
 
