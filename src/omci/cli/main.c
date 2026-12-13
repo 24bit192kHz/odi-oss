@@ -86,7 +86,7 @@ struct cmd {
 	const char *help;
 };
 
-/* The stock daemon's commands, readers and setters. One that writes needs -f
+/* The commands of the stock daemon, readers and setters. One that writes needs -f
  * (F_WRITE), and one omcid does not carry out is refused against omcid
  * (F_NOOMCID). */
 static const struct cmd cmds[] = {
