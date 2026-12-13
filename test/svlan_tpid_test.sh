@@ -110,7 +110,7 @@ printf 'registered:\n' > "$T/odi_omci"
 t "status: an older driver has no line" "active=$" "$(sh "$S" status)"
 
 # ---- REBOOT class: there is no live verb
-t "apply.sh has no verb for it" "^$" "$(grep -i 'svlan' "$A")"
+t "apply.sh has no verb for it" "^$" "$(grep -i 'svlan' "$A" | grep -v '^[[:space:]]*#')"
 
 # ---- placement and the key store
 t "network.sh calls svlan-tpid.sh boot" "SVLAN_TPID_SH\" boot" "$(cat "$N")"
