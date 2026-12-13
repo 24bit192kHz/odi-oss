@@ -224,21 +224,20 @@ check "OMCI_CUSTOM_ME 64: the ONU capability entity exists" \
 stop
 sed -i 's/"VLAN_CFG_TYPE" Value="2"/"VLAN_CFG_TYPE" Value="1"/; /OMCI_CUSTOM_ME/d' /var/config/lastgood.xml
 
-# The software image flags are the flash slots the boot recorded.
+# The software image flags do not follow the flash slots: image 0 is active
+# and committed whichever slot runs, with or without the slot record, so a
+# respawn after the boot recorded the slots reports what the boot did.
 rm -f /var/run/omcid-swimage
-printf 'running=1\nsw_active=1\nprimary_sw_commit=0\nuncommitted=1\n' > /var/run/odi-slot
+printf 'running=1\nsw_active=1\nprimary_sw_commit=1\nuncommitted=0\n' > /var/run/odi-slot
 start respond/build/omcid /tmp/live-s.log -g /tmp/live-gpon -l /tmp/live-link
-check "running slot 1, committed slot 0: image 0 is committed" "$(attr 7 0 2)" "01"
-check "image 0 is not active" "$(attr 7 0 3)" "00"
-check "image 1 is not committed" "$(attr 7 1 2)" "00"
-check "image 1 is active" "$(attr 7 1 3)" "01"
-stop
-printf 'running=0\nsw_active=0\nprimary_sw_commit=0\nuncommitted=0\n' > /var/run/odi-slot
-start respond/build/omcid /tmp/live-t.log -g /tmp/live-gpon -l /tmp/live-link
-check "running and committed slot 0: image 0 is active and committed" \
+check "running and committed slot 1: image 0 is still active and committed" \
       "$(attr 7 0 2)$(attr 7 0 3)$(attr 7 1 2)$(attr 7 1 3)" "01010000"
 stop
 rm -f /var/run/odi-slot
+start respond/build/omcid /tmp/live-t.log -g /tmp/live-gpon -l /tmp/live-link
+check "no slot record: image 0 is active and committed" \
+      "$(attr 7 0 2)$(attr 7 0 3)$(attr 7 1 2)$(attr 7 1 3)" "01010000"
+stop
 
 # The version follows the reported version of the ACTIVE image.
 : > /var/config/omci-identity.on

@@ -75,6 +75,25 @@ static int odi_gpon_fsm_holds_onu_id(const struct odi_gpon_fsm *fsm)
 	       fsm->state == ODI_GPON_STATE_O6;
 }
 
+/* The ONU-ID this ONU holds, or -1 when it holds none. fsm->onu_id is 0
+ * both for ONU-ID 0, a valid ID (G.984.3 Table 5-1: 0 to 253), and for
+ * none, so the state says which: O4, O5 and O6 hold one.
+ */
+int odi_gpon_fsm_onu_id_get(const struct odi_gpon_fsm *fsm)
+{
+	return odi_gpon_fsm_holds_onu_id(fsm) ? (int)fsm->onu_id : -1;
+}
+
+/* The ONU-ID a Dying_Gasp carries, or -1 when none is to be sent: the ONU
+ * is ranging or operating (O4 or O5), the states the message is for.
+ */
+int odi_gpon_fsm_dying_gasp_id(const struct odi_gpon_fsm *fsm)
+{
+	if (fsm->state == ODI_GPON_STATE_O4 || fsm->state == ODI_GPON_STATE_O5)
+		return (int)fsm->onu_id;
+	return -1;
+}
+
 /* A directed message is ours only while this ONU holds an ONU-ID, which is
  * from Assign_ONU-ID (O3 -> O4) until it is discarded (every way out to
  * O1, O2 or O7): O4, O5 and O6. fsm->onu_id reads 0 both for ONU-ID 0 and

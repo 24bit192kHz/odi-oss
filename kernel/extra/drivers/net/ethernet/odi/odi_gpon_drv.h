@@ -185,11 +185,19 @@ uint32_t odi_gpon_hw_get_ber_interval_frames(void);
  */
 void odi_gpon_hw_send_us_ploam(const struct odi_gpon_ploam *msg);
 
-/* The same push, then waits up to wait_us for the urgent queue to empty,
- * which says the message left: 0 left, -EBUSY not queued, -ETIMEDOUT
- * queued but still waiting. Used by the Dying_Gasp reboot notifier.
+/* The same push, returning its result: 0 queued, -EBUSY not queued (the
+ * message is counted in ploam_us_dropped). The caller holds odi_gpon_lock,
+ * which also protects that counter. Used by the Dying_Gasp reboot notifier,
+ * with odi_gpon_hw_us_ploam_drain_wait() after the lock is released.
  */
-int odi_gpon_hw_send_us_ploam_wait(const struct odi_gpon_ploam *msg, unsigned int wait_us);
+int odi_gpon_hw_push_us_ploam(const struct odi_gpon_ploam *msg);
+
+/* Waits up to wait_us for the urgent queue to empty, which says the last
+ * message pushed left (it drains one message per PLOAMu the OLT grants):
+ * 0 left, -ETIMEDOUT still queued. A bounded atomic poll of one status
+ * bit; it writes nothing and needs no lock.
+ */
+int odi_gpon_hw_us_ploam_drain_wait(unsigned int wait_us);
 
 /* Extended_Burst_Length (G.984.3 clause 9.2.3.20): the type 3 preamble
  * byte counts before ranging and once ranged. Rewrites the burst overhead

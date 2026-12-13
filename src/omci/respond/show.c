@@ -640,6 +640,9 @@ uint32_t cli_conn(void)
 			(long)r->vlan_op.out.tag_count,
 			(long)r->vlan_op.out.out_tag.pri,
 			(long)r->vlan_op.out.out_tag.vid);
+		if (r->vlan_op.inner_act.pri_op == OMCI_PRIOP_FROM_DSCP ||
+		    r->vlan_op.outer_act.pri_op == OMCI_PRIOP_FROM_DSCP)
+			out("    priority: from the DSCP (map of class 171 attribute 8)\n");
 		n++;
 	}
 	out_fmt("%d service%s\n", (long)n, n == 1 ? "" : "s");
@@ -806,7 +809,8 @@ uint32_t cli_services(void)
 	return OMCLI_OK;
 }
 
-/* `bridge <ingressMeId> <gemPort> <dir>` -- build one N:1 all-pass rule.
+/* `bridge <ingressMeId|any> <gemPort> <dir> [vid|transparent]` -- build one
+ * N:1 rule: the manual tag of the store, the VID given, or (transparent) none.
  *
  * Explicit rather than automatic on purpose: the five-way choice of generator
  * needs the MIB tree the vendor maintains, and this is the one branch whose
@@ -919,10 +923,14 @@ uint32_t cli_vlan(void)
 	}
 	{
 		struct cfg_snap live;
+		unsigned clash = mgmt_vlan_clash();
 
 		cfg_snap_take(&live);
 		cfg_load_vlan();
 		cfg_show_vlan();
+		if (clash)
+			out_fmt("mgmt vlan   %d suspended: the OLT uses VLAN %d for a service (MGMT_VLAN is kept, and applies again when the OLT stops using it)\n",
+				(long)clash, (long)clash);
 		show_not_applied(&live, CFGD_VLAN | CFGD_FWDOP | CFGD_EAPOL);
 		vlanCfg = live.vlan;
 	}
@@ -953,7 +961,7 @@ uint32_t cli_ident(void)
 		show_not_applied(&live, CFGD_SN | CFGD_PLOAM | CFGD_LOID |
 				 CFGD_LOID_PWD | CFGD_SW_VER1 | CFGD_SW_VER2 |
 				 CFGD_MODEL | CFGD_OMCC_VER | CFGD_PRODUCT |
-				 CFGD_HW_VER | CFGD_SWITCH);
+				 CFGD_HW_VER | CFGD_VENDOR_ID | CFGD_SWITCH);
 		ident = live.ident;
 		report = live.report;
 	}
@@ -971,9 +979,25 @@ uint32_t cli_cfgset(void)
 	const char *path = cli_arg(1), *dir = cli_arg(2);
 	const char *key = cli_arg(3), *value = cli_arg(4);
 
+	long lock;
+	int rc;
+
 	if (!path || !dir || !key)
 		return OMCLI_EARGS;
-	if (cfg_set(path, dir, key, value ? value : "") != 0) {
+	/* The writer lock every config write takes (flash, identity.sh), so
+	 * this one cannot interleave with them. Not waited for: this is the
+	 * loop that pings the watchdog, so a held lock is an answer, not a
+	 * wait. */
+	lock = sys_create(FLASH_LOCK_PATH, O_WRONLY | O_CREAT, 0600);
+	if (lock < 0 || sys_flock((int)lock, LOCK_EX | LOCK_NB) != 0) {
+		if (lock >= 0)
+			sys_close((int)lock);
+		out("busy, a flash holds the writer lock\n");
+		return OMCLI_EFAIL;
+	}
+	rc = cfg_set(path, dir, key, value ? value : "");
+	sys_close((int)lock);            /* lets the lock go */
+	if (rc != 0) {
 		out("write failed\n");
 		return OMCLI_EARGS;
 	}
@@ -1124,7 +1148,9 @@ uint32_t cli_check(void)
 uint32_t cli_help(void)
 {
 	out("omcid commands\n"
-	    "  mib [all|classId] [entityId]   the MIB this daemon has been told\n"
+	    "  mib [all|classId|className] [entityId] [--secrets]\n"
+	    "                                 the MIB this daemon has been told;\n"
+	    "                                 credentials masked unless --secrets\n"
 	    "  flows                          the gem flow tables, per direction\n"
 	    "  caps                           the device capability blob, decoded\n"
 	    "  tcont                          entity id to driver index\n"
@@ -1132,17 +1158,20 @@ uint32_t cli_help(void)
 	    "                                 queues, rates, gem flows (read only)\n"
 	    "  conn                           the bridge connections we built\n"
 	    "  services                       installed VLAN rule status (read only)\n"
-	    "  bridge <ingress|any> <gem> <dir>  build one N:1 all-pass rule\n"
+	    "  bridge <ingress|any> <gem> <dir 1|2|3> [vid|transparent]\n"
+	    "                                 build one N:1 rule by hand: the\n"
+	    "                                 manual tag, this VID, or no VLAN op\n"
 	    "  state                          serial, device, onu state\n"
 	    "  provision                      what the OLT provisioned: T-CONTs,\n"
 	    "                                 GEM ports, VLANs, traffic descriptors\n"
 	    "  voip [--secrets|--secrets-list]  the voice lines the OLT provisioned,\n"
 	    "                                 number and login masked, no password\n"
+	    "  vlan [cs]                      the manual VLAN from the config store\n"
 	    "  ident [cs hs [odi]]            identity from the config store\n"
 	    "  cfgset <file> <dir> <key> <v>  write one key into a config store\n"
 	    "  frames [--pcap FILE] [--full]  the last OMCI frames as bytes, or as\n"
 	    "                                 a pcap; secrets and serial masked\n"
-	    "                                 unless --full"
+	    "                                 unless --full\n"
 	    "  help\n");
 	return OMCLI_OK;
 }

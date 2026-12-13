@@ -152,6 +152,36 @@ static inline int pp_gpon_state(const char *buf, unsigned len)
 	return buf[i] - '0';
 }
 
+/* The downstream LOS the driver last saw, from the "last_los_ms <ms> state
+ * <0|1>" line of /proc/odi_gpon/status: *edge_ms is the monotonic time of the
+ * last rising edge (0 = none since the driver loaded), *on whether the LOS
+ * bit read as set the last time it was looked at. 0 on a well-formed line,
+ * -1 when there is none (a kernel that does not publish it): "cannot tell",
+ * never "light". */
+static inline int pp_gpon_los(const char *buf, unsigned len,
+			      unsigned long *edge_ms, int *on)
+{
+	int at = pp_find_line(buf, len, "last_los_ms");
+	unsigned i, nd = 0;
+	unsigned long v = 0;
+
+	if (at < 0)
+		return -1;
+	i = (unsigned)at + 12;
+	for (; i < len && buf[i] >= '0' && buf[i] <= '9' && nd < 12; i++, nd++)
+		v = v * 10 + (unsigned long)(buf[i] - '0');
+	if (!nd || i + 7 > len || buf[i] != ' ' || buf[i + 1] != 's' ||
+	    buf[i + 2] != 't' || buf[i + 3] != 'a' || buf[i + 4] != 't' ||
+	    buf[i + 5] != 'e' || buf[i + 6] != ' ')
+		return -1;
+	i += 7;
+	if (i >= len || (buf[i] != '0' && buf[i] != '1'))
+		return -1;
+	*edge_ms = v;
+	*on = buf[i] == '1';
+	return 0;
+}
+
 /* The shared reader of an "<key> <n> <id>..." line, ids below 4096. */
 static inline int pp_id_list(const char *buf, unsigned len, const char *key,
 			     unsigned keylen, uint16_t *out, unsigned max)

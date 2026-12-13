@@ -175,6 +175,11 @@ typedef char omci_learn_limit_size_check[
 #define OMCI_PORT_BRIDGING_CMD  63
 #define OMCI_PAUSE_CONTROL_CMD  40
 
+/* Command 52 (setDscpRemap): 64 bytes, byte n the priority (0..7) of DSCP n.
+ * The map is switch-wide. */
+#define OMCI_DSCP_REMAP_CMD     52
+#define OMCI_DSCP_REMAP_LEN     64
+
 typedef char omci_dot1rl_size_check[
 	(sizeof(struct omci_dot1rl) == OMCI_DOT1RL_LEN) ? 1 : -1];
 typedef char omci_flood_size_check[

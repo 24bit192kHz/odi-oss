@@ -7,7 +7,7 @@ behind every rule here.
 
 ## Layout
 
-    Makefile                the whole build; `make help` lists every target
+    Makefile                the whole build; `make help` lists the main targets
     toolchain/               which toolchain images we build with: images.env (digest pins), image.sh; built in the odi-toolchain repo
     kernel/                  Linux 6.18 for the RTL9602C
       618/fetch.sh, mainline/, patches/, config
@@ -22,16 +22,16 @@ behind every rule here.
     test/                    host-side and qemu-based test harnesses
     tools/                   developer tooling: remote-build.sh, kernel-footprint.sh, objdiff.sh, fetch-refs.sh, memprobe, regdump, regtrace, lint helpers
       regtrace/tables/       the register replay tables as text, the source of /lib/firmware/odi/*.bin
-    docs/                    HACKING.md (contributor guide), BOOT.md, KERNEL.md, SWITCH.md, TOOLS.md, SETTINGS.md, BUILDING.md, FLASHING.md, ACCESS.md, CROSS-COMPILING.md, COMPARISON.md, IMPROVEMENTS.md, LICENSING.md, REFERENCES.md; kb/ field notes
+    docs/                    HACKING.md (contributor guide), BOOT.md, KERNEL.md, SWITCH.md, TOOLS.md, SETTINGS.md, BUILDING.md, FLASHING.md, ACCESS.md, CROSS-COMPILING.md, COMPARISON.md, QUALIFICATION.md, IMPROVEMENTS.md, LICENSING.md, REFERENCES.md; kb/ field notes
 
 ## Build and test commands
 
     make image-all           # everything, from a clean clone
     make image                # just the tarball, once the pieces exist
-    make test                  # lint + test-host + test-diag + test-omci, side by side (about a minute on a native x86_64 host)
+    make test                  # lint + test-host + test-diag + test-omci-respond + test-igmp + test-omci, side by side (about a minute on a native x86_64 host)
     make test-host              # host-side unit tests, no Docker/stick needed
     make test-diag              # diag, including the exporter contract (byte-for-byte goldens)
-    make test-rcs               # what rcS executes and writes to /proc, three flag sets, against goldens (needs out/busybox)
+    make test-rcs               # what rcS executes and writes to /proc, four flag sets, against goldens (needs out/busybox)
     make fuzz-omci              # omcid on the host under libFuzzer + ASan/UBSan, FUZZ_SECONDS=60 a target (needs clang; src/omci/fuzz/README.md)
     make fuzz-omci-replay       # the fuzz seeds and every input that once broke omcid (part of test-host)
     make lint                   # shellcheck + repo-specific checks, see below
@@ -144,11 +144,20 @@ behind every rule here.
   `src`: trial, image and boot ids, dates, old patch numbers, "this pass".
   A comment says what is true of the code now; the story goes in the
   commit message (`docs/HACKING.md`, "Repo rules").
+- `tools/check-doc-links.py` — every markdown link and `file.md#anchor`
+  (in docs, READMEs, code comments and scripts) reaches a file and a
+  heading that exist, and every `FILE.md, "Section title"` names a title
+  that is in that file. Rename a heading and fix its references in the same
+  change; a reference that wraps must not break inside the anchor.
 - `tools/check-kernel-hardening.sh` — every kernel hardening option of
   `docs/KERNEL.md` ("Hardening") is stated in the seed config, and the
   sysctls are on its built-in command line. `kernel/build.sh` runs the same
   check on the completed `.config`, so an option `olddefconfig` drops fails
   the build.
+- Also: no internal plan or task ids in code, the CI `omci` matrix names the
+  same suites as `OMCI_SUITES`, every workflow action is pinned to a commit
+  SHA, `tools/check-doc-pins.sh` (the version pins the docs state match the
+  code), and `reuse lint` when the tool is installed (always in CI).
 
 ## Stick safety rules
 

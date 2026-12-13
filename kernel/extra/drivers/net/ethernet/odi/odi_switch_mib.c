@@ -172,3 +172,47 @@ int odi_sw_mib_get(uint32_t port, uint32_t counter, uint64_t *value)
 	}
 	return -1;
 }
+
+/* What /proc/odi_sw_mib lists for port 0, the UNI (docs/SWITCH.md, "MIB
+ * counters"): only the counters the OMCI Ethernet PM classes are built
+ * from, by the name and index of src/diag/src/mib.h. Receive counters are
+ * what the UNI took in from the host, which is upstream; transmit counters
+ * are what the switch sent to the host, downstream.
+ */
+const struct odi_sw_mib_name odi_sw_uni_mib[] = {
+	{ "ifInOctets", 0 },
+	{ "ifInMulticastPkts", 2 },
+	{ "ifInBroadcastPkts", 3 },
+	{ "etherStatsDropEvents", 26 },
+	{ "etherStatsCRCAlignErrors", 35 },
+	{ "etherStatsFragments", 32 },
+	{ "etherStatsJabbers", 33 },
+	{ "etherStatsRxUndersizePkts", 57 },
+	{ "etherStatsRxOversizePkts", 59 },
+	{ "etherStatsRxPkts64Octets", 60 },
+	{ "etherStatsRxPkts65to127Octets", 61 },
+	{ "etherStatsRxPkts128to255Octets", 62 },
+	{ "etherStatsRxPkts256to511Octets", 63 },
+	{ "etherStatsRxPkts512to1023Octets", 64 },
+	{ "etherStatsRxPkts1024to1518Octets", 65 },
+	{ "etherStatsRxPkts1519toMaxOctets", 66 },
+	{ "etherStatsTxOctets", 42 },
+	{ "etherStatsTxMulticastPkts", 53 },
+	{ "etherStatsTxBroadcastPkts", 52 },
+	{ "etherStatsTxUndersizePkts", 43 },
+	{ "etherStatsTxOversizePkts", 44 },
+	{ "etherStatsTxPkts64Octets", 45 },
+	{ "etherStatsTxPkts65to127Octets", 46 },
+	{ "etherStatsTxPkts128to255Octets", 47 },
+	{ "etherStatsTxPkts256to511Octets", 48 },
+	{ "etherStatsTxPkts512to1023Octets", 49 },
+	{ "etherStatsTxPkts1024to1518Octets", 50 },
+	{ "etherStatsTxPkts1519toMaxOctets", 51 },
+	{ "dot3StatsSingleCollisionFrames", 18 },
+	{ "dot3StatsMultipleCollisionFrames", 19 },
+	{ "dot3StatsDeferredTransmissions", 20 },
+	{ "dot3StatsLateCollisions", 21 },
+	{ "dot3StatsExcessiveCollisions", 22 },
+};
+const unsigned int odi_sw_uni_mib_n =
+	sizeof odi_sw_uni_mib / sizeof odi_sw_uni_mib[0];

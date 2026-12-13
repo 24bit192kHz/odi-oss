@@ -400,7 +400,15 @@ static inline int odi_nic_tx_progress(uint32_t *seen, uint32_t queued_now)
 #define ODI_NIC_RX2_FC_ON	(ODI_RX2_RING_DEPTH / 4U)
 #define ODI_NIC_RX2_FC_OFF	(ODI_RX2_RING_DEPTH * 3U / 4U)
 #define ODI_TX_RING_DEPTH	32U
-#define ODI_NIC_RX_BUF_SIZE	1600U	/* memory-budget default */
+/* The buffer must take the largest frame the switch can hand up. 1600 was
+ * enough for every frame this line has ever carried, but not for an
+ * extended OMCI frame: 1980 bytes (G.988 A.3) plus the 4-byte FCS the
+ * descriptor length includes and the 2-byte prefix the DMA starts a frame
+ * after -- 1986, rounded to 1988. The cost is 388 bytes on each of the 96
+ * RX buffers, about 37 KB of the 32 MB. odi_nic_tx_words() clamps to the
+ * same figure, so a 1980-byte OMCI reply goes out whole too; its TX
+ * descriptor size field is 17 bits (ODI_TXD_SIZE_MASK). */
+#define ODI_NIC_RX_BUF_SIZE	1988U	/* extended OMCI frame + FCS + prefix */
 /* The DMA engine starts every frame at buffer + 2 (4N+2, seen in trial
  * n10 as a 2-byte prefix before the destination MAC) and reports the
  * length with the 4-byte FCS included (64 for a minimum frame). The

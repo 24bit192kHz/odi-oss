@@ -310,6 +310,14 @@ static void handle_test(int fd, uint32_t tid, const uint8_t *f, uint16_t cls,
 	 * the word minus 10 dB (5000 in these units). */
 	rxdb = db_x500_of(rx) - 5000;
 	txdb = db_x500_of(tx) - 5000;
+	/* The result field is a signed 16-bit value: no light (a word of 0,
+	 * which is also what an unreadable module reports) is 10 log10 of 0,
+	 * -70 dBuW, below what it holds, and wrapped to +61 dBuW. The lowest
+	 * value it holds, as for the optical signal level attribute. */
+	if (rxdb < -32768)
+		rxdb = -32768;
+	if (txdb < -32768)
+		txdb = -32768;
 	for (i = 0; i < OMCI_FRAME_LEN; i++)
 		frame[i] = 0;
 	frame[0] = f[0];
@@ -518,23 +526,25 @@ static int targets_held_instance(uint8_t mt)
 	       mt == OMCI_MT_SET || mt == OMCI_MT_DELETE;
 }
 
-/* OMCI_UNKNOWN_ME_OK: success for a Create, Set or Get of a class omcid has
- * no model for, the answer the stock stack gives with OMCI_FAKE_OK. Nothing
- * is stored, so a Get answers an empty attribute mask and a MIB upload never
- * lists the entity; MIB data sync still counts a faked Create or Set, as the
- * OLT counts every write it was told succeeded. docs/SETTINGS.md has the
- * risk. Returns 1 when it answered. */
+/* OMCI_UNKNOWN_ME_OK: success for a Create, Set, Delete or Get of a class
+ * omcid has no model for, the answer the stock stack gives with
+ * OMCI_FAKE_OK. Nothing is stored, so a Get answers an empty attribute mask
+ * and a MIB upload never lists the entity; MIB data sync still counts a
+ * faked Create, Set or Delete, as the OLT counts every write it was told
+ * succeeded. Without the key a Delete of an unknown class is refused with
+ * result 4, as a Create is. docs/SETTINGS.md has the risk. Returns 1 when it
+ * answered. */
 static int fake_unknown(int fd, uint32_t tid, const uint8_t *f, uint8_t mt)
 {
 	uint8_t body[3] = { OMCI_OK, 0, 0 };
 
 	if (!unknown_me_ok ||
-	    (mt != OMCI_MT_CREATE && mt != OMCI_MT_SET && mt != OMCI_MT_GET &&
-	     mt != OMCI_MT_GET_CURRENT_DATA))
+	    (mt != OMCI_MT_CREATE && mt != OMCI_MT_SET && mt != OMCI_MT_DELETE &&
+	     mt != OMCI_MT_GET && mt != OMCI_MT_GET_CURRENT_DATA))
 		return 0;
 	/* Create: result and attribute execution mask. Get: result and the
-	 * answered mask, none. Set: the result alone. */
-	send_resp(fd, tid, f, body, mt == OMCI_MT_SET ? 1 : 3);
+	 * answered mask, none. Set and Delete: the result alone. */
+	send_resp(fd, tid, f, body, (mt == OMCI_MT_SET || mt == OMCI_MT_DELETE) ? 1 : 3);
 	if (mt != OMCI_MT_GET && mt != OMCI_MT_GET_CURRENT_DATA)
 		mib_data_sync_advance();
 	out("-> ok (unknown entity, answered by OMCI_UNKNOWN_ME_OK)\n");
@@ -735,6 +745,9 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		 * reset are alarm.c's (OMCI_OnGetAllAlarms, 0x412eac). */
 		uint16_t n = alarm_get_all();
 
+		/* The table the Next commands read, and the sequence number
+		 * it reset, are kept for a respawn in the middle of them. */
+		snapshot_save();
 		nl_put16(body, n);
 		send_resp(fd, tid, f, body, 2);
 		out_fmt("-> %d entities with alarms\n", (long)n);
@@ -884,7 +897,7 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		 * in mask order, under the mask actually answered, as for a
 		 * modelled entity above. Another instance of the class does
 		 * not exist. */
-		uint16_t mask = nl_get16(f + 8), got = 0, n = 3;
+		uint16_t mask = nl_get16(f + 8), got = 0, failed = 0, n = 3, vlen;
 
 		if (!fixed_me_has_inst(cls, inst)) {
 			body[0] = OMCI_ERR_UNKNOWN_INST;
@@ -899,19 +912,36 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 			if (!(mask & (1u << (16 - k))))
 				continue;
 			x = fixed_me_attr(cls, inst, k);
-			if (!x || n + x->len > GET_VALUES_END)
+			if (!x)
 				continue;
+			if (failed || n + x->len > GET_VALUES_END) {
+				/* It does not fit, nor does anything after it,
+				 * as for a modelled entity: result 9 with the
+				 * failed mask, and the OLT asks again. */
+				failed |= (uint16_t)(1u << (16 - k));
+				continue;
+			}
 			for (int i = 0; i < x->len; i++)
 				body[n + i] = x->data[i];
 			got |= (uint16_t)(1u << (16 - k));
 			n = (uint16_t)(n + x->len);
 		}
 		nl_put16(body + 1, got);
+		vlen = (uint16_t)(n - 3);
+		if (failed) {
+			body[0] = OMCI_ERR_ATTR_FAILED;
+			for (unsigned b = n; b < GET_VALUES_END; b++)
+				body[b] = 0;
+			nl_put16(body + GET_VALUES_END, 0);
+			nl_put16(body + GET_VALUES_END + 2, failed);
+			n = GET_VALUES_END + 4;
+		}
 		send_resp(fd, tid, f, body, n);
-		out_fmt("-> ok, mask %04x", (long)mask);
+		out_fmt(failed ? "-> attribute failed, mask %04x" : "-> ok, mask %04x",
+			(long)mask);
 		if (got != mask)
 			out_fmt(" (answered %04x)", (long)got);
-		out_fmt(", %d bytes (OMCI_FIXED_ME)\n", (long)(n - 3));
+		out_fmt(", %d bytes (OMCI_FIXED_ME)\n", (long)vlen);
 		return;
 	}
 	if ((mt == OMCI_MT_GET || mt == OMCI_MT_GET_CURRENT_DATA) && !c) {
@@ -953,6 +983,25 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		    : "-> not supported (the ONU creates it, the OLT may not do this)\n");
 		return;
 	}
+	/* Create and Delete of a class the ONU creates itself (the model says
+	 * so in init, and lists neither among its actions): the UNIs, ANI-G,
+	 * VEIP, IP host, T-CONTs and the rest of omci_autonomous[]. They have
+	 * a MIB row only after the OLT Set something on them, so a row is not
+	 * what says one exists. The stock stack answers success to a message
+	 * its class does not list and does nothing: no row added, none
+	 * removed, MIB data sync untouched. Doing the same keeps every OLT
+	 * that sends one provisioning, and drops the two side effects that
+	 * were the bug: a Create added a row a MIB upload then reported, a
+	 * Delete removed the row that held what the OLT Set while the hardware
+	 * kept the value. Result 0, so this is not counted as rejected. */
+	if (c && !c->init && (mt == OMCI_MT_CREATE || mt == OMCI_MT_DELETE) &&
+	    !(c->actions & (1u << mt))) {
+		body[0] = OMCI_OK;
+		body[1] = body[2] = 0;
+		send_resp(fd, tid, f, body, mt == OMCI_MT_CREATE ? 3 : 1);
+		out("-> ok, ignored (the ONU creates it, the OLT may not do this)\n");
+		return;
+	}
 	if (mt == OMCI_MT_CREATE) {
 		struct mib_row *r;
 		uint16_t mask, lost;
@@ -962,8 +1011,9 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		/* G.988: a Create of an instance that exists is refused with
 		 * result 7 and changes nothing, MIB data sync included. A
 		 * repeat of one request is answered before this point, from
-		 * the retransmission cache. */
-		if (c && mib_find(cls, inst)) {
+		 * the retransmission cache. An instance the ONU created itself
+		 * counts as existing though it has no row yet. */
+		if (c && (mib_find(cls, inst) || instance_is_autonomous(cls, inst))) {
 			body[0] = OMCI_ERR_INST_EXISTS;
 			send_resp(fd, tid, f, body, 1);
 			out("-> instance exists\n");
@@ -1086,7 +1136,14 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		 * resolves; a refused one changed nothing and is not counted.
 		 * Saved before the answer, as for a Create. */
 		if (done) {
-			mib_data_sync_advance();
+			/* The OLT writing MIB data sync re-aligns the audit
+			 * counter (G.988, ONT data): that value is the
+			 * counter now and the Set itself is not one more
+			 * change on top of it. */
+			if (cls == OMCI_ME_ONT_DATA && (mask & 0x8000))
+				mib_data_sync = f[10];
+			else
+				mib_data_sync_advance();
 			snapshot_save();
 		}
 		send_resp(fd, tid, f, body, failed ? 5 : 1);
@@ -1114,6 +1171,16 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		return;
 	}
 	if (mt == OMCI_MT_DELETE) {
+		/* A class omcid has no model for: result 4, as for a Create,
+		 * or success under OMCI_UNKNOWN_ME_OK. */
+		if (!c) {
+			if (fake_unknown(fd, tid, f, mt))
+				return;
+			body[0] = OMCI_ERR_UNKNOWN_ME;
+			send_resp(fd, tid, f, body, 1);
+			out("-> unknown entity\n");
+			return;
+		}
 		/* Before mib_del, so the row is still there for anything that
 		 * needs it. Class 45 is the only entity whose delete reaches
 		 * the driver at all. */

@@ -220,6 +220,9 @@ struct evtocd_plane {
 	int16_t vid;            /* PUSH, REWRITE: the VID written */
 	int8_t  pri;            /* PUSH, REWRITE: the priority written, -1 keep
 				 * the one the tag has (a REWRITE of a C-tag) */
+	uint8_t pri_dscp;       /* PUSH, REWRITE of the C-tag: the priority is the
+				 * one the DSCP map gives the frame (treatment
+				 * priority 15); pri is -1 and is not a "keep" */
 };
 
 /* Which tag the classifier compares. Only one, so a plan whose frame has both

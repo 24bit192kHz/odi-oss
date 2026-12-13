@@ -164,7 +164,8 @@ test:
 	@python3 test/regnames_test.py
 
 # The exporter contract: test/exporter.txt is the batch odi-sfp-exporter sends
-# (its diag_secs table, then exit), run through the real binary under qemu
+# (its diag_secs table, then exit) but for limits and monitoring-type, which
+# transceiver-test covers with test/transceiver.txt; run through the real binary under qemu
 # with the hardware answers fixed, and diffed byte for byte against the
 # output the pre-rework diag gave for the same answers. A second run drops
 # the exit and ends on end of input instead, the other way a batch ends. A
@@ -189,21 +190,35 @@ exporter-test: image
 	    > $(BUILD)/partial.out
 	@cmp $(BUILD)/partial_nl.out $(BUILD)/partial.out \
 	  || { diff -u $(BUILD)/partial_nl.out $(BUILD)/partial.out; exit 1; }
-	@echo "exporter contract: output byte-identical to the golden files"
+	@# The exit status: 0 for a batch that all ran, 1 when a line did not parse
+	@# or failed, so `register set` in a script can tell a failed write. A line
+	@# past the shell limit is refused, not cut and run.
+	@printf 'pon get transceiver voltage\nexit\n' > $(BUILD)/rc_ok.txt
+	@printf 'no such command\nexit\n' > $(BUILD)/rc_bad.txt
+	@{ printf 'pon get transceiver voltage'; printf ' %.0s' $$(seq 1 600); printf '\nexit\n'; } > $(BUILD)/rc_long.txt
+	@$(RUN) sh -c 'qemu-mips-static $(BUILD)/diag_fake < $(BUILD)/rc_ok.txt > /dev/null; echo $$?' > $(BUILD)/rc_ok.out
+	@$(RUN) sh -c 'qemu-mips-static $(BUILD)/diag_fake < $(BUILD)/rc_bad.txt > /dev/null; echo $$?' > $(BUILD)/rc_bad.out
+	@$(RUN) sh -c 'qemu-mips-static $(BUILD)/diag_fake < $(BUILD)/rc_long.txt > $(BUILD)/rc_long.stdout; echo $$?' > $(BUILD)/rc_long.out
+	@[ "$$(tr -d '\r\n ' < $(BUILD)/rc_ok.out)" = 0 ] || { echo "exit status of a clean batch is not 0"; exit 1; }
+	@[ "$$(tr -d '\r\n ' < $(BUILD)/rc_bad.out)" = 1 ] || { echo "exit status of a batch with a bad line is not 1"; exit 1; }
+	@[ "$$(tr -d '\r\n ' < $(BUILD)/rc_long.out)" = 1 ] && grep -q 'Command too long' $(BUILD)/rc_long.stdout \
+	  && ! grep -qi 'voltage' $(BUILD)/rc_long.stdout \
+	  || { echo "a line past the shell limit was run, or not refused"; exit 1; }
+	@echo "exporter contract: output byte-identical to the golden files; exit status and over-long line as documented"
 
 # The three scripted optics scenarios, same batch (test/exporter.txt)
 # against each scenario's own fixture binary and golden file.
 exporter-optics-test: image
 	$(RUN) make IN_CONTAINER=1 $(BUILD)/diag_fake_rx_drift $(BUILD)/diag_fake_los $(BUILD)/diag_fake_absent
-	@$(RUN) sh -c 'qemu-mips-static $(BUILD)/diag_fake_rx_drift < test/exporter.txt' \
+	@$(RUN) sh -c 'qemu-mips-static $(BUILD)/diag_fake_rx_drift < test/exporter.txt; true' \
 	    > $(BUILD)/exporter_rx_drift.out
 	@cmp $(BUILD)/exporter_rx_drift.out test/exporter_rx_drift.golden \
 	  || { diff -u test/exporter_rx_drift.golden $(BUILD)/exporter_rx_drift.out; exit 1; }
-	@$(RUN) sh -c 'qemu-mips-static $(BUILD)/diag_fake_los < test/exporter.txt' \
+	@$(RUN) sh -c 'qemu-mips-static $(BUILD)/diag_fake_los < test/exporter.txt; true' \
 	    > $(BUILD)/exporter_los.out
 	@cmp $(BUILD)/exporter_los.out test/exporter_los.golden \
 	  || { diff -u test/exporter_los.golden $(BUILD)/exporter_los.out; exit 1; }
-	@$(RUN) sh -c 'qemu-mips-static $(BUILD)/diag_fake_absent < test/exporter.txt' \
+	@$(RUN) sh -c 'qemu-mips-static $(BUILD)/diag_fake_absent < test/exporter.txt; true' \
 	    > $(BUILD)/exporter_absent.out
 	@cmp $(BUILD)/exporter_absent.out test/exporter_absent.golden \
 	  || { diff -u test/exporter_absent.golden $(BUILD)/exporter_absent.out; exit 1; }
@@ -214,7 +229,7 @@ exporter-optics-test: image
 # values are those of one real module (test/hw_fake_common.inc).
 transceiver-test: image
 	$(RUN) make IN_CONTAINER=1 $(BUILD)/diag_fake
-	@$(RUN) sh -c 'qemu-mips-static $(BUILD)/diag_fake < test/transceiver.txt' \
+	@$(RUN) sh -c 'qemu-mips-static $(BUILD)/diag_fake < test/transceiver.txt; true' \
 	    > $(BUILD)/transceiver.out
 	@cmp $(BUILD)/transceiver.out test/transceiver.golden \
 	  || { diff -u test/transceiver.golden $(BUILD)/transceiver.out; exit 1; }
@@ -226,7 +241,7 @@ transceiver-test: image
 # stock one odi-ui sends.
 l2-test: image
 	$(RUN) make IN_CONTAINER=1 $(BUILD)/diag_fake
-	@$(RUN) sh -c 'qemu-mips-static $(BUILD)/diag_fake < test/l2.txt' > $(BUILD)/l2.out
+	@$(RUN) sh -c 'qemu-mips-static $(BUILD)/diag_fake < test/l2.txt; true' > $(BUILD)/l2.out
 	@cmp $(BUILD)/l2.out test/l2.golden \
 	  || { diff -u test/l2.golden $(BUILD)/l2.out; exit 1; }
 	@echo "l2-table: output byte-identical to test/l2.golden"

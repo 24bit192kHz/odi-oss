@@ -107,7 +107,8 @@ static void mbpcd_uni_rate(uint16_t inst, int port, uint32_t dir, uint32_t tdPtr
  * Three bits per code point, most significant first: eight groups of three
  * bytes become eight P-bits each.
  */
-static void dscp_remap_send(const uint8_t *p, const char *who, uint16_t inst)
+static void dscp_remap_send(const uint8_t *p, const char *who, uint16_t cls,
+			    uint16_t inst)
 {
 	uint8_t remap[64];
 	int rc;
@@ -131,6 +132,8 @@ static void dscp_remap_send(const uint8_t *p, const char *who, uint16_t inst)
 	 * changed-bits mask; neither is sent, so 64 is the whole payload. */
 	rc = omci_setDscpRemap(remap);
 	out_fmt("   [hw %s/%04x] dscp remap -> %d\n", who, (long)inst, (long)rc);
+	if (rc)
+		drv_note_refused(cls, 52, "dscp_pbit_map");
 }
 
 /* Command 64. `enable` is the create-side test of the stock stack on class
@@ -291,6 +294,10 @@ static void dot1rl_one(uint16_t inst, uint32_t portMask, uint32_t kind,
 		apply_hw ? "hw" : "dry", (long)inst, tdr ? "set" : "del",
 		(long)slot, (long)portMask, (long)kind, (long)d.cir,
 		(long)d.cbs, (long)rc);
+	if (rc)
+		drv_note_refused(298, tdr ? OMCI_DOT1RL_SET_CMD
+					  : OMCI_DOT1RL_DEL_CMD,
+				 "rate_limiter");
 	if (rc == 0) {
 		dot1rl[slot].used = (uint8_t)(tdr != 0);
 		dot1rl[slot].portMask = portMask;
@@ -413,6 +420,8 @@ void apply_pptp_uni(const struct omci_class *c, uint16_t inst,
 			out_fmt("   [%s] uni %04x port %d loopback %d -> %d\n",
 				apply_hw ? "hw" : "dry", (long)inst,
 				(long)port, (long)(cfg == 3), (long)rc);
+			if (rc)
+				drv_note_refused(11, 36, "uni_loopback");
 		}
 	}
 	if (mask & (1u << (16 - 5))) {           /* AdminState */
@@ -446,6 +455,8 @@ void apply_pptp_uni(const struct omci_class *c, uint16_t inst,
 		out_fmt("   [%s] uni %04x port %d max frame %d -> %d\n",
 			apply_hw ? "hw" : "dry",
 			(long)inst, (long)port, (long)v, (long)rc);
+		if (rc)
+			drv_note_refused(11, 34, "uni_max_frame_size");
 	}
 	if (!creating && (mask & (1u << (16 - 10)))) { /* PauseTime */
 		uint32_t pause = row_u32(r, c, 10);
@@ -646,7 +657,7 @@ void apply_ext_vlan_dscp(const struct omci_class *c, uint16_t inst,
 			any = 1;
 	if (!any)
 		return;
-	dscp_remap_send(p, "171", inst);
+	dscp_remap_send(p, "171", 171, inst);
 	return;
 }
 
@@ -674,7 +685,7 @@ void apply_mapper_dscp(const struct omci_class *c, uint16_t inst,
 	if (off < 0 || off + 24 > MIB_ROW_MAX)
 		return;
 	p = r->data + off;
-	dscp_remap_send(p, "130", inst);
+	dscp_remap_send(p, "130", 130, inst);
 	return;
 }
 

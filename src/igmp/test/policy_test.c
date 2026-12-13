@@ -187,6 +187,34 @@ static void test_limits(void)
 	n = igmp_db_set_policy(&db, &p, ch, IGMP_MAX_GROUPS);
 	ok(n == 1 && ch[0].kind == IGMP_CHANGE_DEL && ch[0].group == G(239, 1, 1, 1) &&
 	   igmp_db_count(&db) == 1, "a new list removes the group it no longer allows, and only that");
+
+	/* A row that moves a group to another VLAN refuses the join that came
+	 * in on the old one, though the group is still in a range. */
+	igmp_db_init(&db);
+	parse("snooping=1\nallow=239.1.0.0-239.1.255.255 v=100\nallow=239.2.0.0-239.2.255.255 v=200\n", &p);
+	igmp_db_set_policy(&db, &p, ch, IGMP_MAX_GROUPS);
+	rx = mk(IGMP_V2_REPORT, 1, G(239, 1, 1, 1));
+	rx.vid = 100;
+	igmp_db_rx(&db, &rx, 100, 0, ch, 8);
+	ok(igmp_db_count(&db) == 1, "a join on VLAN 100 for the row of VLAN 100 is held");
+	parse("snooping=1\nallow=239.1.0.0-239.1.255.255 v=200\nallow=239.2.0.0-239.2.255.255 v=100\n", &p);
+	n = igmp_db_set_policy(&db, &p, ch, IGMP_MAX_GROUPS);
+	ok(n == 1 && ch[0].kind == IGMP_CHANGE_DEL && igmp_db_count(&db) == 0,
+	   "the group now on VLAN 200 only is removed from the VLAN 100 join");
+
+	/* An allowed preview row that runs out takes the group it admitted with
+	 * it at the next tick, not only at the next join. */
+	igmp_db_init(&db);
+	parse("snooping=1\nallow=239.9.0.0-239.9.255.255\ngrant=239.5.5.5 a=0 u=0 d=1\n", &p);
+	igmp_db_set_policy(&db, &p, ch, IGMP_MAX_GROUPS);
+	rx = mk(IGMP_V2_REPORT, 1, G(239, 5, 5, 5));
+	igmp_db_rx(&db, &rx, 100, 0, ch, 8);
+	ok(igmp_db_count(&db) == 1, "a group admitted by an allowed preview row is held");
+	n = igmp_db_tick(&db, 130, ch, 8);
+	ok(n == 0 && igmp_db_count(&db) == 1, "within its minute it stays");
+	n = igmp_db_tick(&db, 161, ch, 8);
+	ok(n == 1 && ch[0].kind == IGMP_CHANGE_DEL && igmp_db_count(&db) == 0,
+	   "past its minute the tick removes it");
 }
 
 static void test_leave(void)
@@ -516,6 +544,14 @@ static void test_rules(void)
 	j.ani_vid = 420;
 	ok(igmp_policy_join(&p, &j, &row) == IGMP_JOIN_FULL,
 	   "a VLAN no row names: the ranges alone decide");
+	/* A priority only TCI is VID 0; the row with no VLAN stores 0 too. */
+	j.ani_vid = 0;
+	j.group = G(225, 1, 1, 1);
+	ok(igmp_policy_join(&p, &j, &row) == IGMP_JOIN_FULL,
+	   "VID 0 names no stream VLAN: a row with a VLAN is not skipped");
+	j.group = G(225, 2, 1, 1);
+	ok(igmp_policy_join(&p, &j, &row) == IGMP_JOIN_FULL,
+	   "VID 0: the ranges alone decide, whatever the row's VLAN");
 	j.ani_known = 0;
 	j.group = G(225, 1, 1, 1);
 	ok(igmp_policy_join(&p, &j, &row) == IGMP_JOIN_FULL, "a VLAN not known: the ranges alone decide");

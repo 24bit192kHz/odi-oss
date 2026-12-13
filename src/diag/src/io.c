@@ -367,7 +367,7 @@ void out_fmt(const char *fmt, ...)
 
 int read_line(int fd, char *dst, int max)
 {
-	int n = 0;
+	int n = 0, over = 0;
 
 	for (;;) {
 		char c;
@@ -384,9 +384,11 @@ int read_line(int fd, char *dst, int max)
 			continue;
 		if (n < max - 1)
 			dst[n++] = c;
+		else
+			over = 1;
 	}
 	dst[n] = '\0';
-	return n;
+	return over ? -2 : n;
 }
 
 int str_len(const char *s)

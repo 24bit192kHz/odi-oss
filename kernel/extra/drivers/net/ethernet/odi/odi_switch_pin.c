@@ -73,7 +73,7 @@ void odi_switch_pin_sync(void)
 	for (i = 0; i < rep.removed_n; i++)
 		pr_info(DRV_NAME ": %pM no longer the stick's: static row removed\n", rep.removed[i]);
 	for (i = 0; i < rep.stuck_n; i++)
-		pr_warn(DRV_NAME ": %pM no longer the stick's, but its static row did not go\n", rep.stuck[i]);
+		pr_warn(DRV_NAME ": %pM no longer the stick's, but its static row did not go; tried again at the next sync\n", rep.stuck[i]);
 	for (i = 0; i < want.n; i++) {
 		if (rep.failed & (1U << i))
 			pr_warn(DRV_NAME ": could not pin %pM to the CPU port (%d); tried again at the next address change and at switch_init\n",

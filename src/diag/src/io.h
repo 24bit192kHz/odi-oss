@@ -40,7 +40,8 @@ void out_u64_pad(uint64_t v, int width);
 void out_fmt(const char *fmt, ...);
 
 /* Read one line from fd into buf, stripping the trailing newline. Returns the
- * length, or -1 at end of input. */
+ * length, -1 at end of input, or -2 when the line did not fit: the rest of it
+ * is read and dropped, and the caller must not run what was kept. */
 int read_line(int fd, char *buf, int max);
 
 int str_len(const char *s);

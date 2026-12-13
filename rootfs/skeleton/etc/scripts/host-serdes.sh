@@ -216,11 +216,14 @@ sds_rmw() {
 #   SDS_ANA   0x215b4, the TX amplitude word: 0x1264, 0x1764, 0x1564
 #   SDS_ANF   SDS_AN_CTRL 0x21808 bit 8, in-band negotiation forced off on
 #             the host lane: 0x100 in HiSGMII, 0 else (sds_anf, below)
+#   SDS_SHP   0x02d8b8 bit 19, the 2.5G override of the second egress
+#             shaper register of the host port: 0x80000 in 2500basex and
+#             hisgmii, 0 in Fiber 1G (sds_shp, below)
 mode_vars() {
 	case $1 in
-	2500basex) SDS_MODE=0x16  SDS_FIB=0x0   SDS_TX=0x4000 SDS_ANA=0x1764 SDS_ANF=0x0 ;;
-	hisgmii)   SDS_MODE=0x112 SDS_FIB=0x800 SDS_TX=0x4000 SDS_ANA=0x1564 SDS_ANF=0x100 ;;
-	*)         SDS_MODE=0x4   SDS_FIB=0x0   SDS_TX=0x0    SDS_ANA=0x1264 SDS_ANF=0x0 ;;
+	2500basex) SDS_MODE=0x16  SDS_FIB=0x0   SDS_TX=0x4000 SDS_ANA=0x1764 SDS_ANF=0x0   SDS_SHP=0x80000 ;;
+	hisgmii)   SDS_MODE=0x112 SDS_FIB=0x800 SDS_TX=0x4000 SDS_ANA=0x1564 SDS_ANF=0x100 SDS_SHP=0x80000 ;;
+	*)         SDS_MODE=0x4   SDS_FIB=0x0   SDS_TX=0x0    SDS_ANA=0x1264 SDS_ANF=0x0   SDS_SHP=0x0 ;;
 	esac
 }
 
@@ -240,6 +243,14 @@ mode_vars() {
 # (docs/QUALIFICATION.md). Clear in Fiber 1G and 2500BASE-X,
 # so a change out of HiSGMII (a trial, its revert, the boot watch,
 # reapply) does not leave it set. Compared under 0x100 in all three modes.
+#
+# 0x02d8b8 bit 19, the 2.5G override of the host port shaper (docs/SWITCH.md,
+# "UNI limits"): set in 2500BASE-X and HiSGMII, clear in Fiber 1G, compared
+# under 0x80000 alone. Bits 18..0 are the OMCI rate of the host port
+# (odi_sw_uni_shape_set), which is why the mask leaves them out: a rate the
+# OLT set is not drift. It is in the table so that status and the boot check
+# see a mode whose bit is wrong and run the sequence, and every change of mode
+# (trial, revert, boot watch, keeper, reapply) writes it through sds_seq.
 sds_target() {
 	mode_vars "$1"
 	cat <<EOF
@@ -255,6 +266,7 @@ sds_target() {
 0x215bc 0xffffffff  0x400f
 0x215e4 0xffffffff  0xfc00
 0x21808 0x100       $SDS_ANF
+0x2d8b8 0x80000     $SDS_SHP
 EOF
 	case $1 in 2500basex|hisgmii)
 		cat <<EOF
@@ -302,22 +314,30 @@ sds_seq() {
 	case $1 in 2500basex|hisgmii)
 		sds_write 0x21500 0x10 && sds_write 0x21500 0x30 && sds_write 0x21500 0x0
 	esac &&
+	sds_shp "$SDS_SHP" &&
 	sds_anf "$SDS_ANF"
 }
 
-# sds_anf WANT: 0x21808 bit 8 := WANT (0x100 or 0), read-modify-write. Set:
-# always written. Clear: written only when the bit reads set, so the Fiber
-# 1G sequence from a stick that never ran HiSGMII stays the stock one,
-# write for write.
-sds_anf() {
-	if [ "$1" != 0x0 ]; then
-		sds_rmw 0x21808 0x100 "$1"
+# sds_bit ADDR MASK WANT: the bit MASK of ADDR := WANT (MASK or 0),
+# read-modify-write, the other bits as read. Set: always written. Clear:
+# written only when the bit reads set, so the Fiber 1G sequence from a stick
+# that never ran another mode stays the stock one, write for write.
+sds_bit() {
+	if [ "$3" != 0x0 ]; then
+		sds_rmw "$1" "$2" "$3"
 		return
 	fi
-	cur=$(sds_read 0x21808)
-	[ -n "$cur" ] || { echo "host-serdes: SerDes read 0x21808 failed mid-sequence" >&2; return 1; }
-	[ $(( 0x$cur & 0x100 )) -eq 0 ] || sds_write 0x21808 "$(( 0x$cur & ~0x100 ))"
+	cur=$(sds_read "$1")
+	[ -n "$cur" ] || { echo "host-serdes: SerDes read $1 failed mid-sequence" >&2; return 1; }
+	[ $(( 0x$cur & $2 )) -eq 0 ] || sds_write "$1" "$(( 0x$cur & ~$2 ))"
 }
+
+# sds_anf WANT: 0x21808 bit 8 := WANT (0x100 or 0).
+sds_anf() { sds_bit 0x21808 0x100 "$1"; }
+
+# sds_shp WANT: 0x02d8b8 bit 19 := WANT (0x80000 or 0). Last but one in the
+# sequence, so that 0x21808 stays the last write.
+sds_shp() { sds_bit 0x2d8b8 0x80000 "$1"; }
 
 # sds_relatch MODE: the lane parked and started again in MODE, 2500basex
 # or hisgmii: HOLD_CLK_GLITCH set, LINK_MODE parked (0x1f), 20 ms, then the

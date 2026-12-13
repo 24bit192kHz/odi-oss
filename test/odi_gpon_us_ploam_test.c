@@ -143,17 +143,23 @@ static void test_dying_gasp(void)
 		CHECK(m.content[i] == 0U, "Dying_Gasp content is zero");
 
 	setup(0, 0);
-	rc = odi_gpon_hw_send_us_ploam_wait(&m, 50000U);
-	CHECK(rc == 0 && pushes == 1U, "a copy that leaves the queue is reported left");
+	rc = odi_gpon_hw_push_us_ploam(&m);
+	CHECK(rc == 0 && pushes == 1U, "a copy is queued");
+	rc = odi_gpon_hw_us_ploam_drain_wait(50000U);
+	CHECK(rc == 0, "a copy that leaves the queue is reported left");
 
 	setup(0, 1);
 	odi_mock.regs[odi_mock_slot(ODI_GPON_USF_PLOAM_TX_CTL_OFF)] = 0;
-	rc = odi_gpon_hw_send_us_ploam_wait(&m, 50000U);
-	CHECK(rc == -ETIMEDOUT && pushes == 1U, "a copy that stays queued times out, bounded");
+	rc = odi_gpon_hw_push_us_ploam(&m);
+	CHECK(rc == 0 && pushes == 1U, "a copy is queued");
+	rc = odi_gpon_hw_us_ploam_drain_wait(50000U);
+	CHECK(rc == -ETIMEDOUT, "a copy that stays queued times out, bounded");
+	CHECK(odi_gpon_get_ploam_us_dropped() == 0U, "a timed-out wait is not a drop");
 
 	setup(1, 1);
-	rc = odi_gpon_hw_send_us_ploam_wait(&m, 50000U);
+	rc = odi_gpon_hw_push_us_ploam(&m);
 	CHECK(rc == -EBUSY && pushes == 0U, "a full queue takes no copy");
+	CHECK(odi_gpon_get_ploam_us_dropped() == 1U, "the refused copy is counted as dropped");
 }
 
 int main(void)

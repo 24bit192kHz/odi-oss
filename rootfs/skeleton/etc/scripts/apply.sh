@@ -23,6 +23,16 @@
 #                        a trial that reverts by itself, and runs this only in
 #                        a safe-mode boot.
 #
+#     apply.sh mgmt-vlan LIVE. Re-apply the management VLAN from odi.conf
+#                        (MGMT_VLAN, MGMT_VLAN_ADDR, docs/SETTINGS.md):
+#                        network.sh vlan puts the switch rule of the VID in,
+#                        then the VLAN device and its address, or takes them
+#                        out; the addresses of br0 are not touched. Prints the
+#                        plan, then applies it one second later, in the
+#                        background, as network does: a client on the VLAN
+#                        loses the connection that asked for the change.
+#                        `apply.sh network` applies the VLAN too.
+#
 #     apply.sh omci [--confirm|--revert] [SECONDS]
 #     apply.sh omci-live [SECONDS]
 #                        Tells the running omcid to reread the config store
@@ -33,7 +43,8 @@
 #                          - nothing changed: says so, touches nothing;
 #                          - only the VLAN keys (VLAN_CFG_TYPE, VLAN_MANU_MODE,
 #                            VLAN_MANU_TAG_VID, VLAN_MANU_TAG_PRI,
-#                            OMCI_CUSTOM_MCAST, RTK_DEVINFO_SPECVER): rebuilds
+#                            VLAN_EAPOL_UNTAGGED, OMCI_CUSTOM_MCAST bit 1,
+#                            RTK_DEVINFO_SPECVER): rebuilds
 #                            the bridge connections in place from the MIB it
 #                            holds. LIVE: the fibre stays in O5, nothing is
 #                            re-ranged;
@@ -41,7 +52,8 @@
 #                            PLOAM password, the LOID keys, the identity keys
 #                            and switch, OMCI_UNKNOWN_ME_OK, OMCI_FIXED_ME,
 #                            OMCI_PRIVATE_ME, OMCI_VEIP, OMCI_VEIP_SLOT_ID,
-#                            OMCI_POTS_PORTS, OMCI_POTS_SLOT_ID): omcid
+#                            OMCI_POTS_PORTS, OMCI_POTS_SLOT_ID, bit 64 of
+#                            OMCI_CUSTOM_ME): omcid
 #                            deactivates the ONU, clears its MIB, hands the
 #                            driver the new serial number and password and
 #                            activates again, and the OLT provisions it from
@@ -112,11 +124,52 @@
 #                        slave. Waits, bounded, for the kernel outcome;
 #                        exit 1 when it failed.
 #
+#     apply.sh pause     LIVE. Re-reads HOST_PAUSE and writes
+#                        odi_switch.host_pause (host-pause.sh apply): PAUSE
+#                        frames toward the host on (1) or off (anything
+#                        else), at once. Exit 1 when the write failed.
+#
+#     apply.sh mcast     LIVE. Re-reads GPON_MCAST_DROP and sets bit 0 of the
+#                        GPON multicast filter word 0x704080 to match (mcast-drop.sh
+#                        apply): 1 drops all downstream multicast in the GPON
+#                        MAC, anything else passes it. Exit 1 when the word
+#                        could not be written, or the boot replay has not
+#                        finished.
+#
 #     apply.sh ntp       SERVICE RESTART. Restarts ntpd so it re-reads
 #                        NTP_SERVER -- starting it for the first time if the
 #                        key was just set, or stopping it if just cleared
 #                        (svc-ntpd.sh's own off-flag-shaped gate on the key
 #                        being present at all).
+#
+#     apply.sh dns       Writes /etc/resolv.conf from DNS_SERVERS (dns.sh
+#                        apply), then restarts ntpd and syslogd the way ntp
+#                        and syslog above do, each only when its stored
+#                        server (NTP_SERVER, the host part of SYSLOG_SERVER)
+#                        is a host name: an address literal or no server
+#                        resolves nothing, and a needless restart of ntpd
+#                        counts as a fast exit for respawn.sh and of syslogd
+#                        wipes its log buffer. The C library re-reads the
+#                        file by itself when its modification time changes,
+#                        but a name a daemon already resolved stays as it was
+#                        and a failed one waits for its retry timer; the
+#                        restart makes both use the new servers now. The
+#                        last line says which daemons it restarted,
+#                        "apply: dns restarted: ntpd syslogd" or "apply: dns
+#                        restarted: nothing", so the web UI does not restart
+#                        them a second time. A key flash does not answer for
+#                        counts as a name. Exit 1 when the file could not be
+#                        written or a process could not be signalled.
+#
+#     apply.sh tz        LIVE. Writes /etc/TZ from POSIX_TZ_STRING (tz.sh
+#                        apply), the time zone of date, logread and the log
+#                        lines syslogd stamps from then on. Nothing is
+#                        restarted: uClibc-ng reads the file again at each
+#                        conversion of a time unless built without
+#                        UCLIBC_HAS_TZ_FILE_READ_MANY, which this build does
+#                        not set (docs/SETTINGS.md). Exit 1
+#                        when the value is not usable, the key could not be
+#                        read or the file could not be written.
 #
 #     syslog, igmp and ntp exit 1 when a process they had to signal is
 #     still alive and could not be signalled.
@@ -149,6 +202,11 @@ NETWORK=${NETWORK:-/etc/scripts/network.sh}
 MODULES_OFF=${MODULES_OFF:-/etc/config/modules.off}
 SERVICES_LOG=${SERVICES_LOG:-/var/log/services.log}
 SFP_HOST_DDM_SH=${SFP_HOST_DDM_SH:-/etc/scripts/sfp-host-ddm.sh}
+HOST_PAUSE_SH=${HOST_PAUSE_SH:-/etc/scripts/host-pause.sh}
+DNS_SH=${DNS_SH:-/etc/scripts/dns.sh}
+TZ_SH=${TZ_SH:-/etc/scripts/tz.sh}
+FLASH=${FLASH:-/etc/scripts/flash}
+MCAST_DROP_SH=${MCAST_DROP_SH:-/etc/scripts/mcast-drop.sh}
 
 # How long each wait may take, in seconds.
 ACK_WAIT=${ACK_WAIT:-5}             # omcid takes the signal and starts the reload
@@ -163,6 +221,14 @@ network() {
 	# The plan, synchronously, so the caller sees what will change.
 	sh "$NETWORK" addr -n || die "network.sh could not work out the addresses"
 	setsid sh -c 'sleep 1; exec sh "$1" addr' apply "$NETWORK" \
+		< /dev/null >> "$SERVICES_LOG" 2>&1 &
+	say "applying in one second"
+}
+
+mgmt_vlan() {
+	[ -x "$NETWORK" ] || die "no $NETWORK"
+	sh "$NETWORK" vlan -n || die "network.sh could not work out the management VLAN"
+	setsid sh -c 'sleep 1; exec sh "$1" vlan' apply "$NETWORK" \
 		< /dev/null >> "$SERVICES_LOG" 2>&1 &
 	say "applying in one second"
 }
@@ -385,6 +451,7 @@ omci() {
 		case $result in
 		failed)         say "the driver refused a step; the ONU may be off the line until the next reload or a reboot" >&2 ;;
 		timeout)        say "the ONU did not reach O5 in time; the OLT may not know the new identity" >&2 ;;
+		no_light)       say "the ONU was still dark (no light from the OLT) when the wait gave up; the OLT never saw it, so this is not counted as a refusal. Check the fibre and the module" >&2 ;;
 		refused)        say "the OLT refused the new identity ($(snap_get refusals) deactivation(s), or disabled the ONU)" >&2 ;;
 		no_services)    say "the ONU is in O5 but the OLT built no services" >&2 ;;
 		sn_not_applied) say "the ONU is back, but the driver did not take the new serial number" >&2 ;;
@@ -447,6 +514,43 @@ ntp() {
 	restart_respawn ntpd
 }
 
+# server_is_name KEY: 0 when the stored value of KEY (host or host:port) has
+# a host name for its host part, 1 for an IPv4 literal or no value. flash get
+# always prints KEY=value for an odi key, so no such line means the read
+# failed (or timed out): then 0, restart, rather than leave a name stale.
+server_is_name() {
+	_v=$(timeout 5 sh "$FLASH" get "$1" 2>/dev/null)
+	case $_v in
+	"$1="*) ;;
+	*) return 0 ;;
+	esac
+	_h=${_v#*=}
+	_h=${_h%%:*}
+	case $_h in
+	"") return 1 ;;
+	*[!0-9.]*) return 0 ;;
+	esac
+	return 1
+}
+
+dns() {
+	sh "$DNS_SH" apply || return 1
+	rc=0
+	did=
+	if server_is_name NTP_SERVER; then
+		if restart_respawn ntpd; then did="$did ntpd"; else rc=1; fi
+	fi
+	if server_is_name SYSLOG_SERVER; then
+		if restart_respawn syslogd; then did="$did syslogd"; else rc=1; fi
+	fi
+	say "dns restarted:${did:- nothing}"
+	return $rc
+}
+
+tz() {
+	sh "$TZ_SH" apply
+}
+
 igmp() {
 	restart_respawn igmpd
 }
@@ -455,14 +559,27 @@ sfp() {
 	sh "$SFP_HOST_DDM_SH" apply
 }
 
+pause() {
+	sh "$HOST_PAUSE_SH" apply
+}
+
+mcast() {
+	sh "$MCAST_DROP_SH" apply
+}
+
 case "${1:-}" in
 network) network ;;
+mgmt-vlan) mgmt_vlan ;;
 omci)    shift; omci "" "$@" || exit $? ;;
 omci-live) shift; omci live "$@" || exit $? ;;
 syslog)  syslog || exit 1 ;;
 ntp)     ntp || exit 1 ;;
+dns)     dns || exit 1 ;;
+tz)      tz || exit 1 ;;
 igmp)    igmp || exit 1 ;;
 sfp)     sfp || exit 1 ;;
-*)       echo "usage: $0 network|omci [--confirm|--revert] [seconds]|omci-live [seconds]|syslog|ntp|igmp|sfp" >&2; exit 1 ;;
+pause)   pause || exit 1 ;;
+mcast)   mcast || exit 1 ;;
+*)       echo "usage: $0 network|mgmt-vlan|omci [--confirm|--revert] [seconds]|omci-live [seconds]|syslog|ntp|dns|tz|igmp|sfp|pause|mcast" >&2; exit 1 ;;
 esac
 exit 0

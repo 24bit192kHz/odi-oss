@@ -180,6 +180,7 @@ fiber1g_regs() {
 0x21718=0x0
 0x21808=0x70e0
 0x21500=0x0
+0x2d8b8=0x3ffff
 REGS
 }
 
@@ -246,6 +247,7 @@ set 0x110 0x1
 set 0x21500 0x10
 set 0x21500 0x30
 set 0x21500 0x0
+set 0x2d8b8 0xbffff
 WANT
 cat > "$T/want-hisgmii" <<'WANT'
 set 0x214 0x262004
@@ -267,6 +269,7 @@ set 0x110 0x1
 set 0x21500 0x10
 set 0x21500 0x30
 set 0x21500 0x0
+set 0x2d8b8 0xbffff
 set 0x21808 0x71e0
 WANT
 # Fiber 1G again from the 2500BASE-X state with no sync (bit 17 clear): the
@@ -285,6 +288,7 @@ set 0x215bc 0x400f
 set 0x215e4 0xfc00
 set 0x214 0x240004
 set 0x110 0x1
+set 0x2d8b8 0x3ffff
 WANT
 
 # ---- the key
@@ -335,7 +339,7 @@ setkey 2500basex
 newboot
 out=$(sh "$S" boot 2>&1)
 echo x2500 > "$T/model"
-same "2500basex boot: its nineteen writes, in order (3.125G page before the mode, the RX pulse after)" "$T/want-2500basex"
+same "2500basex boot: its twenty writes, in order (3.125G page before the mode, the RX pulse and the 0x2d8b8 override after)" "$T/want-2500basex"
 t "2500basex boot: reads back" "SerDes now 2500BASE-X" "$out"
 t "2500basex boot: 0x21808 not written, its reset value" "^0x70e0$" "$(reg 0x21808)"
 t "2500basex boot: port forced, auto-negotiation off" "^1 0$" "$(p host_forced) $(p host_autoneg)"
@@ -364,7 +368,7 @@ t "watch, Fiber 1G host: fallback, running fiber1g" "^fallback 1 fiber1g steady$
 t "watch, Fiber 1G host: switched after WATCH_S" "event=watch_switch .*trying Fiber 1G" "$(cat "$T/kmsg")"
 t "watch, Fiber 1G host: the port follows its SerDes again, auto-negotiation on" "^0 1$" "$(p host_forced) $(p host_autoneg)"
 t "watch, Fiber 1G host: the registers are Fiber 1G" "^0x4$" "$(printf '0x%x' $(( $(reg 0x214) & 0xa11f )))"
-same "watch, Fiber 1G host: the thirteen Fiber 1G writes" "$T/want-fiber1g-from-2500"
+same "watch, Fiber 1G host: the thirteen Fiber 1G writes, then the override clear" "$T/want-fiber1g-from-2500"
 t "watch, Fiber 1G host: HOST_SERDES stays 2500basex" "^2500basex$" "$(key)"
 t "status shows the fallback" "fallback=1.*link_source=host_link" "$(sh "$S" status | tr '\n' ' ')"
 
@@ -427,7 +431,7 @@ setkey ""
 setkey hisgmii
 newboot
 out=$(sh "$S" boot 2>&1)
-same "hisgmii boot: its twenty writes (PCS powered down, the 3.125G page, 0x214 mode 0x112, the RX pulse, 0x21808 last)" "$T/want-hisgmii"
+same "hisgmii boot: its twenty-one writes (PCS powered down, the 3.125G page, 0x214 mode 0x112, the RX pulse, the 0x2d8b8 override, 0x21808 last)" "$T/want-hisgmii"
 t "hisgmii boot: port forced, auto-negotiation bit on" "^1 1$" "$(p host_forced) $(p host_autoneg)"
 t "hisgmii boot: running hisgmii, phase watch" "^hisgmii watch applied$" "$(st running) $(st phase) $(st event)"
 t "hisgmii boot: the watch spawned" "^watch$" "$(spawned_with watch)"
@@ -488,7 +492,7 @@ t "hisgmii boot over HiSGMII: recognised" "SerDes already HiSGMII \(3\.125 Gbaud
 # The same with 0x21808 alone at its reset value: the whole sequence again.
 newboot; sed 's/^0x21808=.*/0x21808=0x70e0/' "$T/regs.hisgmii" > "$T/regs"
 out=$(sh "$S" boot 2>&1)
-t "hisgmii boot, 0x21808 at 0x70e0: the twenty writes, 0x21808 last" "^20 set 0x21808 0x71e0$" "$(wc -l < "$T/sdsset" | tr -d ' ') $(tail -n 1 "$T/sdsset")"
+t "hisgmii boot, 0x21808 at 0x70e0: the twenty-one writes, 0x21808 last" "^21 set 0x21808 0x71e0$" "$(wc -l < "$T/sdsset" | tr -d ' ') $(tail -n 1 "$T/sdsset")"
 t "hisgmii boot, 0x21808 at 0x70e0: reads back" "SerDes now HiSGMII \(3\.125 Gbaud\)" "$out"
 rm -f "$T/regs.hisgmii"
 
@@ -1231,6 +1235,98 @@ sh "$S" reapply-run > /dev/null 2>&1
 same "reapply in Fiber 1G: the thirteen writes" "$T/want-fiber1g-from-sgmii"
 t "reapply: reads back, steady, the key untouched" "^reapplied steady fiber1g $" "$(st event) $(st phase) $(st running) $(key)"
 t "reapply: host_forced left alone" "^N$" "$(p host_forced)"
+
+# ---- 0x2d8b8 bit 19, the 2.5G override of the host port shaper (the second
+# register of docs/SWITCH.md, "UNI limits"): set with 2500basex and hisgmii,
+# clear in Fiber 1G, on every path that changes the mode. Bits 18..0 are the
+# OMCI rate and are kept as they read: 0x12345 stands for a rate the OLT set.
+shp() { sed -n 's/^0x2d8b8=//p' "$T/regs"; }
+setshp() { sed -i.b "s/^0x2d8b8=.*/0x2d8b8=$1/" "$T/regs"; }
+for m in 2500basex hisgmii; do
+	setkey $m
+	newboot
+	setshp 0x12345
+	sh "$S" boot > /dev/null 2>&1
+	t "$m boot: 0x2d8b8 bit 19 set, bits 18..0 kept" "^0x92345$" "$(shp)"
+	t "$m boot: the override is one write, of that value" "^1 set 0x2d8b8 0x92345$" "$(grep -c 0x2d8b8 "$T/sdsset") $(grep 0x2d8b8 "$T/sdsset")"
+done
+# The next boot over a stick that holds the mode, with the rate the OLT set
+# since: nothing to do (the compare is under bit 19 alone). With the bit
+# clear it is drift, and the sequence runs again.
+cp "$T/regs" "$T/regs.shp"
+newboot; cp "$T/regs.shp" "$T/regs"; setshp 0x9abcd
+out=$(sh "$S" boot 2>&1)
+t "hisgmii boot over HiSGMII, another OMCI rate in 0x2d8b8: recognised, nothing written" "SerDes already HiSGMII" "$out"
+[ ! -f "$T/sdsset" ] && ok "  ... no write" || no "  ... no write" "$(cat "$T/sdsset")"
+newboot; cp "$T/regs.shp" "$T/regs"; setshp 0x12345
+out=$(sh "$S" boot 2>&1)
+t "hisgmii boot over HiSGMII with bit 19 clear: drift, the sequence runs" "not in HiSGMII \(3\.125 Gbaud\) \(0x2d8b8=0x0*12345\).*SerDes now HiSGMII" "$(printf '%s' "$out" | tr '\n' ' ')"
+t "  ... bit 19 set again, bits 18..0 kept" "^0x92345$" "$(shp)"
+rm -f "$T/regs.shp"
+# Back in Fiber 1G, a revert, a trial of Fiber 1G and the boot fallback
+# clear it; the keeper and the watch of the mode set it again.
+setkey ""
+newboot
+setshp 0x12345
+sh "$S" boot > /dev/null 2>&1
+t "fiber1g boot, bit 19 clear: 0x2d8b8 not written" "^0x12345 0$" "$(shp) $(cat "$T/sdsset" 2>/dev/null | grep -c 0x2d8b8)"
+: > "$T/spawned"
+sh "$S" try 2500basex > /dev/null
+id=$(st trial_id)
+printf '#!/bin/sh\ncp "%s/regs" "%s/regs.trial"; sh "%s" revert >> "%s/revert.out" 2>&1\n' "$T" "$T" "$S" "$T" > "$T/hook"; chmod +x "$T/hook"
+sh "$S" trial-run "$id" 20 > /dev/null 2>&1
+t "2500basex trial: applied, bit 19 set, bits 18..0 kept" "^0x92345$" "$(sed -n 's/^0x2d8b8=//p' "$T/regs.trial")"
+t "revert of the 2500basex trial: back to fiber1g, bit 19 clear, bits 18..0 kept" "^trial_reverted fiber1g 0x12345$" "$(st event) $(st running) $(shp)"
+rm -f "$T/regs.trial"
+: > "$T/spawned"
+sh "$S" try hisgmii > /dev/null
+id=$(st trial_id)
+sh "$S" trial-run "$id" 20 > /dev/null 2>&1
+t "a trial of hisgmii that expires: back to fiber1g, bit 19 clear" "^fiber1g 0x12345$" "$(st running) $(shp)"
+# A trial of the mode, confirmed, and then Fiber 1G confirmed.
+: > "$T/spawned"
+echo x2500 > "$T/model"
+sh "$S" try 2500basex > /dev/null
+id=$(st trial_id)
+printf '#!/bin/sh\nsh "%s" confirm >> "%s/confirm.out" 2>&1\n' "$S" "$T" > "$T/hook"; chmod +x "$T/hook"
+sh "$S" trial-run "$id" 20 > /dev/null 2>&1
+t "confirm 2500basex: stored, bit 19 set" "^2500basex 0x92345$" "$(key) $(shp)"
+: > "$T/spawned"
+echo f1g > "$T/model"
+sh "$S" try fiber1g > /dev/null
+id=$(st trial_id)
+printf '#!/bin/sh\nsh "%s" confirm >> "%s/confirm.out" 2>&1\n' "$S" "$T" > "$T/hook"; chmod +x "$T/hook"
+sh "$S" trial-run "$id" 20 > /dev/null 2>&1
+t "confirm fiber1g: stored empty, bit 19 clear" "^ fiber1g 0x12345$" "$(key) $(st running) $(shp)"
+rm -f "$T/model" "$T/hook"
+# The boot fallback: 2500basex with a host that links in Fiber 1G only; the
+# bit is clear in the fallback, and set again when the watch goes back to
+# the mode (fallback_lost).
+setkey 2500basex
+newboot
+setshp 0x12345
+echo f1g > "$T/model"
+sh "$S" boot > /dev/null 2>&1
+t "fallback boot, 2500basex key: bit 19 set while the mode is tried" "^0x92345$" "$(shp)"
+sh "$S" watch > /dev/null 2>&1
+t "boot watch, Fiber 1G host: fallback to fiber1g, bit 19 clear, bits 18..0 kept" "^fallback fiber1g 0x12345$" "$(st event) $(st running) $(shp)"
+echo xhs > "$T/model"
+echo x2500 > "$T/model"
+: > "$T/spawned"
+KEEP_TICKS=3 sh "$S" keep > /dev/null 2>&1
+t "keeper, its fallback link down: the watch again from 2500basex, bit 19 set" "^fallback_lost 0x92345$" "$(st event) $(shp)"
+# No link in either mode: the watch ends on Fiber 1G, bit 19 clear.
+setkey 2500basex
+newboot
+setshp 0x12345
+echo none > "$T/model"
+sh "$S" boot > /dev/null 2>&1
+sh "$S" watch > /dev/null 2>&1
+t "no host in either mode: the watch ends on fiber1g, bit 19 clear" "^fallback_nolink fiber1g 0x12345$" "$(st event) $(st running) $(shp)"
+rm -f "$T/model"
+setkey ""
+newboot
+sh "$S" boot > /dev/null 2>&1
 
 # ---- status
 out=$(sh "$S" status)

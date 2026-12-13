@@ -32,6 +32,13 @@ SERVER=$(config_get NTP_SERVER || true)
 # would have init respawn this script in a tight loop.
 [ -n "$SERVER" ] || exec /etc/scripts/respawn-off.sh
 
+# A server given as an IPv4 literal with no route gets one line saying so
+# (dns.sh route-check); ntpd is started either way, init respawns it. A name
+# is resolved through DNS_SERVERS (docs/SETTINGS.md): busybox ntpd starts with
+# an unresolved name and retries it with a growing wait, up to about four
+# minutes, and never exits for it.
+sh /etc/scripts/dns.sh route-check "$SERVER" || true
+
 # -n: foreground. -p: the one server this device is configured with; no -q,
 # so ntpd keeps disciplining the clock for as long as it runs, rather than
 # setting it once and exiting (which would just have init respawn it,

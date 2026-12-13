@@ -9,8 +9,8 @@
 #
 # This is the one path that cannot be exercised any other way. The other fwu
 # harnesses each supply an interpreter whose completeness is the thing in
-# question -- fwu_guard_test.sh runs the script under the HOST's bash, and
-# flash_harness_test.sh runs it under OUR busybox inside QEMU. Both were green
+# question -- fwu_guard_test.sh and fwu_write_order_test.sh run the script
+# under the host bash and tools. Both were green
 # while fwu.sh called `head`, `wc`, `dd` and `command -v`, none of which exists
 # on the image it is flashed FROM, and while the tarball itself could not be
 # unpacked there at all.

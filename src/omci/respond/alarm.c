@@ -78,8 +78,8 @@
 #include "omcid.h"
 
 #define NOTIFY_PER_S     8
-#define ALM_MAX          8
-#define ALM_BYTES        28
+#define ALM_MAX          ALARM_ENT_MAX
+#define ALM_BYTES        ALARM_BITMAP_BYTES
 #define AVC_MAX          96
 #define AVC_VAL_MAX      25          /* the contents after the mask, less one */
 #define ARC_MAX          8
@@ -135,6 +135,8 @@ static unsigned avc_n;
 static struct arc arc[ARC_MAX];
 static unsigned arc_n;
 static uint8_t alarm_seq = 1;
+/* A bitmap or the sequence number moved since the snapshot was last written. */
+static int alm_dirty;
 static int was_o5;
 static unsigned sent_this_s;
 static uint8_t ntxbuf[2048];
@@ -207,12 +209,19 @@ static int suppressed_by_lock(uint8_t slot)
 	return 0;
 }
 
+/* A class whose bitmap is made by pm.c: the threshold crossing alerts of the
+ * Ethernet PM history data (24, 296, 321, 322, 334). */
+static int alm_is_pm(uint16_t cls)
+{
+	return cls == 24 || cls == 296 || cls == 321 || cls == 322 || cls == 334;
+}
+
 static int alarm_suppressed(const struct alm *a)
 {
 	/* A profile's instance is the OLT's number, not a slot: only the
 	 * ONU-G's lock silences it. */
-	if (suppressed_by_lock(a->cls == CLS_MCAST_OPER_PROFILE ? 0 :
-			       (uint8_t)(a->inst >> 8)))
+	if (suppressed_by_lock(a->cls == CLS_MCAST_OPER_PROFILE || alm_is_pm(a->cls) ?
+			       0 : (uint8_t)(a->inst >> 8)))
 		return 1;
 	if (a->cls == OMCI_ME_ANI_G)
 		return attr_u8(a->cls, a->inst, ANIG_ARC) == 1;
@@ -238,6 +247,7 @@ static void bit_put(struct alm *a, unsigned n, int on)
 	else
 		a->bits[n / 8] &= (uint8_t)~m;
 	a->pending = 1;
+	alm_dirty = 1;
 }
 
 /* ------------------------------------------------------------- the inputs */
@@ -557,6 +567,57 @@ void alarm_init(void)
 	was_o5 = 0;
 }
 
+/* The threshold crossing alerts of the PM entities (pm.c). The instance of
+ * a PM entity is a number the OLT chose, so only the ONU-G lock silences it. A
+ * bitmap exists from the first alarm up and stays (all clear) until the
+ * entity goes; with no room (ALM_MAX) an alert is not raised. */
+static struct alm *pm_alm_find(uint16_t cls, uint16_t inst)
+{
+	for (unsigned i = 0; i < alm_n; i++)
+		if (alm[i].cls == cls && alm[i].inst == inst)
+			return &alm[i];
+	return 0;
+}
+
+void alarm_pm_set(uint16_t cls, uint16_t inst, unsigned num, int on)
+{
+	struct alm *a = pm_alm_find(cls, inst);
+
+	if (num >= ALM_BYTES * 8)
+		return;
+	if (!a) {
+		if (!on || alm_n >= ALM_MAX)
+			return;
+		a = &alm[alm_n++];
+		a->cls = cls;
+		a->inst = inst;
+		for (unsigned b = 0; b < ALM_BYTES; b++)
+			a->bits[b] = 0;
+		a->pending = 0;
+	}
+	bit_put(a, num, on);
+}
+
+void alarm_pm_clear(uint16_t cls, uint16_t inst)
+{
+	struct alm *a = pm_alm_find(cls, inst);
+
+	if (!a)
+		return;
+	for (unsigned n = 0; n < ALM_BYTES * 8; n++)
+		bit_put(a, n, 0);
+}
+
+void alarm_pm_forget(uint16_t cls, uint16_t inst)
+{
+	struct alm *a = pm_alm_find(cls, inst);
+
+	if (!a)
+		return;
+	*a = alm[--alm_n];
+	alm_dirty = 1;
+}
+
 /* MIB reset: every alarm bitmap starts clear, as the stock stack recreates
  * the tables, and the sequence number starts again at 1 (G.988; the stock
  * stack resets it on Get All Alarms only). The conditions that still hold
@@ -566,6 +627,12 @@ void alarm_init(void)
  * them (AnigDrvCfg). */
 void alarm_mib_reset(void)
 {
+	/* The PM entities are gone with the MIB: their bitmaps with them. */
+	for (unsigned i = 0; i < alm_n;)
+		if (alm_is_pm(alm[i].cls))
+			alm[i] = alm[--alm_n];
+		else
+			i++;
 	for (unsigned i = 0; i < alm_n; i++) {
 		for (unsigned b = 0; b < ALM_BYTES; b++)
 			alm[i].bits[b] = 0;
@@ -645,6 +712,66 @@ void alarm_tick(void)
 		a->pending = 0;
 		notify_send(16, a->cls, a->inst, body);
 	}
+	/* The bitmaps and the sequence number are part of what a respawned
+	 * omcid resumes (snapshot.c); written after the notification, so one
+	 * that died between the two declares the change again. */
+	if (alm_dirty) {
+		alm_dirty = 0;
+		snapshot_save();
+	}
+}
+
+/* The alarm state for the snapshot, and back from it. An entity the
+ * snapshot names that this omcid has not created yet (the multicast profile
+ * is made at the first evaluation) is added, as long as there is room. */
+void alarm_state_get(struct alarm_state *s)
+{
+	s->seq = alarm_seq;
+	s->nalm = (uint8_t)alm_n;
+	s->nsnap = (uint8_t)snap_n;
+	for (unsigned i = 0; i < alm_n; i++) {
+		s->alm[i].cls = alm[i].cls;
+		s->alm[i].inst = alm[i].inst;
+		for (unsigned b = 0; b < ALM_BYTES; b++)
+			s->alm[i].bits[b] = alm[i].bits[b];
+	}
+	for (unsigned i = 0; i < snap_n; i++) {
+		s->snap[i].cls = snap[i].cls;
+		s->snap[i].inst = snap[i].inst;
+		for (unsigned b = 0; b < ALM_BYTES; b++)
+			s->snap[i].bits[b] = snap[i].bits[b];
+	}
+}
+
+void alarm_state_put(const struct alarm_state *s)
+{
+	alarm_seq = s->seq ? s->seq : 1;
+	for (unsigned k = 0; k < s->nalm && k < ALM_MAX; k++) {
+		unsigned i;
+
+		for (i = 0; i < alm_n; i++)
+			if (alm[i].cls == s->alm[k].cls && alm[i].inst == s->alm[k].inst)
+				break;
+		if (i == alm_n) {
+			if (alm_n >= ALM_MAX)
+				continue;
+			alm_n++;
+			alm[i].cls = s->alm[k].cls;
+			alm[i].inst = s->alm[k].inst;
+		}
+		for (unsigned b = 0; b < ALM_BYTES; b++)
+			alm[i].bits[b] = s->alm[k].bits[b];
+		alm[i].pending = 0;
+	}
+	snap_n = s->nsnap < ALM_MAX ? s->nsnap : ALM_MAX;
+	for (unsigned i = 0; i < snap_n; i++) {
+		snap[i].cls = s->snap[i].cls;
+		snap[i].inst = s->snap[i].inst;
+		for (unsigned b = 0; b < ALM_BYTES; b++)
+			snap[i].bits[b] = s->snap[i].bits[b];
+	}
+	alarm_snapshot = (uint16_t)snap_n;
+	alm_dirty = 0;
 }
 
 /* Get All Alarms: the sequence number back to 1, and a snapshot of every

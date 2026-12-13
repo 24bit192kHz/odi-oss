@@ -21,7 +21,9 @@ ROOT=$(cd .. && pwd)
 # for byte (docs/BUILDING.md, "Reproducible builds"). Every time written into
 # the image comes from SOURCE_DATE_EPOCH, never from the clock, and the
 # staging tree is made under a fixed umask so host settings cannot leak into
-# directory modes (squashfs records them).
+# directory modes (squashfs records them). The umask covers what is created
+# here; what is copied with its modes (the skeleton) carries the umask of
+# the checkout, which image/normalize-modes.sh takes out before the squash.
 SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$("$ROOT/tools/source-date-epoch.sh")}
 export SOURCE_DATE_EPOCH
 umask 022
@@ -335,7 +337,7 @@ none)
 	;;
 locked)
 	"$ROOT/image/gen-root-account.sh" "$STAGE" "$OUT" "$VERSION" locked
-	echo "  root password LOCKED (ROOT_PW=locked) -- keys only, see docs/FLASHING.md"
+	echo "  root password LOCKED (ROOT_PW=locked) -- keys only, see docs/ACCESS.md"
 	;;
 *)
 	gen=
@@ -381,7 +383,11 @@ EOF
 # are explicit. -all-root fixes ownership, -processors 1 keeps the block
 # order stable, and sorted directories plus the default -reproducible do the
 # rest.
+#
+# The modes first: 755 and 644, whatever the checkout made them
+# (image/normalize-modes.sh has what a group-writable /etc costs).
 say "squashing"
+"$ROOT/image/normalize-modes.sh" "$STAGE"
 run env -u SOURCE_DATE_EPOCH mksquashfs build/rootfs build/rootfs.img \
 	-comp "$COMP" -b "$BS" -mkfs-time "$SOURCE_DATE_EPOCH" -all-time "$SOURCE_DATE_EPOCH" \
 	-pf rootfs/devices.pseudo \

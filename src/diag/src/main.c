@@ -41,7 +41,7 @@ static int run_argv(int argc, char **argv)
 	line[len] = '\0';
 	shell_run_line(line);
 	out_flush();
-	return 0;
+	return shell_failed();
 }
 
 /* A caller piping commands in sees "RTK.0> <command>" before each result,
@@ -57,8 +57,17 @@ static int run_stream(void)
 	for (;;) {
 		out(PROMPT);
 		out_flush();
-		if (read_line(STDIN_FILENO, line, LINE_MAX) < 0)
+		int n = read_line(STDIN_FILENO, line, LINE_MAX);
+
+		if (n == -1)
 			break;
+		if (n < 0) {
+			/* Too long for the shell: not run, as a cut command
+			 * could be a different one. */
+			out("% Command too long\n");
+			shell_note_failure();
+			continue;
+		}
 		if (!tty) {
 			out(line);
 			out_char('\n');
@@ -68,7 +77,7 @@ static int run_stream(void)
 	}
 	out_char('\n');
 	out_flush();
-	return 0;
+	return shell_failed();
 }
 
 int main(int argc, char **argv)

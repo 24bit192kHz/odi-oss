@@ -246,13 +246,17 @@ static void auth(const char *what, uint32_t id)
 	SAY(", realm %s\n", *realm ? realm : "-");
 }
 
-/* A server: a network address (137) whose address is a large string, or a
- * large string named directly. */
-static void server(const char *label, uint32_t ptr)
+/* A server: a large string named directly (the proxy and the outbound proxy,
+ * whose pointers are to a large string), or, for the registrar, a network
+ * address (137) whose address is a large string. A pointer that names both a
+ * large string and a network address of the same id is the large string for
+ * the proxies: the network address of that id is some other entity's (the
+ * TR-069 server, say), and its URL and login are not the proxy's. */
+static void server(const char *label, uint32_t ptr, int by_address)
 {
 	static char url[STR_MAX], bare[STR_MAX];
 
-	if (exists(CLS_NETWORK_ADDRESS, ptr)) {
+	if (by_address && exists(CLS_NETWORK_ADDRESS, ptr)) {
 		large(num(CLS_NETWORK_ADDRESS, ptr, 2), url, sizeof url);
 		auth(label, num(CLS_NETWORK_ADDRESS, ptr, 1));
 	} else if (!large(ptr, url, sizeof url)) {
@@ -382,9 +386,9 @@ static uint32_t agent(uint32_t a)
 	uint32_t t = num(OMCI_ME_SIP_AGENT_CFG_DATA, a, 5), ip_host = NIL;
 
 	SAY("  sip agent 0x%x\n", (unsigned long)a);
-	server("proxy", num(OMCI_ME_SIP_AGENT_CFG_DATA, a, 1));
-	server("outbound proxy", num(OMCI_ME_SIP_AGENT_CFG_DATA, a, 2));
-	server("registrar", num(OMCI_ME_SIP_AGENT_CFG_DATA, a, 10));
+	server("proxy", num(OMCI_ME_SIP_AGENT_CFG_DATA, a, 1), 0);
+	server("outbound proxy", num(OMCI_ME_SIP_AGENT_CFG_DATA, a, 2), 0);
+	server("registrar", num(OMCI_ME_SIP_AGENT_CFG_DATA, a, 10), 1);
 	large(num(OMCI_ME_SIP_AGENT_CFG_DATA, a, 8), host, sizeof host);
 	strip_userinfo(host, bare, sizeof bare);
 	SAY("    host part %s\n", *bare ? bare : "-");

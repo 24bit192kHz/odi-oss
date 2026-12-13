@@ -21,7 +21,7 @@ static void check(int cond, const char *label)
 		failures++;
 }
 
-/* arch/rlx/include/asm/ioctl.h: _IOC_NONE 1, _IOC_READ 2, _IOC_WRITE 4,
+/* arch/mips/include/uapi/asm/ioctl.h: _IOC_NONE 1, _IOC_READ 2, _IOC_WRITE 4,
  * _IOC_SIZEBITS 13 (not the asm-generic 0/1/2/14 an x86 header would
  * give these). dirshift 29 = nrbits(8) + typebits(8) + sizebits(13). */
 static uint32_t mips_ioc(uint32_t dir, uint32_t type, uint32_t nr, uint32_t size)

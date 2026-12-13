@@ -42,6 +42,7 @@
 #include "odi_igmp_tx.h"
 #include "odi_switch_mcast.h"
 #include "odi_switch_acl_probe.h"
+#include "odi_switch_mgmt.h"
 
 #include "odi_switch_cmd.h"
 #include "odi_switch_reg.h" /* odi_switch_lock */
@@ -249,6 +250,11 @@ static int odi_igmp_rxhook(struct sk_buff *skb, const struct odi_rx_words *info)
 	u32 dst_pid, total;
 	int taken;
 
+	/* A frame of the management VLAN is traffic of the stick itself with
+	 * the router, IGMP or MLD included: it goes to its VLAN device, never to
+	 * igmpd, which would send a report it takes on toward the fibre. */
+	if (odi_sw_mgmt_frame(READ_ONCE(odi_sw_mgmt_vid), skb->data, skb->len))
+		return ODI_RXHOOK_CONTINUE;
 	if (!odi_igmp_rx_takes(READ_ONCE(odi_sw_mcast_copy_on), src_port,
 			       skb->data, skb->len) &&
 	    !odi_mld_rx_takes(READ_ONCE(odi_sw_mcast_mld_on), src_port,

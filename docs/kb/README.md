@@ -83,6 +83,7 @@ OLTs, or other firmware revisions) are welcome as issues or PRs.
 | [The firmware's feature bitmasks are fully decodable from the shipped image](rtl9601-omci-feature-bitmasks.md) | feature bitmask decoding |
 | [The CLI talks to the OMCI daemon over a System V message queue](rtl9601-omci-ipc.md) | OMCI CLI-to-daemon IPC protocol |
 | [The stock firmware's OMCI information model is a set of independently loadable plugins](rtl9601-omci-mib-model.md) | OMCI managed-information model structure |
+| [The OMCI model is generated from G.988 facts and a device profile](g988-mib-model.md) | how `src/omci/generated/omci_mib.*` is generated |
 | [The CLI exposes the OLT's own provisioned view of the MIB, in a format that shifts between tables](rtl9601-omci-mib-readback.md) | MIB readback via the stock CLI |
 | [An ONU that reports plausible attribute values gets fully provisioned; one reporting zeros does not](rtl9601-omci-olt-provisions-only-against-vendor-attribute-values.md) | OLT provisioning behaviour vs. reported attribute values (single OLT observed) |
 | [An OMCI config change applies without a reboot by restarting the daemon](rtl9601-omci-reapply-without-reboot.md) | applying OMCI config changes without a reboot |

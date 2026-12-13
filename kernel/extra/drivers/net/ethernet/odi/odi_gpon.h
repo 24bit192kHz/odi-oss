@@ -72,8 +72,9 @@ int odi_gpon_verb(const char *verb, const char *arg);
 int odi_gpon_onu_state(void);
 
 /* odi_gpon_onu_id_get() -- the ONU-ID the OLT assigned during ranging,
- * distinct from the activation state above. Returns -1 if no ONU-ID has
- * been assigned yet, 0-253 otherwise (ITU-T G.984.3's own ONU-ID range).
+ * distinct from the activation state above. Returns -1 if this ONU holds no
+ * ONU-ID (not in O4, O5 or O6), 0-253 otherwise (ITU-T G.984.3's own ONU-ID
+ * range; 0 is a valid ID, so the state says whether one is held).
  */
 int odi_gpon_onu_id_get(void);
 

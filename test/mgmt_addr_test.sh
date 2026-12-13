@@ -177,6 +177,14 @@ NEW="10.1.1.1 255.255.255.0"
 # ---- try: the new address is planned, nothing applied, nothing stored
 store 192.168.0.1 255.255.255.0 0 192.168.100.1
 newboot
+# A window with leading zeros is a decimal number, not an octal one ("0090"
+# is no octal number, "0030" would be 24).
+out=$(sh "$S" try -s 0090 LAN_IP_ADDR=10.1.1.1 2>&1)
+t "try -s 0090: a window of 90 s, read as decimal" "event=trial_started .*trying for 90 s: " "$out"
+t "try -s 0090: the deadline is uptime+91" "^trial 106$" "$(st phase) $(st trial_deadline)"
+spawned > /dev/null
+store 192.168.0.1 255.255.255.0 0 192.168.100.1
+newboot
 out=$(sh "$S" try LAN_IP_ADDR=10.1.1.1 2>&1); rc=$?
 t "try: started, naming the address to confirm on" "event=trial_started .*trying for 30 s: confirm over 10\.1\.1\.1 " "$out"
 t "try: says what network.sh would do" "would move br0 to 10.1.1.1 netmask 255.255.255.0 \(was 192.168.0.1" "$out"

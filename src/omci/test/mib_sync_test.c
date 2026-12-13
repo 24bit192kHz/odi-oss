@@ -40,5 +40,28 @@ int main(void)
 			return 5;
 	}
 	out("ok    MIB data sync goes from 255 to 1, never to 0\n");
+
+	/* An OLT Set of ONT data attribute 1 is stored in the row, as every
+	 * writable attribute is; the answer to a Get and to the MIB upload is
+	 * still the counter, which goes on counting. */
+	{
+		const struct omci_class *c = find_class(OMCI_ME_ONT_DATA);
+		struct mib_row *r = mib_add(OMCI_ME_ONT_DATA, 0);
+		uint8_t set[1] = { 0x42 };
+		uint8_t v[1];
+
+		if (!c || !r)
+			return 6;
+		mib_write(r, c, 0x8000, 0, set, sizeof set);
+		mib_data_sync = 7;
+		attr_value(c, 0, 1, v);
+		if (v[0] != 7)
+			return 7;
+		mib_data_sync_advance();
+		attr_value(c, 0, 1, v);
+		if (v[0] != 8)
+			return 8;
+		out("ok    MIB data sync is the counter, not the value the OLT wrote\n");
+	}
 	return 0;
 }

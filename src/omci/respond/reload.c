@@ -49,6 +49,12 @@ const char *odi_init_path = ODI_INIT_PATH;
  * the wait for the test. */
 #define RL_DEACT_HOLD_S 3
 #define RL_O5_WAIT_S    150
+/* The wait does not run while the fibre is dark (the downstream LOS set): the
+ * deadline moves out by every second the LOS bit reads set, so it covers only
+ * time in which the OLT could answer. The overall cap is this many times the
+ * wait (600 s from gponact by default); a ONU still dark then ends the wait
+ * as no_light, which rereg.c counts as neither refused nor accepted. */
+#define RL_DARK_CAP_X   4
 long reload_o5_wait_s = RL_O5_WAIT_S;
 
 enum { RL_IDLE, RL_HOLD, RL_WAIT_O5 };
@@ -72,6 +78,8 @@ static struct {
 	int retry;                       /* this reload re-registers for that alone */
 	int confirm;                     /* rereg_take_confirm() of this reload */
 	long deact_base;                 /* Deactivate_ONU-IDs before gponact, -1 unknown */
+	int los_known;                   /* the driver LOS line was readable at gponact */
+	long cap_s;                      /* the dark wait gives up here (RL_DARK_CAP_X) */
 	unsigned refusals;               /* and since */
 	struct cfg_snap base;            /* what the running daemon holds */
 } rl;
@@ -82,13 +90,118 @@ void reload_on_hup(int sig)
 	reload_pending = 1;
 }
 
+/* ------------------------------------------------ what the ONU runs
+ *
+ * The baseline a reload compares the store with is what the ONU was last
+ * told, not what the store held when this process started: a change saved
+ * and not applied (apply.sh omci-live defers an identity change, the
+ * re-registration guard holds one back, or the store was written while omcid
+ * was down) is still waiting after a respawn, and the next apply must find
+ * it. It is written when a reload ends and when the first omcid of the boot
+ * starts, on tmpfs, so a reboot, which applies the store from rcS, starts
+ * over from the store. A respawn that resumes reads it back and runs on
+ * those values; one that does not resume registers afresh, and the
+ * reprovision that follows applies the store. */
+#define RL_APPLIED_MAGIC 0x4f524c31u      /* "ORL1" */
+
+static struct rl_applied {
+	uint32_t magic;
+	uint32_t size;
+	uint32_t pending;
+	uint32_t act_failed;
+	struct cfg_snap base;
+} applied;
+
+static void applied_save(void)
+{
+	applied.magic = RL_APPLIED_MAGIC;
+	applied.size = (uint32_t)sizeof applied;
+	applied.pending = rl.pending;
+	applied.act_failed = (uint32_t)rl.act_failed;
+	applied.base = rl.base;
+	atomic_write(RELOAD_APPLIED_PATH, RELOAD_APPLIED_TMP_PATH,
+		     (const uint8_t *)&applied, (uint32_t)sizeof applied);
+}
+
+static int applied_load(void)
+{
+	long fd = sys_open(RELOAD_APPLIED_PATH, O_RDONLY), n;
+
+	if (fd < 0)
+		return 0;
+	n = sys_read((int)fd, &applied, sizeof applied + 1);
+	sys_close((int)fd);
+	if (n != (long)sizeof applied || applied.magic != RL_APPLIED_MAGIC ||
+	    applied.size != (uint32_t)sizeof applied)
+		return 0;
+	rl.base = applied.base;
+	rl.pending = applied.pending;
+	rl.act_failed = (int)applied.act_failed;
+	return 1;
+}
+
+static int applied_restored;
+
+/* An earlier omcid of this boot ran when it left its decision file (main.c
+ * takes them away right after this). */
+static int earlier_omcid(void)
+{
+	static const char *const path[2] = { RESUME_DECISION_PATH, RESUME_DECISION_PREV };
+
+	for (int i = 0; i < 2; i++) {
+		long fd = sys_open(path[i], O_RDONLY);
+
+		if (fd >= 0) {
+			sys_close((int)fd);
+			return 1;
+		}
+	}
+	return 0;
+}
+
 void reload_init(void)
 {
 	cfg_snap_take(&rl.base);
+	/* An earlier omcid of this boot left the values the ONU runs, and a
+	 * resumed one answers from them (reload_started). The first omcid of
+	 * a boot has no such file, and the store is what rcS applied. */
+	if (earlier_omcid() && applied_load())
+		applied_restored = 1;
+	else
+		applied_save();
 	rereg_load();
 	rereg_hold_write();
 	/* A status file of an earlier omcid says nothing about this one. */
 	sys_unlink(RELOAD_STATUS_PATH);
+}
+
+void reload_started(int resumed)
+{
+	static struct alarm_state alarms;
+	struct cfg_snap store;
+
+	if (!applied_restored)
+		return;
+	cfg_snap_take(&store);
+	if (!resumed) {
+		/* Registering afresh: the store is what runs from here (the
+		 * reprovision script writes its serial number and password to
+		 * the driver). */
+		rl.base = store;
+		rl.pending = 0;
+		rl.act_failed = 0;
+		applied_save();
+		return;
+	}
+	/* Resumed: this omcid answers from what the ONU runs, and what the
+	 * store holds beyond it waits for the next apply. The autonomous
+	 * entities are built again from those values, which leaves their
+	 * alarm state as it was resumed. */
+	if (cfg_snap_diff(&rl.base, &store)) {
+		alarm_state_get(&alarms);
+		cfg_snap_restore(&rl.base);
+		alarm_state_put(&alarms);
+	}
 }
 
 static void now_ms(long *s, long *ms)
@@ -282,6 +395,32 @@ int onu_state_now(void)
 	return n > 0 ? pp_gpon_state(buf, (unsigned)n) : -1;
 }
 
+/* The driver downstream LOS line (last_los_ms): 0 and *edge_ms, *on filled,
+ * -1 when it cannot be read. */
+static int los_now(unsigned long *edge_ms, int *on)
+{
+	char buf[2048];
+	long fd = sys_open(gpon_proc_path, O_RDONLY), n;
+
+	if (fd < 0)
+		return -1;
+	n = sys_read((int)fd, buf, sizeof buf);
+	sys_close((int)fd);
+	if (n <= 0)
+		return -1;
+	return pp_gpon_los(buf, (unsigned)n, edge_ms, on);
+}
+
+/* The downstream LOS is set now, and the ONU is in O1: dark. */
+static int dark_now(void)
+{
+	unsigned long edge;
+	int on;
+
+	return rl.los_known && los_now(&edge, &on) == 0 && on &&
+	       onu_state_now() == 1;
+}
+
 /* 1 when the downstream path decrypts GEM port `port`: it is on the status
  * file's enc_ports line, which lists what the OLT asked to have decrypted
  * (the Encrypted_Port-ID PLOAM) as the driver applied it. 0 for a port that
@@ -321,6 +460,7 @@ static void finish(const char *result, long o5_ms)
 	if (rereg)
 		rereg_record(rl.confirm == 2, result, rl.refusals, rl.keys);
 	status_write(1, result, o5_ms);
+	applied_save();
 	ev_reload_done(rl.changed, rl.action, result, dur, o5_ms,
 		       services_in_use(), rereg ? (long)rl.refusals : -1);
 	out_flush();
@@ -354,6 +494,7 @@ static void do_reregister(const struct cfg_snap *old)
 	rl.pw_failed = 0;
 	rl.refusals = 0;
 	rl.deact_base = -1;
+	rl.los_known = 0;
 
 	if (apply_hw) {
 		long rc = odi_verb("gpondeact", 0);
@@ -365,6 +506,7 @@ static void do_reregister(const struct cfg_snap *old)
 			 * matches what the OLT was told, and a next SIGHUP
 			 * tries again. */
 			cfg_snap_restore(old);
+			rl.base = *old;          /* what is kept for a respawn */
 			finish("failed", -1);
 			return;
 		}
@@ -449,6 +591,12 @@ static void activate(void)
 		/* The count the refusals are measured from: whatever the
 		 * OLT sends after the activation is its answer to it. */
 		rl.deact_base = rereg_deacts();
+		{
+			unsigned long edge;
+			int on;
+
+			rl.los_known = los_now(&edge, &on) == 0;
+		}
 		rc = odi_verb("gponact", 0);
 		ev_reload_step("gponact", rc);
 		if (rc) {
@@ -463,6 +611,7 @@ static void activate(void)
 	}
 	now_ms(&rl.act_s, &rl.act_ms);
 	rl.deadline_s = rl.act_s + reload_o5_wait_s;
+	rl.cap_s = rl.act_s + reload_o5_wait_s * RL_DARK_CAP_X;
 	rl.last_check_s = 0;
 	rl.phase = RL_WAIT_O5;
 	status_write(0, "activated", -1);
@@ -608,6 +757,19 @@ void reload_poll(void)
 	/* RL_WAIT_O5, looked at once a second: the state and the services. */
 	if (s == rl.last_check_s)
 		return;
+	{
+		long delta = rl.last_check_s ? s - rl.last_check_s : 1;
+		unsigned long edge;
+		int on;
+
+		/* A LOS line that cannot be read changes nothing: the wait
+		 * is as it was before the line existed. */
+		if (rl.los_known && los_now(&edge, &on) == 0 && on) {
+			rl.deadline_s += delta;
+			if (rl.deadline_s > rl.cap_s)
+				rl.deadline_s = rl.cap_s;
+		}
+	}
 	rl.last_check_s = s;
 	st = onu_state_now();
 	if (rl.deact_base >= 0) {
@@ -630,7 +792,12 @@ void reload_poll(void)
 		return;
 	}
 	if (s >= rl.deadline_s) {
-		finish(onu_state_now() == 5 ? "no_services" : "timeout", -1);
+		/* Still dark at the cap: no_light, neither accepted nor
+		 * refused (rereg.c), the OLT was never reached. Light at the
+		 * deadline or the cap: the OLT had its time, and answered
+		 * nothing. */
+		finish(onu_state_now() == 5 ? "no_services" :
+		       (s >= rl.cap_s && dark_now()) ? "no_light" : "timeout", -1);
 		return;
 	}
 	if (s % 5 == 0)

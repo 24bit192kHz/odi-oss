@@ -532,6 +532,15 @@ got=$(grep -c -i -- '-> 0e13290a01000000008000.*48656c6c6f' /tmp/omcid-fixed2.lo
 check "a class omcid models (ONU-G) is not overridden" "$got" "0"
 got=$(grep -c -- '-> 0e13290a0100000000' /tmp/omcid-fixed2.log)
 check "and still answers from its own model" "$got" "1"
+# A per-instance entry for a class omcid models (ONU-G again) is no entity
+# of its own: the MIB upload lists the one entity omcid holds, not a second
+# one with other values.
+fixed_run /tmp/omcid-fixed2b.log '256:0:1:48656c6c6f'
+$Q cli/build/omcli --inject "$(frame 0e14 4d 0002 0000)" > /dev/null 2>&1
+fixed_end /tmp/omcid-fixed2b.log
+got=$(grep 'upload records' /tmp/omcid-fixed2b.log | sed 's/.*(\(.*\))/\1/')
+check "a per-instance entry for a class omcid models is not in the MIB upload" "$got" \
+      "277 autonomous, 0 held, 0 fixed"
 fixed_run /tmp/omcid-fixed3.log '200:48656c6c6f,200:0102'
 fixed_end
 got=$(grep -c '^fixed entities: ' /tmp/omcid-fixed3.log)
@@ -592,6 +601,10 @@ check "an attribute it does not have drops out of the answered mask" "$got" \
       "-> 0e43290a00bc8001008000"
 got=$(grep -o -F -- '-> 0e43290a00bc80010080000011aa' $L | head -1)
 check "and the rest keeps its bytes" "$got" "-> 0e43290a00bc80010080000011aa"
+Z24=000000000000000000000000000000000000000000000000
+got=$(grep -o -F -- "-> 0e47290a0168000509800001${Z24}00006000" $L | head -1)
+check "attributes that do not fit are result 9, with the failed mask" "$got" \
+      "-> 0e47290a0168000509800001${Z24}00006000"
 got=$(grep -o -- '-> 0e44290a00bc000005' $L | head -1)
 check "a Get of another instance of the class is unknown instance" "$got" \
       "-> 0e44290a00bc000005"

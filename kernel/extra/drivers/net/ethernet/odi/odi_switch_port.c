@@ -116,24 +116,41 @@ void odi_sw_port_admin_set(uint32_t port, int enable)
 	odi_reg_write(ODI_SW_PORT_FORCE_SELECT(port), ODI_SW_PORT_FORCE_SELECT_LINK_SET(reg, enable ? 0U : 1U));
 }
 
+/* PAUSE toward the host on, three ways:
+ * - off (host_pause N): TX_PAUSE forced to 0.
+ * - negotiated (host_pause Y, Fiber 1G or 2500BASE-X): the select bit
+ *   clear, the value 0; the port runs on what its PCS reports.
+ * - forced on (host_pause Y in HiSGMII, that is the port forced with the
+ *   PCS auto-negotiation on): TX_PAUSE forced to 1. In HiSGMII the port
+ *   read TX_PAUSE 0 with the select bit clear (PORT_ABILITY(0) 0x16 on a
+ *   2IY3 behind a 2.5G media converter), and sent PAUSE only once forced;
+ *   2500BASE-X read 1 with the select bit clear on the same stick, so it
+ *   keeps the negotiated way.
+ */
+static bool odi_sw_host_pause_forced_on(void)
+{
+	return odi_sw_host_pause && odi_sw_host_forced && odi_sw_host_autoneg;
+}
+
 void odi_sw_host_pause_apply(void)
 {
+	bool forced_on = odi_sw_host_pause_forced_on();
 	uint32_t reg;
 
 	/* The value first, then the select, so the port never runs with a
-	 * stale forced value; the value is 0 whichever way the select goes.
+	 * stale forced value; the value is 0 unless forced on.
 	 */
 	reg = odi_reg_read(ODI_SW_PORT_FORCE_ABILITY(ODI_SW_HOST_PORT));
-	reg = ODI_SW_PORT_FORCE_ABILITY_TX_PAUSE_SET(reg, 0);
+	reg = ODI_SW_PORT_FORCE_ABILITY_TX_PAUSE_SET(reg, forced_on ? 1 : 0);
 	odi_reg_write(ODI_SW_PORT_FORCE_ABILITY(ODI_SW_HOST_PORT), reg);
 
 	reg = odi_reg_read(ODI_SW_PORT_FORCE_SELECT(ODI_SW_HOST_PORT));
-	reg = ODI_SW_PORT_FORCE_SELECT_TX_PAUSE_SET(reg, odi_sw_host_pause ? 0 : 1);
+	reg = ODI_SW_PORT_FORCE_SELECT_TX_PAUSE_SET(reg, (odi_sw_host_pause && !forced_on) ? 0 : 1);
 	odi_reg_write(ODI_SW_PORT_FORCE_SELECT(ODI_SW_HOST_PORT), reg);
 
 	reg = odi_reg_read(ODI_SW_PORT_ABILITY(ODI_SW_HOST_PORT));
 	ODI_SW_LOG("host port PAUSE toward the host %s: ability 0x%03x (link %u, tx pause %u, rx pause %u)\n",
-		   odi_sw_host_pause ? "negotiated" : "off", (unsigned int)reg,
+		   forced_on ? "forced on" : odi_sw_host_pause ? "negotiated" : "off", (unsigned int)reg,
 		   (unsigned int)ODI_SW_PORT_ABILITY_LINK_UP_GET(reg),
 		   (unsigned int)ODI_SW_PORT_ABILITY_TX_PAUSE_GET(reg),
 		   (unsigned int)ODI_SW_PORT_ABILITY_RX_PAUSE_GET(reg));
@@ -462,4 +479,137 @@ void odi_sw_uni_shape_set(uint32_t port, uint32_t units)
 		second = (second & ~ODI_SW_UNI_SHAPE_2ND_MASK) | half;
 		odi_reg_write(ODI_SW_UNI_SHAPE_PORT0_2ND, second);
 	}
+}
+
+/* ---- Storm control and the meter pool (cmd 59 and 60) --------------------
+ *
+ * Register facts from another open implementation's measurements of the same
+ * chip; the broadcast class of port 0 was then measured on a stick of this
+ * tree, the other classes were not (docs/SWITCH.md#storm-control):
+ *
+ *   0x017048 / 0x017058  broadcast: enable (bit p), meter select (4 bits at
+ *                        4p)
+ *   0x017044 / 0x017054  multicast, the same layout
+ *   0x017040 / 0x017050  unknown unicast, the same layout
+ *   0x025004 + 8m        meter m high word, bits 18..0 the rate
+ *   0x025008 + 8m        meter m low word, bits 16..1 the bucket, bit 17 the
+ *                        unit (1 counts packets)
+ *   0x025084             one latched bit a meter, set when it drops a frame,
+ *                        cleared by writing a one
+ *
+ * Every meter reads rate 0x7ffff and bucket 0x3fff out of reset: no limit.
+ * Packet mode is the one measured to drop a storm class (broadcast, on a
+ * stick of this tree); a byte-mode meter bound to a class set its latch without
+ * a drop being seen, which is why the unit here is a packet and not a byte.
+ */
+#define ODI_SW_STORM_EN_BASE(c)		((c) == ODI_SW_STORM_UC ? 0x17040U : \
+					 (c) == ODI_SW_STORM_MC ? 0x17044U : 0x17048U)
+#define ODI_SW_STORM_SEL_BASE(c)	(ODI_SW_STORM_EN_BASE(c) + 0x10U)
+#define ODI_SW_METER_HI(m)		(0x25004U + 8U * (m))
+#define ODI_SW_METER_LO(m)		(0x25008U + 8U * (m))
+#define ODI_SW_METER_EXCEEDED		0x25084U
+#define ODI_SW_METER_LO_BURST_SHIFT	1U
+#define ODI_SW_METER_LO_BURST_MASK	(0xffffU << 1)
+#define ODI_SW_METER_LO_PACKET		(1U << 17)
+#define ODI_SW_METER_BURST_DEFAULT	0x3fffU
+
+/* Meter 15 is not the pool: module load sets it to rate 0x1388 (5000) in
+ * packet mode (low word 0x00027fff, tools/regtrace/tables/modload.txt, the
+ * writes of 0x00025080 and 0x0002507c), the meter the CPU port queues are
+ * limited against. A storm class bound to it, or a reset of it, would change
+ * that limit, so the pool never hands it out and never writes it.
+ */
+#define ODI_SW_METER_RESERVED		(1U << 15)
+
+static uint32_t odi_sw_meter_used;	/* bit m: the pool holds meter m */
+
+/* Forget the pool without writing: a test, or a module starting over. */
+void odi_sw_meter_pool_reset(void)
+{
+	odi_sw_meter_used = 0;
+}
+
+static void meter_reset(uint32_t meter)
+{
+	uint32_t hi = odi_reg_read(ODI_SW_METER_HI(meter));
+	uint32_t lo = odi_reg_read(ODI_SW_METER_LO(meter));
+
+	hi = (hi & ~ODI_SW_METER_RATE_MAX) | ODI_SW_METER_RATE_MAX;
+	lo = (lo & ~(ODI_SW_METER_LO_BURST_MASK | ODI_SW_METER_LO_PACKET)) |
+	     (ODI_SW_METER_BURST_DEFAULT << ODI_SW_METER_LO_BURST_SHIFT);
+	odi_reg_write(ODI_SW_METER_HI(meter), hi);
+	odi_reg_write(ODI_SW_METER_LO(meter), lo);
+}
+
+int odi_sw_meter_alloc(void)
+{
+	uint32_t m;
+
+	for (m = 0; m < ODI_SW_METER_COUNT; m++) {
+		if ((odi_sw_meter_used | ODI_SW_METER_RESERVED) & (1U << m))
+			continue;
+		odi_sw_meter_used |= 1U << m;
+		meter_reset(m);
+		odi_reg_write(ODI_SW_METER_EXCEEDED, 1U << m);
+		return (int)m;
+	}
+	return -1;
+}
+
+void odi_sw_meter_free(uint32_t meter)
+{
+	if (meter >= ODI_SW_METER_COUNT || (ODI_SW_METER_RESERVED & (1U << meter)))
+		return;
+	meter_reset(meter);
+	odi_sw_meter_used &= ~(1U << meter);
+}
+
+void odi_sw_meter_pps_set(uint32_t meter, uint32_t pps)
+{
+	uint32_t hi, lo;
+
+	if (meter >= ODI_SW_METER_COUNT || (ODI_SW_METER_RESERVED & (1U << meter)))
+		return;
+	hi = odi_reg_read(ODI_SW_METER_HI(meter));
+	lo = odi_reg_read(ODI_SW_METER_LO(meter));
+	hi = (hi & ~ODI_SW_METER_RATE_MAX) | (pps & ODI_SW_METER_RATE_MAX);
+	lo = (lo & ~ODI_SW_METER_LO_BURST_MASK) | ODI_SW_METER_LO_PACKET |
+	     (ODI_SW_METER_BURST_DEFAULT << ODI_SW_METER_LO_BURST_SHIFT);
+	odi_reg_write(ODI_SW_METER_HI(meter), hi);
+	odi_reg_write(ODI_SW_METER_LO(meter), lo);
+}
+
+uint32_t odi_sw_meter_pps_get(uint32_t meter)
+{
+	return odi_reg_read(ODI_SW_METER_HI(meter)) & ODI_SW_METER_RATE_MAX;
+}
+
+uint32_t odi_sw_meter_exceeded(uint32_t meter)
+{
+	return (odi_reg_read(ODI_SW_METER_EXCEEDED) >> meter) & 1U;
+}
+
+void odi_sw_storm_bind(uint32_t cls, uint32_t port, uint32_t meter)
+{
+	uint32_t sel_reg = ODI_SW_STORM_SEL_BASE(cls);
+	uint32_t en_reg = ODI_SW_STORM_EN_BASE(cls);
+	uint32_t sel = odi_reg_read(sel_reg);
+
+	sel = (sel & ~(0xfU << (4U * port))) | ((meter & 0xfU) << (4U * port));
+	odi_reg_write(sel_reg, sel);
+	odi_reg_write(en_reg, odi_reg_read(en_reg) | (1U << port));
+}
+
+void odi_sw_storm_unbind(uint32_t cls, uint32_t port)
+{
+	uint32_t sel_reg = ODI_SW_STORM_SEL_BASE(cls);
+	uint32_t en_reg = ODI_SW_STORM_EN_BASE(cls);
+
+	odi_reg_write(en_reg, odi_reg_read(en_reg) & ~(1U << port));
+	odi_reg_write(sel_reg, odi_reg_read(sel_reg) & ~(0xfU << (4U * port)));
+}
+
+int odi_sw_storm_on(uint32_t cls, uint32_t port)
+{
+	return (odi_reg_read(ODI_SW_STORM_EN_BASE(cls)) >> port) & 1U;
 }

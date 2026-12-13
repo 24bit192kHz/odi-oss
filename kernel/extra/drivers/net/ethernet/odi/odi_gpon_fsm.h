@@ -230,6 +230,13 @@ void odi_gpon_fsm_set_password(struct odi_gpon_fsm *fsm, const uint8_t password[
  */
 int odi_gpon_fsm_line_event(const struct odi_gpon_fsm *fsm, int alarm, enum odi_gpon_event *event);
 
+/* The ONU-ID this FSM holds (O4, O5 or O6), 0 to 253, or -1 for none.
+ * fsm->onu_id alone cannot say: it reads 0 for ONU-ID 0 as well as for none.
+ */
+int odi_gpon_fsm_onu_id_get(const struct odi_gpon_fsm *fsm);
+/* The ONU-ID for a Dying_Gasp: the ID held in O4 or O5, -1 in any other state. */
+int odi_gpon_fsm_dying_gasp_id(const struct odi_gpon_fsm *fsm);
+
 /* Whether a directed downstream message (Ranging_Time, Request_Password,
  * Request_Key, Encrypted_Port-ID, Assign_Alloc-ID, Configure_Port-ID: G.984.3
  * clause 9.2.3, "Directed message to one ONU") is addressed to this ONU:

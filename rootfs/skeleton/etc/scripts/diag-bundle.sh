@@ -133,6 +133,17 @@ SUSER_PASSWORD E8BDUSER_PASSWORD SUPER_PASSWORD MAC_KEY HW_FON_KEYWORD
 OMCI_FIXED_ME"
 SECRET_WORDS="PASS PWD PSK SECRET TOKEN KEY COMMUNITY CRED"
 IDENT_KEYS="GPON_SN ELAN_MAC_ADDR LOID LOID_OLD"
+# More keys that hold a MAC of the stick, which the config store writes
+# without a fixed spelling: MacAddr (the WAN entry, the base MAC plus one,
+# twelve hex digits run together), macAddr (each EPON_LLID_TBL entry, the
+# base MAC and the next ones, in groups of four digits) and the WLAN MAC.
+# A value in one of them is masked when it is MAC-shaped (twelve hex digits
+# with or without : - . separators) and is neither all zeros nor all ones;
+# any other value is left alone. MAC_DERIVED MACs after the ELAN one are
+# masked too: the stock store derives the LLID and WAN MACs from it by
+# counting up, and writes eight LLID entries.
+MAC_KEYS="WLAN_MAC_ADDR MacAddr macAddr"
+MAC_DERIVED=7
 # Below SHORT_LEN characters a value is scrubbed as a whole token only: as
 # text, where no letter or digit touches it on either side, and as hex,
 # where no hex digit does. A short value is often a word or a piece of one
@@ -147,8 +158,13 @@ SHORT_LEN=8
 # VLAN tagging filter, 802.1p mapper, T-CONT, ANI-G, GEM interworking TP,
 # GEM port network CTP, priority queue, traffic scheduler, traffic
 # descriptor, multicast GEM interworking TP, multicast operations profile
-# and subscriber config, VEIP, extended VLAN tagging operation.
-OMCI_CLASSES="256 257 11 45 47 84 130 262 263 266 268 277 278 280 281 309 310 329 171"
+# and subscriber config, VEIP, extended VLAN tagging operation, the
+# (non-extended) VLAN tagging operation configuration data (78), and the
+# private classes some vendor firmware acts on and omcid only stores: 245
+# (default mode), 248 and 249 (WAN connections, with their VLANs; the
+# credentials and addresses of 249 are masked in a dump) and 65282
+# (multicast tag strip).
+OMCI_CLASSES="256 257 11 45 47 78 84 130 262 263 266 268 277 278 280 281 309 310 329 171 245 248 249 65282"
 GPON_PROC_DIR=${GPON_PROC_DIR:-/proc/odi_gpon}
 # Where rss.txt reads /proc/PID/status from; the test points it at a fixture.
 PROC_DIR=${PROC_DIR:-/proc}
@@ -641,27 +657,63 @@ idents=$work/idents
 : > "$idents"
 for f in lastgood.xml lastgood_hs.xml odi.conf; do
 	[ -f "$CONFIG_DIR/$f" ] || continue
-	awk -v keys="$IDENT_KEYS" '
+	awk -v keys="$IDENT_KEYS" -v mkeys="$MAC_KEYS" -v nder="$MAC_DERIVED" '
+	# V as one run of lowercase hex when it is MAC-shaped and neither all
+	# zeros nor all ones, else "".
+	function macbits(v,   b) {
+		b = tolower(v)
+		gsub(/[:.-]/, "", b)
+		if (length(b) != 12 || b ~ /[^0-9a-f]/ || b ~ /^0+$/ || b ~ /^f+$/)
+			return ""
+		return b
+	}
+	# B plus K, twelve hex digits, wrapping at 2^48.
+	function plus(b, k,   i, d, out, c) {
+		c = k
+		out = ""
+		for (i = 12; i >= 1; i--) {
+			d = index("0123456789abcdef", substr(b, i, 1)) - 1 + c
+			c = int(d / 16)
+			out = substr("0123456789abcdef", d % 16 + 1, 1) out
+		}
+		return out
+	}
+	function macs(name, v,   b, k) {
+		if (!index(" " mkeys " ", " " name " ") && name != "ELAN_MAC_ADDR")
+			return
+		b = macbits(v)
+		if (b == "")
+			return
+		print b
+		if (name == "ELAN_MAC_ADDR")
+			for (k = 1; k <= nder; k++)
+				print plus(b, k)
+	}
 	function dec(v) {
 		gsub(/&quot;/, "\"", v); gsub(/&apos;/, "\047", v)
 		gsub(/&lt;/, "<", v); gsub(/&gt;/, ">", v); gsub(/&amp;/, "\\&", v)
 		return v
 	}
-	BEGIN { gsub(/[ \t\n]+/, " ", keys) }
+	BEGIN { gsub(/[ \t\n]+/, " ", keys); gsub(/[ \t\n]+/, " ", mkeys) }
 	match($0, /Name="[^"]*"/) {
 		name = substr($0, RSTART + 6, RLENGTH - 7)
-		if (index(" " keys " ", " " name " ") && match($0, /Value="[^"]*"/)) {
+		if (match($0, /Value="[^"]*"/)) {
 			v = substr($0, RSTART + 7, RLENGTH - 8)
-			print v
-			if (dec(v) != v)
-				print dec(v)
+			if (index(" " keys " ", " " name " ")) {
+				print v
+				if (dec(v) != v)
+					print dec(v)
+			}
+			macs(name, v)
 		}
 		next
 	}
 	/^[A-Za-z_][A-Za-z0-9_]*=/ {
 		eq = index($0, "=")
-		if (index(" " keys " ", " " substr($0, 1, eq - 1) " "))
+		name = substr($0, 1, eq - 1)
+		if (index(" " keys " ", " " name " "))
 			print substr($0, eq + 1)
+		macs(name, substr($0, eq + 1))
 	}' "$CONFIG_DIR/$f" >> "$idents" || fail "scrub failed: cannot list the identity in $f"
 done
 if [ -f "$work/gpon-status.raw" ]; then
@@ -827,6 +879,14 @@ if [ "$full" = 0 ]; then
 			done
 			rule "$lo" "$m"
 			rule "$(upper "$lo")" "$m"
+			# Groups of four digits (the EPON LLID table), with the
+			# separators of the two-digit form and the dotted one.
+			for sep in : - .; do
+				x=$(printf '%s' "$lo" | sed "s/..../&$sep/g")
+				x=${x%"$sep"}
+				rule "$x" "$m"
+				rule "$(upper "$x")" "$m"
+			done
 		fi
 		# A serial in its text spelling, vendor id and eight hex digits,
 		# which tools print with the two halves in different cases (omcli

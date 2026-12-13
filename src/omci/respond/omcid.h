@@ -359,6 +359,7 @@ uint16_t mcast_value_reject(const struct omci_class *c, uint16_t mask,
  * active group list as 24-byte table rows (G.988 9.3.29), returning the
  * byte length written: from igmpd's meter file when there is one (client,
  * time since the join, bandwidth), else from the state file. */
+#define CLS_OMCI 287
 #define CLS_MCAST_MONITOR 311
 uint32_t mcast_state_get(const char *key);
 uint16_t mcast_active_groups(uint8_t *out, uint16_t max);
@@ -374,9 +375,17 @@ uint16_t mcast_lost_groups(uint16_t inst, uint8_t *out, uint16_t max);
 int mcast_lost_alarm(uint16_t *inst);
 /* What the bridge connection's multicast rule takes from the subscriber's
  * profile (../mcastvlan.h): attribute 16, the downstream IGMP and multicast
- * TCI, and the VLAN (ANI) of each part 0 row of both access control lists,
+ * TCI, of the first profile it names (a 309 or a 65531), and the VLAN (ANI)
+ * of each part 0 row of both access control lists of every profile it names,
  * each value once, up to max. Returns 0 when the subscriber has no profile. */
 int mcast_ds_tag_input(uint8_t tci[3], uint16_t *ani, int max, int *nani);
+/* The extended (CTC) multicast operations profile, which ME 310 can point at
+ * in place of a 309, and the private multicast tag ME (attribute 1, TagStrip).
+ * Both reach the policy igmpd reads and the bridge rules through mcast.c.
+ * mcast_tagstrip(): whether a 65282 row says to strip the downstream tag. */
+#define CLS_EXT_MCAST_OPER_PROFILE 65531
+#define CLS_PRIVATE_MCAST_TAG 65282
+int mcast_tagstrip(void);
 /* The next us_qos_rebuild() tears everything down first: set when the
  * PLOAM Alloc-ID list changed, since the T-CONT indexes (the CAM rows) may
  * have moved. */
@@ -395,6 +404,13 @@ uint16_t attr_value(const struct omci_class *c, uint16_t inst, unsigned k, uint8
 uint32_t row_u32(const struct mib_row *r, const struct omci_class *c, unsigned k);
 extern int apply_hw;
 int omci_drv_call(uint32_t cmd, void *buf, uint32_t len);
+/* 1 when the last omci_drv_call() was refused by the kernel as a command it
+ * has no handler for (-EOPNOTSUPP), 0 for success or any other failure. */
+int omci_drv_last_refused(void);
+/* After a driver call that failed: say once per class and command, in an
+ * event line, that the OLT asked for something the hardware path does not
+ * build, if the kernel refused it. `what` names the request. */
+void drv_note_refused(uint16_t cls, uint32_t cmd, const char *what);
 extern uint8_t pairbuf[8];
 void *pair(uint32_t port, uint32_t value);
 extern uint8_t caps[OMCI_CAPS_LEN];
@@ -429,6 +445,9 @@ extern uint16_t alarm_snapshot;
 #ifndef OMCID_RUN_DIR
 #define OMCID_RUN_DIR          "/var/run"
 #endif
+/* The writer lock of the config store: flash and identity.sh flock it, and so
+ * does `omcli cfgset`. */
+#define FLASH_LOCK_PATH        "/var/tmp/flash-writer.lock"
 #define SNAPSHOT_PATH          OMCID_RUN_DIR "/omcid-mib.snap"
 #define SNAPSHOT_TMP_PATH      OMCID_RUN_DIR "/omcid-mib.snap.tmp"
 #define RESUME_DECISION_PATH   OMCID_RUN_DIR "/omcid-resume-decision"
@@ -625,6 +644,15 @@ void ev_vlan_fwdop_override(uint16_t inst, uint8_t code, uint8_t used);
 /* An OLT lock or unlock of an Ethernet UNI, or a lock a MIB reset or start
  * undid (apply_uni.c): event=uni_lock, once per change of a port's state. */
 void ev_uni_lock(uint16_t inst, int port, const char *action);
+/* The management VLAN kept out because the OLT uses its VID for a service,
+ * and back (apply_bridge.c): event=mgmt_vlan, once per change. `vid` is the
+ * VID asked for; "resumed" says nothing unless it is the one suspended. */
+void ev_mgmt_vlan(unsigned vid, const char *action);
+/* The directory of the odi_switch parameters omcid writes service_vids to and
+ * reads mgmt_vlan from (-M, test only). */
+extern const char *mgmt_param_dir;
+/* The VID of the management VLAN a service of the OLT holds out, 0 for none. */
+unsigned mgmt_vlan_clash(void);
 void ev_tick(void);
 
 /* ------------------------------------------- alarms and AVCs (alarm.c)
@@ -635,11 +663,13 @@ void ev_tick(void);
 void alarm_init(void);
 void alarm_tick(void);
 /* Performance monitoring history data (pm.c): the 15-minute intervals and
- * ME 312 on them. pm_attr answers a PM attribute from them, 1 when it is
+ * ME 312, 341, 267, 24, 296, 321, 322 and 334 on them. pm_attr answers a PM attribute from them, 1 when it is
  * one; pm_view(1) makes the calls that follow answer the interval in
  * progress (Get current data), pm_view(0) the completed one. */
 extern const char *pm_counters_path;
+extern const char *pm_flows_path;
 extern const char *pm_clock_path;
+extern const char *pm_eth_path;
 int pm_class(uint16_t cls);
 void pm_create(uint16_t cls, uint16_t inst);
 void pm_delete(uint16_t cls, uint16_t inst);
@@ -649,6 +679,30 @@ void pm_tick(void);
 void pm_view(int current);
 int pm_attr(uint16_t cls, uint16_t inst, unsigned k, uint8_t *out, uint16_t n);
 void alarm_mib_reset(void);
+/* The threshold crossing alerts of a PM entity (pm.c): alarm `num` of the
+ * entity set or cleared in its bitmap, which the next alarm_tick sends. The
+ * entity gets a bitmap when it first has an alarm up; clear drops every bit
+ * (the end of an interval), forget the whole bitmap without a message (the
+ * entity is gone). */
+void alarm_pm_set(uint16_t cls, uint16_t inst, unsigned num, int on);
+void alarm_pm_clear(uint16_t cls, uint16_t inst);
+void alarm_pm_forget(uint16_t cls, uint16_t inst);
+/* The alarm state a respawned omcid takes over with the MIB snapshot: the
+ * bitmaps the OLT was told, the sequence number of the next notification and
+ * the table a Get All Alarms in progress reads from. */
+#define ALARM_ENT_MAX 16
+#define ALARM_BITMAP_BYTES 28
+struct alarm_rec {
+	uint16_t cls, inst;
+	uint8_t bits[ALARM_BITMAP_BYTES];
+};
+struct alarm_state {
+	uint8_t seq;
+	uint8_t nalm, nsnap;
+	struct alarm_rec alm[ALARM_ENT_MAX], snap[ALARM_ENT_MAX];
+};
+void alarm_state_get(struct alarm_state *s);
+void alarm_state_put(const struct alarm_state *s);
 uint16_t alarm_get_all(void);
 int alarm_get_next(uint16_t seq, uint8_t *body);
 void anig_signal_thresholds(int sf, int sd);
@@ -707,7 +761,15 @@ extern long reboot_pid;
 extern volatile int reload_pending;
 extern const char *odi_init_path;
 extern long reload_o5_wait_s;
+/* What the running ONU was last told: the values a reload compares the store
+ * with, kept in RELOAD_APPLIED_PATH so a respawned omcid does not take a
+ * saved but unapplied change for what it runs. */
+#define RELOAD_APPLIED_PATH     OMCID_RUN_DIR "/omcid-applied"
+#define RELOAD_APPLIED_TMP_PATH OMCID_RUN_DIR "/omcid-applied.tmp"
 void reload_init(void);
+/* After the resume decision: an omcid that did not resume starts from the
+ * store, as the reprovision that follows applies it. */
+void reload_started(int resumed);
 void reload_on_hup(int sig);
 void reload_poll(void);
 
@@ -720,10 +782,12 @@ void reload_poll(void);
 #define REREG_PATH          "/var/config/odi-reregister"
 #define REREG_TMP_PATH      "/var/config/odi-reregister.tmp"
 #define REREG_CONFIRM_PATH  "/var/run/omcid-reregister.confirm"
+#define REREG_BOOT_PATH     "/var/run/omcid-reregister.boot"
 #define REREG_HOLD_PATH     "/var/run/omcid-reregister.hold"
 #define REREG_HOLD_TMP_PATH "/var/run/omcid-reregister.hold.tmp"
 #define REREG_MAX       16  /* lines kept */
 #define REREG_REFUSALS   3  /* Deactivate_ONU-IDs before O5 that make a refusal */
+#define REREG_BOOTS      2  /* boots after which a refusal with no usable clock stops counting */
 #define REREG_HOLD       2  /* refused changes in a row that need a confirmation */
 #define REREG_DAY_WARN   5  /* accepted changes in 24 h that apply.sh warns about */
 void rereg_load(void);
@@ -795,6 +859,7 @@ struct onu_vlan_cfg {
 #define REPORT_SW_VER_LEN       14       /* class 7 attribute 1 */
 #define REPORT_MODEL_LEN        20       /* class 257 attribute 1 */
 #define REPORT_HW_VER_LEN       14       /* class 256 attribute 2 */
+#define REPORT_VID_LEN          4        /* class 256 attribute 1 */
 #define REPORT_OMCC_VER_MAX     255      /* class 257 attribute 2, one byte */
 #define REPORT_PRODUCT_CODE_MAX 65535    /* class 257 attribute 3, two bytes */
 struct onu_report {
@@ -806,6 +871,10 @@ struct onu_report {
 	 * reportable (longer than 14 or not printable ASCII). */
 	char hwVer[REPORT_HW_VER_LEN + 1];
 	int  hwVerLen;
+	/* ONU_VENDOR_ID, odi.conf: -1 absent or empty, -2 set but not
+	 * reportable (not exactly four printable ASCII characters). */
+	char vid[REPORT_VID_LEN + 1];
+	int  vidLen;
 	int  omccVer;                        /* -1: absent, empty or not a number */
 	int  productCode;                    /* likewise */
 	uint8_t on;                          /* CFG_REPORT_SWITCH exists */
@@ -909,7 +978,8 @@ struct cfg_snap {
 #define CFGD_CUSTOM_ME  (1u << 20)
 #define CFGD_POTS_PORTS (1u << 21)
 #define CFGD_POTS_SLOT  (1u << 22)
-#define CFGD_IDENTITY   (0x0fffu | CFGD_FIXED_ME | CFGD_VEIP_SLOT | CFGD_PRIVATE_ME | CFGD_VEIP_ON | CFGD_CUSTOM_ME | CFGD_POTS_PORTS | CFGD_POTS_SLOT)
+#define CFGD_VENDOR_ID  (1u << 26)
+#define CFGD_IDENTITY   (0x0fffu | CFGD_FIXED_ME | CFGD_VEIP_SLOT | CFGD_PRIVATE_ME | CFGD_VEIP_ON | CFGD_CUSTOM_ME | CFGD_POTS_PORTS | CFGD_POTS_SLOT | CFGD_VENDOR_ID)
 /* Rebuild class, like the VLAN keys: what the bridge rules are built from. */
 #define CFGD_CUSTOM_MCAST (1u << 23)
 #define CFGD_FWDOP        (1u << 24)
@@ -1003,6 +1073,7 @@ void cfg_load_report_from(const char *cs, const char *hs, const char *sw,
 			  const char *odi);
 const char *report_sw_ver(uint16_t inst);
 const char *report_hw_ver(void);
+void report_vid(uint8_t out[4]);
 void cfg_show_vlan(void);
 int cfg_get(const char *path, const char *key, char *out, int max);
 /* The odi-only keys (docs/SETTINGS.md, "Odi-only keys"): KEY=value lines in

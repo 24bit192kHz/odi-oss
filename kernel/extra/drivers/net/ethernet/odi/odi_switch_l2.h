@@ -283,9 +283,17 @@ int odi_switch_l2_clean(struct odi_sw_l2_clean_report *rep);
  * with the MACs the stick uses (odi_switch_pin.c collects them). A sync
  * removes every pinned MAC no longer wanted and (re)writes every wanted
  * one, so a second sync with the same set rewrites the same rows and
- * changes nothing. Only MACs whose write succeeded stay in *pinned; a
- * failed one is tried again by the next sync. Caller holds
- * odi_switch_lock.
+ * changes nothing. *pinned tracks every MAC whose row may be in the
+ * table: those written this round, a no-longer-wanted MAC whose delete
+ * failed (rep->stuck, deleted by a later sync), and a pinned MAC whose
+ * re-add failed (rep->failed, retried or removed by a later sync). A MAC
+ * never pinned whose first write the table refused is not tracked
+ * (nothing to remove); one whose write timed out (-1) is, since the row
+ * may have landed. The MACs pinned before are rewritten first, so a new
+ * MAC only gets a slot they and the stuck ones leave free; with none free
+ * it is not written at all and is reported failed with -28 (-ENOSPC)
+ * until a stuck row goes, so no row is ever left in the table untracked.
+ * Caller holds odi_switch_lock.
  */
 #define ODI_SW_L2_PINS_MAX	4U
 
@@ -301,7 +309,7 @@ struct odi_sw_l2_pin_report {
 	uint32_t row[ODI_SW_L2_PINS_MAX];	/* per wanted MAC: the row on success */
 	uint32_t removed_n;
 	uint8_t removed[ODI_SW_L2_PINS_MAX][6];
-	uint32_t stuck_n;			/* MACs no longer wanted whose row did not go */
+	uint32_t stuck_n;			/* MACs no longer wanted whose row did not go (kept in *pinned) */
 	uint8_t stuck[ODI_SW_L2_PINS_MAX][6];
 };
 

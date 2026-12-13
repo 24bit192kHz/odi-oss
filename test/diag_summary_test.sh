@@ -320,12 +320,24 @@ done
 exec "$real_awk" "\$@"
 STUB
 chmod +x "$T/bin/"*
-printf 'GPON_SN=%s\nGPON_PLOAM_PASSWD=%s\n' "$SN" "$PW" > "$T/cfg/odi.conf"
+printf 'GPON_SN=%s\nGPON_PLOAM_PASSWD=%s\nELAN_MAC_ADDR=0a1b2c3d4eff\n' "$SN" "$PW" > "$T/cfg/odi.conf"
 # A password the store keeps XML-escaped, and a log that quotes it as omcid
 # and the driver see it.
 XPW='Pw&amp;Xy9'
-printf '<Config Name="ROOT">\n\t<Dir Name="MIB_TABLE">\n\t\t<Value Name="LOID_PASSWD" Value="%s"/>\n\t</Dir>\n</Config>\n' "$XPW" > "$T/cfg/lastgood.xml"
-printf 'a log line\nlogin with Pw&Xy9 failed\n' > "$T/log/messages"
+# MACs of the stick in the spellings of the config store (issue 530): the
+# base MAC 0a1b2c3d4eff, its next ones (the last byte carries), plain hex,
+# groups of four digits, upper and lower case. NOTMAC holds a lookalike
+# that is not in a MAC key, and a MAC key with a value that is no MAC.
+{
+	printf '<Config Name="ROOT">\n\t<Dir Name="MIB_TABLE">\n\t\t<Value Name="LOID_PASSWD" Value="%s"/>\n' "$XPW"
+	printf '\t\t<Value Name="MacAddr" Value="0a1b2c3d4f00"/>\n\t\t<Value Name="RGWANIndex" Value="1"/>\n'
+	printf '\t\t<Value Name="WLAN_MAC_ADDR" Value="0A:1B:2C:3D:50:05"/>\n\t\t<Value Name="NOTMAC" Value="deadbeefcafe"/>\n\t</Dir>\n'
+	printf '\t<Dir Name="EPON_LLID_TBL"> <!--index=0-->\n\t\t<Value Name="macAddr" Value="0a1b:2c3d:4eff"/>\n\t</Dir>\n'
+	printf '\t<Dir Name="EPON_LLID_TBL"> <!--index=1-->\n\t\t<Value Name="macAddr" Value="0A1B:2C3D:4F00"/>\n\t</Dir>\n'
+	printf '\t<Dir Name="EPON_LLID_TBL"> <!--index=7-->\n\t\t<Value Name="macAddr" Value="0a1b:2c3d:4f06"/>\n\t</Dir>\n'
+	printf '\t<Dir Name="EPON_LLID_TBL"> <!--index=8-->\n\t\t<Value Name="macAddr" Value="0000:0000:0000"/>\n\t\t<Value Name="macAddr" Value="not a mac"/>\n\t</Dir>\n</Config>\n'
+} > "$T/cfg/lastgood.xml"
+printf 'a log line\nlogin with Pw&Xy9 failed\narp 0a:1b:2c:3d:4f:03 and 0A1B-2C3D-4F04 and 0a1b.2c3d.4f05 and 0A1B2C3D4F02\nnot a mac deadbeefcafe 0a1b2c3d4f07\n' > "$T/log/messages"
 # rss.txt reads PROC_DIR: two processes, one with a blank in its name,
 # a kernel thread without VmRSS, and an entry that is not a PID.
 mkdir -p "$T/proc/1" "$T/proc/2" "$T/proc/240" "$T/proc/sys"
@@ -365,6 +377,23 @@ grep -q -e 'not portable' -e 'newline in string' -e 'not in the C locale' "$T/ru
 	no "no sed -i, no multi-line awk -v, and everything in the C locale" "$(cat "$T/run.out")" ||
 	ok "no sed -i, no multi-line awk -v, and everything in the C locale"
 if grep -r -l -i -F -e "$SN" -e "$PW" "$X"; then no "neither the serial nor the password is in any file of the bundle"; else ok "neither the serial nor the password is in any file of the bundle"; fi
+# The stick MACs, in every spelling, are masked (config copies and logs).
+macleft=
+for m in 0a1b2c3d4eff 0a1b2c3d4f00 0a1b2c3d4f03 0a1b2c3d4f04 0a1b2c3d4f05 0a1b2c3d4f06 0a1b2c3d4f02 0a1b2c3d5005; do
+	for sp in "$m" "$(printf '%s' "$m" | tr a-f A-F)" "$(printf '%s' "$m" | sed 's/../&:/g; s/:$//')" "$(printf '%s' "$m" | sed 's/../&-/g; s/-$//')" \
+		"$(printf '%s' "$m" | sed 's/..../&:/g; s/:$//')" "$(printf '%s' "$m" | sed 's/..../&./g; s/\.$//')" "$(printf '%s' "$m" | tr a-f A-F | sed 's/..../&:/g; s/:$//')"; do
+		grep -r -q -F -- "$sp" "$X" && macleft="$macleft $sp"
+	done
+done
+[ -z "$macleft" ] && ok "no spelling of the stick MACs (base to base+7) is in any file" || no "no spelling of the stick MACs (base to base+7) is in any file" "left:$macleft"
+grep -q 'Name="MacAddr" Value="MASKED-4f00"' "$X/config/lastgood.xml" && ok "MacAddr (plain hex, base+1) is masked" || no "MacAddr (plain hex, base+1) is masked" "$(grep MacAddr "$X/config/lastgood.xml")"
+grep -q 'Name="macAddr" Value="MASKED-4eff"' "$X/config/lastgood.xml" && ok "EPON_LLID_TBL macAddr in four-digit groups is masked" || no "EPON_LLID_TBL macAddr in four-digit groups is masked" "$(grep macAddr "$X/config/lastgood.xml")"
+grep -q 'Name="macAddr" Value="MASKED-4f06"' "$X/config/lastgood.xml" && ok "the last derived LLID entry (base+7) is masked" || no "the last derived LLID entry (base+7) is masked"
+grep -q 'Name="WLAN_MAC_ADDR" Value="MASKED-5005"' "$X/config/lastgood.xml" && ok "WLAN_MAC_ADDR in colon form is masked" || no "WLAN_MAC_ADDR in colon form is masked" "$(grep WLAN "$X/config/lastgood.xml")"
+grep -q 'Name="NOTMAC" Value="deadbeefcafe"' "$X/config/lastgood.xml" && ok "a MAC-shaped value in another key is untouched" || no "a MAC-shaped value in another key is untouched"
+grep -q 'Value="0000:0000:0000"' "$X/config/lastgood.xml" && grep -q 'Value="not a mac"' "$X/config/lastgood.xml" && ok "an all-zero MAC and a non-MAC value in a MAC key are untouched" || no "an all-zero MAC and a non-MAC value in a MAC key are untouched"
+grep -q 'RGWANIndex" Value="1"' "$X/config/lastgood.xml" && ok "the entry next to MacAddr is untouched" || no "the entry next to MacAddr is untouched"
+grep -q 'not a mac deadbeefcafe 0a1b2c3d4f07' "$X/log/messages" && ok "base+8 (0a1b2c3d4f07) and a lookalike in a log line are untouched" || no "base+8 (0a1b2c3d4f07) and a lookalike in a log line are untouched" "$(cat "$X/log/messages")"
 has "$X/SUMMARY.txt" "boot count     : boot=1 sn=MASKED-5678 pw=REDACTED  (dmesg.txt)" "the summary is scrubbed: serial masked, password redacted"
 for c in rx-power tx-power temperature bias-current voltage; do
 	grep -qx "pon get transceiver $c" "$T/diag.stdin" && ok "the diag batch reads $c" || no "the diag batch reads $c" "$(cat "$T/diag.stdin")"

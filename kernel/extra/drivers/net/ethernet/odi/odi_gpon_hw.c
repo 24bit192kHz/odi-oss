@@ -1494,18 +1494,24 @@ void odi_gpon_hw_send_us_ploam(const struct odi_gpon_ploam *msg)
 	hw_send_us_ploam(NULL, msg);
 }
 
-/* Pushes msg like odi_gpon_hw_send_us_ploam(), then polls the urgent
- * queue until its EMPTY bit says the message left (it drains one message
- * per PLOAMu the OLT grants). 0 when it left within wait_us, -EBUSY when
- * it could not be queued, -ETIMEDOUT when it was queued and stayed in the
- * queue. The poll takes no lock and is a bounded atomic poll.
+/* Pushes msg like odi_gpon_hw_send_us_ploam() and returns the result: 0
+ * queued, -EBUSY not queued. Same locking as that one: the caller holds
+ * odi_gpon_lock, which the push needs (control register, data words) and
+ * which protects ploam_us_dropped.
  */
-int odi_gpon_hw_send_us_ploam_wait(const struct odi_gpon_ploam *msg, unsigned int wait_us)
+int odi_gpon_hw_push_us_ploam(const struct odi_gpon_ploam *msg)
 {
-	int rc = hw_push_us_ploam(msg);
+	return hw_push_us_ploam(msg);
+}
 
-	if (rc)
-		return rc;
+/* Polls the urgent queue until its EMPTY bit says the message pushed last
+ * left (it drains one message per PLOAMu the OLT grants). 0 when it left
+ * within wait_us, -ETIMEDOUT when it stayed in the queue. The poll reads
+ * one status bit, takes no lock and is bounded, so it runs after the push
+ * lock is released.
+ */
+int odi_gpon_hw_us_ploam_drain_wait(unsigned int wait_us)
+{
 	return odi_poll_reg(ODI_GPON_USF_PLOAM_TX_CTL_OFF, ODI_GPON_USF_PLOAM_TX_CTL_URGENT_EMPTY,
 			    ODI_GPON_USF_PLOAM_TX_CTL_URGENT_EMPTY, ODI_GPON_HW_US_PLOAM_STEP_US * 20U,
 			    wait_us, NULL) ? -ETIMEDOUT : 0;

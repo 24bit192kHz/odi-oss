@@ -760,6 +760,30 @@ got2=$(ask 0e1d 0100 0000 4000 | cut -c1-50)
 check "an empty key keeps the device id" \
       "$got / $got2" "hw version  (not in odi.conf: the device id) / 0e1d290a01000000004000$Z14"
 rm -f /var/config/omci-identity.on
+
+# ONU-G (256) attribute 1, Vendor id, 4 bytes: the serial prefix unless
+# ONU_VENDOR_ID (odi.conf) is set and the switch is on, as the stock stack
+# answers PON_VENDOR_ID there. Exactly four printable characters or nothing.
+printf 'ONU_VENDOR_ID=HWTC\n' > /tmp/odi-vid.conf
+printf 'ONU_VENDOR_ID=HWT\n' > /tmp/odi-vid-short.conf
+vidident() {   # vidident <odi.conf> -> the vendor id line of omcli ident
+	$Q cli/build/omcli ident test/cfg_report.xml test/cfg_report_hs.xml "$1" 2>&1 | grep '^vendor id'
+}
+VS=$(ask 0e1e 0100 0000 8000 | cut -c23-30)
+got=$(vidident /tmp/odi-vid.conf)
+got2=$(ask 0e1f 0100 0000 8000 | cut -c1-30)
+check "vendor id set, switch off: shown as not reported, ONU-G keeps the serial prefix" \
+      "$got / $got2" "vendor id   HWTC (not reported) / 0e1f290a01000000008000$VS"
+: > /var/config/omci-identity.on
+vidident /tmp/odi-vid.conf > /dev/null
+got=$(ask 0e20 0100 0000 8000 | cut -c1-30)
+check "switch on: ONU_VENDOR_ID is the ONU-G Vendor id" \
+      "$got" "0e20290a0100000000800048575443"
+got=$(vidident /tmp/odi-vid-short.conf)
+got2=$(ask 0e21 0100 0000 8000 | cut -c1-30)
+check "three characters are ignored whole: the serial prefix again" \
+      "$got / $got2" "vendor id   (ONU_VENDOR_ID ignored: not four printable characters; the serial) / 0e21290a01000000008000$VS"
+rm -f /var/config/omci-identity.on
 $Q cli/build/omcli ident test/cfg_agree.xml test/cfg_agree_hs.xml /tmp/odi-hw-empty.conf > /dev/null 2>&1
 
 # ------------------------------------------------------------------- class 45
@@ -823,6 +847,22 @@ got=$(grep -c 'Name="BRAND_NEW_KEY" Value="hello"' /tmp/w.xml)
 check "the inserted element is well formed" "$got" "1"
 got=$($Q cli/build/omcli ident /tmp/w.xml /tmp/w_hs.xml 2>&1 | sed -n '1p')
 check "the file still parses after an insert" "$got" "serial      ODIX00000001"
+
+# The writer lock of the store (flash and identity.sh flock it): while another
+# writer holds it, cfgset says so and writes nothing; once it is free, it writes.
+( exec 9>/var/tmp/flash-writer.lock; flock -x 9; exec sleep 5 ) &
+holder=$!
+i=0
+while flock -n /var/tmp/flash-writer.lock true && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+got=$($Q cli/build/omcli cfgset /tmp/w.xml MIB_TABLE LOCKED_KEY x 2>&1 | sed -n '1p')
+check "cfgset does not write while another writer holds the lock" "$got" \
+      "busy, a flash holds the writer lock"
+got=$(grep -c 'LOCKED_KEY' /tmp/w.xml)
+check "and the file is as it was" "$got" "0"
+kill "$holder" 2>/dev/null
+wait "$holder" 2>/dev/null
+got=$($Q cli/build/omcli cfgset /tmp/w.xml MIB_TABLE LOCKED_KEY x 2>&1 | sed -n '1p')
+check "with the lock free it writes" "$got" "ok"
 
 # A Dir that is not in the file is refused, not created: a key written to the
 # wrong file is a duplicate the vendor reader never sees.

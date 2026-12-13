@@ -478,10 +478,17 @@ static int gen_plane(const struct omci_vlan_act *a, int s, uint32_t *w)
 		vid_act = ODI_SW_CF_TAG_SRC_ASSIGN;
 		/* The C-tag keeps its own priority when none is assigned. The
 		 * S-tag is not known to, so it is always given one. */
-		if (a->pri_op != OMCI_PRIOP_PASS)
+		if (a->pri_op == OMCI_PRIOP_FROM_DSCP) {
+			/* The DSCP map of cmd 52, on the C-tag. The S-tag source
+			 * is not known to take it. */
+			if (s)
+				return -1;
+			pri_act = ODI_SW_CF_TAG_SRC_DSCP;
+		} else if (a->pri_op != OMCI_PRIOP_PASS) {
 			pri_act = ODI_SW_CF_TAG_SRC_ASSIGN;
-		else if (s)
+		} else if (s) {
 			return -1;
+		}
 		break;
 	case OMCI_TAGOP_POP:
 		act = s ? ODI_SW_CF_CSACT_DEL : ODI_SW_CF_CACT_DEL;
@@ -502,7 +509,7 @@ static int gen_plane(const struct omci_vlan_act *a, int s, uint32_t *w)
 	else
 		*w = (pri_act << ODI_SW_CF_A1_CPRI_ACT_SHIFT) |
 		     (vid_act << ODI_SW_CF_A1_CVID_ACT_SHIFT) |
-		     ((pri_act ? a->set_tag.pri & 7U : 0) << ODI_SW_CF_A1_C_PRI_SHIFT) |
+		     ((pri_act == ODI_SW_CF_TAG_SRC_ASSIGN ? a->set_tag.pri & 7U : 0) << ODI_SW_CF_A1_C_PRI_SHIFT) |
 		     ((vid_act ? a->set_tag.vid & 0xfffU : 0) << ODI_SW_CF_A1_C_VID_SHIFT) |
 		     ((act & 3U) << ODI_SW_CF_A1_CACT_SHIFT);
 	return 0;
@@ -786,13 +793,18 @@ static void cf_remove(int idx)
 	odi_sw_cf[idx].used = 0;
 }
 
+/* The row is where the leg belongs only when its place class (key) and its
+ * EtherType flag agree as well as its words: the rule for the rest of the
+ * untagged frames has the words of a plain untagged rule and goes to the
+ * bottom region, after the EtherType rows. */
 static int cf_same_match(int idx, const struct odi_sw_cf_leg *l)
 {
 	if (!l->present)
 		return idx < 0;
 	if (idx < 0)
 		return 0;
-	return odi_sw_cf[idx].rule_w1 == l->rule_w1 && odi_sw_cf[idx].mask_w1 == l->mask_w1 &&
+	return odi_sw_cf[idx].key == l->key && odi_sw_cf[idx].et == l->et &&
+	       odi_sw_cf[idx].rule_w1 == l->rule_w1 && odi_sw_cf[idx].mask_w1 == l->mask_w1 &&
 	       odi_sw_cf[idx].rule_w0 == l->rule_w0 && odi_sw_cf[idx].mask_w0 == l->mask_w0 &&
 	       odi_sw_cf[idx].tmpl == l->tmpl;
 }

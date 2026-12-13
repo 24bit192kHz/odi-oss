@@ -86,16 +86,16 @@ run > /dev/null; rc=$?
 wait_verbs 4
 t "reprovision succeeds" "^0$" "$rc"
 verbs=$(tr '\n' ' ' < "$T/verbs")
-t "deactivate, password, activate -- in that order, omcid untouched" \
-  "^gpondeact gponpw 3132333435 gponact $" "$verbs"
+t "deactivate, serial number, password, activate -- in that order, omcid untouched" \
+  "^gpondeact gponsn ODIT00000001 gponpw 3132333435 gponact $" "$verbs"
 stop_omcid
 
 : > "$T/verbs"
 sed -i.bak 's/Value="3132333435"/Value=""/' "$T/cs.xml"
 start_omcid
 run > /dev/null
-wait_verbs 2
-t "an empty PLOAM password is not sent, as at boot" "^gpondeact gponact $" "$(tr '\n' ' ' < "$T/verbs")"
+wait_verbs 4
+t "an empty PLOAM password clears the driver one (bare gponpw)" "^gpondeact gponsn ODIT00000001 gponpw gponact $" "$(tr '\n' ' ' < "$T/verbs")"
 stop_omcid
 
 : > "$T/verbs"
@@ -139,11 +139,11 @@ env PATH="$T/bin:$PATH" RCS_LIB="$PWD/rootfs/skeleton/etc/scripts/rcs-lib.sh" \
     ODI_INIT="$T/odi_init" ODI_OMCI="$T/odi_omci" CS="$T/cs.xml" HS="$T/hs.xml" UPTIME="$T/uptime" \
     RESUME_DECISION="$T/no-such-decision-file" DECISION_WAIT=1 \
     DEACT_HOLD=0 REGISTER_WAIT=3 sh "$R" > /dev/null; rc=$?
-wait_verbs 2
+wait_verbs 4
 t "no decision within the wait falls back to reprovision" "^0$" "$rc"
 # cs.xml's PLOAM password was cleared by the block above (as at boot), so
 # this reprovision sends no gponpw either -- same shape as that test.
-t "and still reprovisions" "^gpondeact gponact $" "$(tr '\n' ' ' < "$T/verbs")"
+t "and still reprovisions" "^gpondeact gponsn ODIT00000001 gponpw gponact $" "$(tr '\n' ' ' < "$T/verbs")"
 stop_omcid
 
 # svc-omcid.sh: static guard that the marker gate still wires the two

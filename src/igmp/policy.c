@@ -347,9 +347,13 @@ void igmp_policy_ani(const struct igmp_policy *p, struct igmp_join *j)
 	}
 }
 
-/* Whether a row of the dynamic list names this VLAN. */
+/* Whether a row of the dynamic list names this VLAN. VID 0 is a priority
+ * only tag, not a stream VLAN: a row with no VLAN stores 0, and must not
+ * make every join on VID 0 look addressed to a VLAN. */
 static int vid_named(const struct igmp_policy *p, uint16_t vid)
 {
+	if (!vid)
+		return 0;
 	for (uint32_t i = 0; i < p->nallow; i++)
 		if (p->allow[i].vid == vid)
 			return 1;

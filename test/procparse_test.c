@@ -59,6 +59,25 @@ int main(void)
 		ok(pp_gpon_state("", 0) == -1, "empty read: cannot tell");
 	}
 
+	puts("/proc/odi_gpon/status last_los_ms line");
+	{
+		static const char f[] = "state 1 (O1)\nlast_los_ms 123456 state 1\nirq 0\n";
+		static const char g[] = "last_los_ms 0 state 0\n";
+		unsigned long ms = 7;
+		int on = 7;
+
+		ok(pp_gpon_los(f, (unsigned)strlen(f), &ms, &on) == 0 && ms == 123456 && on == 1,
+		   "edge time and LOS set");
+		ok(pp_gpon_los(g, (unsigned)strlen(g), &ms, &on) == 0 && ms == 0 && on == 0,
+		   "never seen, LOS clear");
+		ms = 7;
+		ok(pp_gpon_los("state 1 (O1)\n", 14, &ms, &on) == -1 && ms == 7, "no line: cannot tell");
+		ok(pp_gpon_los("last_los_ms 5 state 2\n", 22, &ms, &on) == -1, "state not 0 or 1");
+		ok(pp_gpon_los("last_los_ms x state 1\n", 22, &ms, &on) == -1, "edge time not a number");
+		ok(pp_gpon_los("last_los_ms 5\n", 14, &ms, &on) == -1, "cut short");
+		ok(pp_gpon_los("last_los_ms 5 state", 19, &ms, &on) == -1, "cut short in the key");
+	}
+
 	puts("/proc/odi_gpon/status sn line");
 	{
 		static const char f[] = "state 5 (O5)\nonu_id 26\nsn 414243440011aaff00\n";

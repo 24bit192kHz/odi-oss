@@ -98,6 +98,19 @@ esac
 # else -- an error page, an empty file -- is a failure, not a new copy.
 grep -q '<Value Name=' "$tmp" || die "$host sent something that is not a config backup"
 
+# confd sends the file with no Content-Length (the connection close ends it),
+# so curl cannot tell a cut body from a whole one. Each store is one
+# <Config> element, so a whole backup holds two, each closed, and ends on the
+# last closing tag. A body cut inside the cs store, or after it, would
+# otherwise be kept as a good copy and the hs half, the identity that cannot
+# be regenerated, would be missing from it.
+awk '/^[ \t]*<Config[ >]/ { open++ }
+     /^[ \t]*<\/Config>/ { close_++ }
+     NF { last = $0 }
+     END { sub(/^[ \t]+/, "", last); sub(/[ \t\r]+$/, "", last)
+           exit !(open >= 2 && open == close_ && last == "</Config>") }' "$tmp" ||
+	die "$host sent a cut off backup (the cs and hs stores are not both whole); nothing was stored"
+
 # confd opens the file with a comment naming its own build, which changes on
 # every confd upgrade without any setting changing. Compare what follows it.
 body() {

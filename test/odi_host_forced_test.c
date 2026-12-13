@@ -160,9 +160,15 @@ static void test_on(void)
 	CHECK(reg(ABILITY) == 0x16U && reg(SELECT) == 0xfffU, "on twice: the same values");
 
 	odi_sw_host_pause = true;
+	odi_sw_host_autoneg = false;
 	odi_sw_host_forced_apply();
 	CHECK(reg(ABILITY) == 0x16U && reg(SELECT) == 0xfbfU,
-	      "on with host_pause=Y: TX_PAUSE left unforced (0xfbf)");
+	      "on with host_pause=Y, auto-negotiation off (2500basex): TX_PAUSE left unforced (0xfbf)");
+
+	odi_sw_host_autoneg = true;
+	odi_sw_host_forced_apply();
+	CHECK(reg(ABILITY) == 0x56U && reg(SELECT) == 0xfffU,
+	      "on with host_pause=Y, auto-negotiation on (hisgmii): TX_PAUSE forced to 1 (0x56, 0xfff)");
 	check_other_ports_untouched("on");
 }
 

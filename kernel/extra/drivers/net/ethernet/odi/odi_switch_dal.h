@@ -79,8 +79,9 @@ void odi_sw_port_admin_set(uint32_t port, int enable);
 extern bool odi_sw_host_pause;
 
 /* Applies odi_sw_host_pause to the host port: the forced TX_PAUSE value
- * (0), then its FORCE_SELECT bit, and logs the ability the port then runs
- * with. Idempotent; the caller holds odi_switch_lock.
+ * (0, or 1 when forced on in HiSGMII), then its FORCE_SELECT bit, and logs
+ * the ability the port then runs with. Idempotent; the caller holds
+ * odi_switch_lock.
  */
 void odi_sw_host_pause_apply(void);
 
@@ -196,6 +197,38 @@ uint32_t odi_sw_uni_police_get(uint32_t port);
 void odi_sw_uni_police_set(uint32_t port, uint32_t units);
 uint32_t odi_sw_uni_shape_get(uint32_t port);
 void odi_sw_uni_shape_set(uint32_t port, uint32_t units);
+
+/* Storm control (cmd 59 and 60, ME 298) and the sixteen meters it draws on.
+ * A class has an enable word (one bit a port) and a meter-select word (four
+ * bits a port); a port polices a class when its bit is set, against the
+ * selected meter. Fifteen of the sixteen meters are one pool, meter 15 being
+ * the CPU port queue meter module load sets up and never handed out or
+ * written: _meter_alloc takes the lowest free one (-1 when none is), leaving
+ * the high ones to a later user, and clears its latched exceeded bit; _meter_free puts the meter back at the
+ * reset state (no limit). _meter_pps_set programs packet mode at a rate in
+ * packets a second (at most ODI_SW_METER_RATE_MAX) with the default bucket.
+ * _storm_bind writes the selector before it sets the enable bit, so a class
+ * is never live against another meter; _storm_unbind clears the enable first.
+ * _storm_on reads the enable bit and _meter_exceeded the latch (nonzero when
+ * the meter has dropped a frame since it was cleared). All are
+ * read-modify-writes that keep the neighbours. The caller holds
+ * odi_switch_lock.
+ */
+#define ODI_SW_METER_COUNT		16U
+#define ODI_SW_METER_RATE_MAX		0x7ffffU
+#define ODI_SW_STORM_UC			0U	/* unknown unicast */
+#define ODI_SW_STORM_BC			1U	/* broadcast */
+#define ODI_SW_STORM_MC			2U	/* multicast */
+#define ODI_SW_STORM_CLASSES		3U
+void odi_sw_meter_pool_reset(void);
+int odi_sw_meter_alloc(void);
+void odi_sw_meter_free(uint32_t meter);
+void odi_sw_meter_pps_set(uint32_t meter, uint32_t pps);
+uint32_t odi_sw_meter_pps_get(uint32_t meter);
+uint32_t odi_sw_meter_exceeded(uint32_t meter);
+void odi_sw_storm_bind(uint32_t cls, uint32_t port, uint32_t meter);
+void odi_sw_storm_unbind(uint32_t cls, uint32_t port);
+int odi_sw_storm_on(uint32_t cls, uint32_t port);
 
 /* --- odi_switch_qos.c ----------------------------------------------------- */
 
@@ -437,6 +470,10 @@ struct odi_sw_vlan_override {
 #define ODI_SW_CF_CSACT_TRANSPARENT	4U
 #define ODI_SW_CF_DS_UNI_ACT_FWD	3U	/* forward to UNI_PMSK */
 #define ODI_SW_CF_TAG_SRC_ASSIGN	1U	/* the *_VID_ACT / *_PRI_ACT value */
+/* Upstream C-tag priority source (CPRI_ACT, 3 bits): 0 none, 1 the value in
+ * C_PRI, 2 the first tag, 3 the second tag, 4 the internal priority, 5 the
+ * DSCP map. Only 1 and 5 are written. */
+#define ODI_SW_CF_TAG_SRC_DSCP		5U
 
 /* The last VLAN row the second pass of cmd 51 rewrites; 4095 keeps the
  * first-pass sentinel. */
@@ -540,5 +577,17 @@ int odi_sw_reg_set(uint32_t addr, uint32_t value);
  * port: 0 and *value, or -1 for an unmapped counter or a port >= 4.
  */
 int odi_sw_mib_get(uint32_t port, uint32_t counter, uint64_t *value);
+
+/* The counters of the UNI port (port 0) that /proc/odi_sw_mib lists, for
+ * the OMCI Ethernet performance monitoring (src/omci/respond/pm.c): the
+ * name is the one of src/diag/src/mib.h at `counter`. Every entry resolves
+ * through odi_sw_mib_get(); test/odi_reg_test.c checks both.
+ */
+struct odi_sw_mib_name {
+	const char *name;
+	uint8_t counter;
+};
+extern const struct odi_sw_mib_name odi_sw_uni_mib[];
+extern const unsigned int odi_sw_uni_mib_n;
 
 #endif /* ODI_SWITCH_DAL_H */

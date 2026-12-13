@@ -52,6 +52,7 @@ struct mips_sigaction {
 #define __NR_getdents64 4219
 #define __NR_unlink 4010
 #define __NR_rename 4038
+#define __NR_flock 4143               /* __NR_Linux + 143, asm/unistd_o32.h */
 #define __NR_nanosleep 4166
 /* __NR_Linux + 263, from asm/unistd_o32.h in the cross toolchain. There is no
  * clock_gettime64 here (o32 grew 403 in Linux 5.x), so the timespec is a pair
@@ -231,6 +232,15 @@ static inline long sys_rename(const char *from, const char *to)
 static inline long sys_unlink(const char *path)
 {
 	return syscall3(__NR_unlink, (long)path, 0, 0);
+}
+
+/* flock(2), the lock `flash` and identity.sh take with flock(1). The values
+ * are the same on every architecture. */
+#define LOCK_EX 2
+#define LOCK_NB 4
+static inline long sys_flock(int fd, int op)
+{
+	return syscall3(__NR_flock, fd, op, 0);
 }
 
 struct mips_timespec { long tv_sec; long tv_nsec; };

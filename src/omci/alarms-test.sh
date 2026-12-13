@@ -238,6 +238,69 @@ check "MIB reset: LAN-LOS declared again, sequence 1" \
 check "MIB reset: no AVC flood" "$(count "$(avc '')")" "$n"
 omcid_stop "$pid"
 
+# ------------------------------------------------------------- a respawn
+# An omcid killed and started again in O5 resumes its MIB from the snapshot
+# (resume-test.sh), and the alarm state goes with it: the bitmaps the OLT
+# was told, the sequence number, and the table a Get All Alarms in progress
+# was reading. A bitmap that starts clear would leave a standing alarm to be
+# declared again with sequence 1, an alarm that cleared meanwhile never
+# cleared at the OLT, and Get All Alarms Next answering a parameter error
+# inside the count it just gave.
+respawn_up() {   # respawn_up <log>: an instance in O5, link per /tmp/alarms-link
+	: > "$1"
+	$Q respond/build/omcid-drvtrace -a -d -c "$CAPS" -s 5 -g /tmp/alarms-gpon -l /tmp/alarms-link > "$1" 2>&1 &
+	pid=$!
+	omcid_up "$1"
+}
+respawn_kill() {
+	kill -9 "$pid" 2>/dev/null
+	wait "$pid" 2>/dev/null
+}
+rm -f /var/run/omcid-mib.snap /var/run/omcid-resume-decision /tmp/omcid-ddm
+gpon 5
+printf '1\n' > /tmp/alarms-link
+
+# 1: the sequence number and a cleared alarm. Instance A declares LAN-LOS
+# (sequence 1) and dies; the link is back when B starts.
+log=/tmp/omcid-alarms-a.log
+respawn_up "$log"
+send 0201 44 010c 0005 01230000030000000000000000     # a Create, so a snapshot is kept
+printf '0\n' > /tmp/alarms-link
+need "$log" "^$(alarm 000b 0101 80 01)" 10
+sleep 1
+respawn_kill
+printf '1\n' > /tmp/alarms-link
+log=/tmp/omcid-alarms-b.log
+respawn_up "$log"
+check "the respawned omcid resumed" "$(grep -c 'snapshot loaded' "$log")" "1"
+need "$log" "^$(alarm 000b 0101 00 02)" 10
+check "the alarm that cleared while omcid was down is cleared at the OLT, sequence 2"       "$(count "$(alarm 000b 0101 00 02)")" "1"
+respawn_kill
+
+# 2: a standing alarm is not declared again, and the Get All Alarms in
+# progress can be read to its end. Instance C has LAN-LOS up and the OLT has
+# counted it with Get All Alarms; D resumes with the link still down.
+rm -f /var/run/omcid-mib.snap /var/run/omcid-resume-decision
+printf '1\n' > /tmp/alarms-link
+log=/tmp/omcid-alarms-c.log
+respawn_up "$log"
+send 0211 44 010c 0005 01230000030000000000000000
+printf '0\n' > /tmp/alarms-link
+need "$log" "^$(alarm 000b 0101 80 01)" 10
+send 0212 4b 0002 0000 ""
+check "Get All Alarms counts the entity with an alarm" "$(answer 0212 | cut -c1-4)" "0001"
+respawn_kill
+log=/tmp/omcid-alarms-d.log
+respawn_up "$log"
+check "the second respawn resumed" "$(grep -c 'snapshot loaded' "$log")" "1"
+sleep 3
+check "a standing alarm is not declared again by the respawned omcid" "$(count '=> ')" "0"
+send 0213 4c 0002 0000 "0000"
+check "Get All Alarms Next 0 after the respawn: the PPTP port and its bitmap"       "$(answer 0213)" "000b010180$Z27"
+send 0214 4c 0002 0000 "0001"
+check "and past the count is still a parameter error" "$(answer 0214 | cut -c1-2)" "03"
+omcid_stop "$pid"
+
 [ "$fail" -eq 0 ] || keep_log "$log" alarms-test.log
 if [ "$fail" -eq 0 ]; then echo "alarms-test.sh: all checks passed"; else echo "FAILED ($fail)"; fi
 exit "$fail"

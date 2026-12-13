@@ -41,6 +41,21 @@ void shell_help(const char *line)
 	cmd_list(list, n);
 }
 
+/* Whether any line since start-up failed: it did not parse, or its command
+ * answered non-zero. diag exits with it, so a caller that only needs to know
+ * whether a write took (`register set`) can ask the exit status. */
+static int any_failed;
+
+int shell_failed(void)
+{
+	return any_failed;
+}
+
+void shell_note_failure(void)
+{
+	any_failed = 1;
+}
+
 int shell_run_line(const char *line)
 {
 	struct parsed p;
@@ -67,8 +82,10 @@ int shell_run_line(const char *line)
 		return 0;
 	if (st != PARSE_OK) {
 		report(line, st, err_tok);
+		any_failed = 1;
 		return 0;
 	}
-	cmd_run(&p);
+	if (cmd_run(&p))
+		any_failed = 1;
 	return cmd_should_quit();
 }

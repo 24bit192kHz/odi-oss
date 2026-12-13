@@ -1330,7 +1330,7 @@ int odi_gpon_onu_id_get(void)
 	int id;
 
 	spin_lock_irqsave(&odi_gpon_lock, flags);
-	id = odi_gpon_fsm_inst.onu_id ? (int)odi_gpon_fsm_inst.onu_id : -1;
+	id = odi_gpon_fsm_onu_id_get(&odi_gpon_fsm_inst);
 	spin_unlock_irqrestore(&odi_gpon_lock, flags);
 	return id;
 }
@@ -1901,20 +1901,25 @@ static int odi_gpon_reboot_notify(struct notifier_block *nb, unsigned long actio
 	while (sent < ODI_GPON_DG_COPIES) {
 		struct odi_gpon_ploam dg;
 		bool go = false;
+		int id, rc = 0;
 
+		/* The push writes the control register, polls, then the data
+		 * words, with odi_gpon_lock held like every other push (the
+		 * PLOAM ISR and the REI path share the queue). The wait for the
+		 * queue to drain is a read-only poll and runs unlocked.
+		 */
 		spin_lock_irqsave(&odi_gpon_lock, flags);
-		if (odi_gpon_dg_enabled && (sent || !odi_gpon_dg_done) &&
-		    (odi_gpon_fsm_inst.state == ODI_GPON_STATE_O4 ||
-		     odi_gpon_fsm_inst.state == ODI_GPON_STATE_O5) &&
-		    odi_gpon_fsm_inst.onu_id) {
+		id = odi_gpon_fsm_dying_gasp_id(&odi_gpon_fsm_inst);
+		if (odi_gpon_dg_enabled && (sent || !odi_gpon_dg_done) && id >= 0) {
 			odi_gpon_dg_done = true;
-			odi_gpon_encode_dying_gasp(odi_gpon_fsm_inst.onu_id, &dg);
+			odi_gpon_encode_dying_gasp((uint8_t)id, &dg);
 			go = true;
+			rc = odi_gpon_hw_push_us_ploam(&dg);
 		}
 		spin_unlock_irqrestore(&odi_gpon_lock, flags);
-		if (!go)
+		if (!go || rc)
 			break;
-		if (odi_gpon_hw_send_us_ploam_wait(&dg, ODI_GPON_DG_LEAVE_US))
+		if (odi_gpon_hw_us_ploam_drain_wait(ODI_GPON_DG_LEAVE_US))
 			break;
 		sent++;
 	}

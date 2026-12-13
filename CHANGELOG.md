@@ -12,6 +12,889 @@ listed here.
   is Community-reported now, with what is and is not known about why that
   host chose 2.5G, and SETTINGS.md no longer says no Linux host was tried.
 
+- Releases: confd v1.23.0 and metricsd v1.13.0. The web UI shows the device
+  name on the sign-in page too (`docs/SETTINGS.md`, `ODI_DEVICE_NAME`, said it
+  keeps the fixed text there) and no longer flashes the default name first,
+  refuses a management VLAN the OLT uses for a service (except the one the
+  stick keeps suspended) and shows when it is suspended. metricsd bounds
+  every child it runs for its whole life (a child that closed its output and
+  hung held a scrape forever) and reaps one that outlived its kill. The asset
+  hashes in src/release-sha256.txt are the release SHA256SUMS, checked by
+  `make releases`; source.tar.gz is the GitHub tag archive.
+- Docs: `docs/SETTINGS.md` (MIB reset) and `docs/KERNEL.md` (driver table)
+  still said rcS writes the PON verbs (`gponsn`, `gponpw`, `gponact`); the
+  `once` entry `rcS.pon` writes them since the PON steps left rcS.
+- Docs: `docs/SETTINGS.md` counted 24 stock keys this image acts on, 22 of
+  them offered by the web UI (26 and 24; `docs/HACKING.md` and
+  `docs/IMPROVEMENTS.md` gave the same old numbers), named web UI places
+  that moved (Config, other and the Admin tab are now Config > Services,
+  System > Access, System > Backup & reset and System > Logs & tools; also
+  in `docs/TOOLS.md` and `docs/COMPARISON.md`), left Get current data out
+  of what `OMCI_UNKNOWN_ME_OK` answers, cited a section title that does not
+  exist, called `VLAN_MANU_MODE` 0 transparent whatever `VLAN_CFG_TYPE`
+  says (with a type other than 1 the OLT's class 171 rule applies; so in
+  `docs/COMPARISON.md`), and said metricsd bounds every child's whole run,
+  which metricsd v1.12.0 (the pin until this release) does for one of them only. `docs/TOOLS.md` gave
+  a short list of what a metricsd scrape reads and runs.
+- Docs: `src/diag/README.md` listed nine of the eleven commands the exporter
+  sends (`pon get transceiver limits` and `monitoring-type` too; they are
+  pinned by `make transceiver-test`, not by the exporter batch), and named
+  `rcS` and `network.sh` as the callers of `register get`
+  (`host-serdes.sh`, `mcast-drop.sh`, `diag-bundle.sh` and `rcS.dev`).
+- Docs: the watchdog rules of `docs/SETTINGS.md` said any one of three
+  rules resets the board; its table has four (the boot confirmation, the
+  client deadlines, the memory floor and the CPU-port RX stall), and the
+  confirmation is written by `rcS.pon`, not rcS.
+- Comments: the MIPS ioctl numbering is cited from mainline
+  `arch/mips/include/uapi/asm/ioctl.h`, not from `arch/rlx`, which this
+  kernel does not have; rcS no longer says `apply.sh` writes the GPON verbs
+  (omcid does), `rcS.dev` no longer says the soft-lockup default is 60 s,
+  the `panic=10` note of the kernel config names the hardware watchdog
+  window (about 42 s) and not a 44 s userland deadline, and the image build
+  points a locked root password at `docs/ACCESS.md`, which describes it.
+- Docs: `rootfs/README.md` still described the boot before the respawn
+  entries (rcS starting omcid, `services` starting the daemons, `/var` on
+  ramfs, `mount-config.sh` mounting the partition). `image/README.md` said
+  rcS gates the switch init on `/etc/kernel-config` (nothing reads it),
+  that `mount-config.sh` looks up `/proc/mtd`, and that `modules.off` keeps
+  a trial from talking to the OLT (the ONU still ranges; only OMCI is off).
+  `toolchain/README.md` and the pull error of `toolchain/image.sh` said the
+  toolchain packages may be private (they are public). The NIC driver
+  README gave the state dump at 15 s and 30 s, always on (15 s and 45 s,
+  with `odi_nic.debug=1`), and it and `kernel/extra/README.md` said
+  GPL-2.0 (GPL-2.0-or-later). `packages/bridge-utils/README.md` left out
+  the `showmacs` verb `rcS.dev` uses, and `src/omci/test/README.md` the C
+  unit tests beside the fixtures.
+- Docs: `AGENTS.md` said `make help` lists every target (it lists the main
+  ones), gave `make test-rcs` three flag sets (four), left
+  `test-omci-respond` and `test-igmp` out of `make test` (so did
+  `docs/BUILDING.md`), left `docs/QUALIFICATION.md` out of the docs list and
+  five checks out of what `make lint` runs.
+- Docs: `docs/FLASHING.md` said nothing on the stick can check the uImage
+  CRCs (`nv slotcheck` does, running this image) and that `services` writes
+  boot breadcrumbs (`rcS` and `rcS.pon` do; `services` writes none);
+  `docs/FLASHING.md` and `docs/ACCESS.md` called `/tmp` ramfs (a tmpfs
+  capped at 8 MB). `docs/BUILDING.md` said `/etc/init.d/services` starts
+  dropbear keys-only (`svc-dropbear.sh` does, and not on a safe-mode boot a
+  power cycle led into, which `docs/ACCESS.md` did not say either), and
+  `docs/LICENSING.md` gave iproute2 as 7.2.0 (7.3.0).
+- Docs: `docs/HACKING.md` listed seven respawn daemons (igmpd is the
+  eighth), three watchdog rules after boot (four), three flag sets for
+  `make test-rcs` (four), three kernel options that must stay on
+  (`docs/KERNEL.md` has five), four driver Kconfig symbols (five, with
+  `ODI_HWMON`), 23 odi-only keys (33), and `make test` and CI without the
+  `test-omci-respond`, `test-igmp` and `host-asan` legs. It called the OMCI
+  receive ring not trialled on hardware, said every release is qualified
+  with 15 consecutive trials (the first was), gave the panic restart a
+  44 s alternative named the userland deadline (the hardware watchdog
+  window, about 42 s), said `breadcrumbs.on` lowers the lockup thresholds,
+  cited a `k618` branch that no longer exists, and left `igmpd.off`,
+  `gponkeep auto` and three `/dev/odi_sw` ioctls out of its tables.
+- Docs: `docs/KERNEL.md` said rcS writes the watchdog confirmation with no
+  condition on the network (it is `rcS.pon`, and it needs a configured
+  management address, the mounts and the switch init), that `confirm-arp`
+  replaces those checks (it adds to them), and named an
+  `odi_switch_dal.c` that does not exist (`odi_switch_dal.h`).
+- Docs: `docs/BOOT.md` said registering omcid with the watchdog arms
+  nothing until omcid pings (registering arms the 60 s deadline at once,
+  which is why rcS registers only an omcid about to start), that `rcS.pon`
+  runs stages 6 onward (11 onward), and that the confirmation has three
+  checks (four). It left `igmpd` out of the respawn entries, `trial-guard.sh`
+  out of the `once` entries and `gponkeep auto` out of the `pon-steps`
+  words, and said `breadcrumbs.on` lowers the soft-lockup threshold from 60
+  s to 20 s: on this kernel it is already 20 s and the file written does not
+  exist.
+- Docs: `docs/TOOLS.md` said init restarts a daemon at once with no restart
+  budget (`respawn.sh` delays one that keeps dying), called the serial login
+  a respawn entry, named four of the eight daemon entries and one of the
+  two `once` entries beside `rcS.pon`, left the conditional PON steps and
+  the conditions of the watchdog confirmation out, and said registering
+  omcid with the watchdog arms nothing until it pings. It also left out
+  omcid options `-n -p -t -u -k`, the `bridge` arguments of `omcli`, the
+  `preview` refusal reason of `igmpd`, the LOID masking of `omcli mib`, the
+  `apply.sh` verbs past `omci`, the `/tmp/fwu.state` fields, two
+  `identity-trial.sh` state keys, four classes of the bundle, three of the
+  seven `/proc/odi_gpon` files, the PON-ID masking, and the `host_pause`,
+  `mgmt_vlan` and `/proc/odi_sw_mib` controls; and it put `timeout 10` diag
+  calls in `network.sh` and dropbear logins in `services.log`.
+- Help text: `igmpd -h` said the switch writes of `-w` had never run on a
+  device; `svc-igmpd.sh` runs `igmpd -w` whenever snooping is on.
+- Docs: `docs/SETTINGS.md` said the web UI applies a VLAN save with
+  `apply.sh omci` (it sends `apply.sh omci-live`, which defers while an
+  identity change waits), counted six keys behind the OLT identity switch
+  (seven, with `ONU_VENDOR_ID`, which the `identity.sh restore` note also
+  left out), said omcid reads only two odi keys directly, listed no reader
+  of `IGMP_SNOOPING` but `svc-igmpd.sh` (omcid checks multicast profiles
+  while it is `1`), left `igmpd.off` out of the switch files and
+  `marker_not_synced` out of the `event=o7_hold` actions, put
+  `sds_read`/`sds_write` in `network.sh` (they are in `host-serdes.sh`), and
+  did not say that an `OMCI_VEIP_SLOT_ID` of 255 is taken as unset.
+- Docs: `docs/COMPARISON.md` called three things not yet trialled on
+  hardware that were: the separate OMCI receive ring (run live on a stick,
+  and under a host flood with it off and on), the kernel hardening (an
+  overnight run) and the hardened daemons (on the test sticks since
+  v1.16.0). It counted 12 keys in the identity snapshot (13 since
+  `ONU_VENDOR_ID`) and said release images boot 15 of 15 in a row (that was
+  the first release). `docs/IMPROVEMENTS.md` gave an older kernel size,
+  described `igmpd` as never started and said `apply.sh` re-ranges the ONU
+  for every OMCI setting. `docs/QUALIFICATION.md` named an OLT make in the
+  section that names none.
+- Docs: `docs/SETTINGS.md`, `docs/COMPARISON.md` and `docs/QUALIFICATION.md`
+  said the pinned confd (named as v1.19.0) does not read `login=` or
+  `exit_at=`, so the web UI opened `admin` / `admin` on every safe-mode boot
+  and showed no countdown. The image pins confd v1.23.0 (v1.22.0 until this release), and confd reads both
+  since v1.20.0: the saved login holds on a safe mode the stick entered by
+  itself, and the banner says when the boot reboots and offers Acknowledge
+  with no record too. What an older confd does is still said.
+- Docs: `docs/SWITCH.md` said every command leaf is a captured stock
+  sequence replayed by the leaf test; commands 11, 24, 53 and 67 are not in
+  the capture. It gave cmd 62 a fixed ageing value of 3000 (omcid sends ten
+  times the OLT ageing time), named `odi_ddm_get` for cmd 10 (it is
+  `odi_ddm_get_stock`), listed table rows in the GPON boot replay (it has
+  register writes only), said the multicast copy rule had not been run (the
+  probe run copied the host IGMP with it), and its table of refused OLT
+  requests did not say when `what=rate_limiter` can still appear.
+- Docs: the time zone was described as not yet run on a stick, and the DSCP
+  row of the extended VLAN shapes in `docs/SWITCH.md` as not run on a stick
+  at all. On the ISP2 test stick a new `POSIX_TZ_STRING` reached `date` and
+  `logread` at once and an invalid one left UTC, and the DSCP map and action
+  row were read back (the P-bit on the wire is still not measured). The
+  Ethernet PM counters of `/proc/odi_sw_mib` were equal to `diag` there,
+  which the docs now say.
+- Help text: the omcid command list (`omcli help`) gave `mib` a class id
+  only, though a class name is taken too, and `bridge` three arguments and
+  an "all-pass" rule; it takes a fourth (`vid` or `transparent`) and builds
+  the manual-tag rule by default. `omcid -h` left `-l file` out of its
+  synopsis, `nv` did not say that `setenv sw_tryactive` with no value is
+  refused too, and `network.sh` did not name `boot` in its usage line.
+  `src/diag/README.md` counted 31 commands; there are 43 besides `help` and
+  `exit`. Comments that cited a removed test (`regmap_test.c`), a harness
+  that never existed (`flash_harness_test.sh`) or a capture not in the tree
+  say so, and the storm control comment says the broadcast class was
+  measured on a stick.
+- Docs: four field notes in `docs/kb` said things about this firmware that
+  are no longer so. The OMCI reapply note said `apply.sh omci` deactivates
+  the ONU and restarts `omcid -r`; it sends SIGHUP and restarts nothing, and
+  a VLAN-only change is rebuilt with the ONU in O5. The IGMP redirect note
+  said our kernel delivers only OMCI frames and `igmpd` is never started;
+  `odi_omci.c` delivers the host IGMP and MLD to `igmpd`, which runs with
+  `IGMP_SNOOPING=1`. The freestanding note called a property test of the
+  formatter the next step; `src/diag/test/fmt_prop.h` is that test. The
+  index of `docs/kb/README.md` lacked the G.988 model note.
+- Docs: `docs/SWITCH.md` and the changelog entry of the DSCP priority said
+  that `tools/dscp-probe/dscp-probe.sh` had not run on a stick. It ran on the
+  ISP2 test stick with PR #611: the DSCP map read back word for word, an
+  action row with C-tag priority source 5 read back, the port priority and
+  the weights unchanged. The P-bit on the wire stays unmeasured. The
+  `event=unsupported` entry no longer lists the DSCP map and the rate
+  limiter as refused. Refs #526.
+- Docs: `docs/TOOLS.md` and the header of `identity-trial.sh` said a
+  `no_light` result sends an identity trial back at once. With the defaults
+  it does not: `no_light` only exists at the dark cap (600 s after
+  `gponact`) and the watcher gives `apply.sh omci` 170 s, so on a dark line
+  the revert is refused while omcid is still applying and the trial ends as
+  `revert_failed`. Both now say that, and the header says a revert asked for
+  during the first apply waits for `apply.sh omci` (at most 170 s), not for
+  the 150 s O5 wait of omcid, which a dark line stretches to the 600 s cap.
+  The watcher is not changed.
+- Docs: the `diag` command list of `docs/TOOLS.md` names
+  `pon get transceiver monitoring-type` and `limits`, which `diag` has and
+  `src/diag/README.md` describes. The comment of `gpon_proc_parse_state()`
+  pointed at a `gpon_state_name()` that does not exist; the names are
+  `gpon_states[]` in `commands.c`.
+- Docs: the size of the test suites is stated as it is. `docs/HACKING.md`,
+  `docs/BUILDING.md` and `docs/IMPROVEMENTS.md` said `make test-omci` runs
+  "about 130 checks" in "seven suites" and `make test-host` "about 60 host
+  tests"; `OMCI_SUITES` in the Makefile has 20 suites with over 1,000 checks
+  and `test-host` runs about 140 tests.
+- Docs: the tables of `docs/HACKING.md` (feature files, kernel parameters,
+  Kconfig symbols, build variables, `/proc` files) no longer cite source
+  line numbers: the ones checked (37 rows) pointed at a different line
+  than the one the row names, since the files changed (`odi_switch.c:200` for `host_pause`, which is at 248; `rcS:196`
+  for `modules.off`), so each row now names the file. The kernel parameter
+  table gains `odi_switch.ds_sched` and `odi_switch.ds_steer`, which the
+  driver has and `docs/SWITCH.md` describes.
+- Docs: the results of an omcid reload are listed in full wherever apply.sh
+  exit codes are described. `docs/TOOLS.md` left out `no_light` and `refused`
+  from the exit-1 results of `apply.sh omci`, and `docs/SETTINGS.md` left
+  out `no_serial` and `unreadable`; the `event=reload_done` entry did not
+  name `no_serial`, `unreadable` or `deferred`.
+- Docs: the `event=unsupported` entry of `docs/TOOLS.md` listed
+  `dscp_pbit_map`, which the kernel of this image no longer refuses (command
+  52 is carried out), and did not say why a `rate_limiter` line can still
+  appear (commands 59 and 60 limit the UNI port only; a request for another
+  port, or for a slot or class the switch has none of, is still refused).
+- Comments: `image/gen-root-account.sh` said `/etc/init.d/services` reads
+  `/etc/odi-keys-only` (`svc-dropbear.sh` does), and the serial-number comment
+  of `mibstore.c` said rcS starts omcid at the `omcimods` step (init starts it
+  as a respawn entry, beside `rcS.pon`).
+- Comments: the `test-rcs` comment of the Makefile said three flag sets;
+  `test/fixtures` has four rcS traces, as HACKING.md and AGENTS.md now say.
+- Comments: the `rcS` comment on bounded calls, rewritten by the second pass,
+  carried an apostrophe; rephrased.
+- Comments: the `omcli` command table comment rewritten by the consistency
+  pass carried an apostrophe, which AGENTS.md forbids in code comments;
+  rephrased.
+- Docs: `docs/SETTINGS.md` no longer says that no host with phylink has been
+  tried against `HOST_SERDES=2500basex` (an OpenWrt RB5009 with phylink linked
+  at 2.5G on v1.19.0, #554) or that `hisgmii` has not run on hardware with
+  this image (community reports in `docs/QUALIFICATION.md` ran its trials
+  and, in #478, read the sync bit across link drops). The phylink row of
+  QUALIFICATION.md cites #554.
+- Docs: `docs/TOOLS.md` said `flash set` only changes a key already in the
+  XML files and that every key written is also what the stock image reads.
+  The odi-only keys go to `/etc/config/odi.conf` (created by `set`, removed
+  by an empty value) and the stock image ignores that file.
+- `omcli help` (omcid) lists `vlan [cs]`, which the dispatcher and
+  `docs/TOOLS.md` have, and `mib`'s `--secrets`; its last two lines ran into
+  one (`unless --full  help`). The usage of `omcli` run with no arguments no
+  longer ends with "Read commands only for now; the setters come with their
+  payloads", which has not been true since the setters were added.
+- Docs: `docs/SETTINGS.md` sent readers to `omcli bridge` to see the rules
+  omcid builds from a class 171 table and the `VLAN_EAPOL_UNTAGGED` rules.
+  `omcli bridge` builds one rule from its arguments and prints only that one;
+  the rules of every rebuild (`rule ext-vlan ...`, `rule eapol-up ...`) are
+  logged in `/var/log/omcid.log`, which is where the text now points.
+- Docs: the apply lists agreed with `omcid` and `apply.sh` again.
+  `docs/SETTINGS.md` and `docs/TOOLS.md` named four VLAN keys as the ones
+  omcid rebuilds in place; the code (`cfg_diff()` in `cfgstore.c`) also does
+  so for `VLAN_EAPOL_UNTAGGED`, `RTK_DEVINFO_SPECVER` and bit 1 of
+  `OMCI_CUSTOM_MCAST`. The list of what makes the ONU re-register left out
+  `OMCI_FIXED_ME`, `OMCI_PRIVATE_ME`, `OMCI_VEIP`, `OMCI_POTS_PORTS`,
+  `OMCI_POTS_SLOT_ID`, `OMCI_VEIP_SLOT_ID` and bit 64 of `OMCI_CUSTOM_ME`.
+  The header of `apply.sh` left out bit 64 of `OMCI_CUSTOM_ME` from that
+  list too (comment only).
+  The apply classes table did not name `apply.sh mgmt-vlan` (LIVE) or
+  `apply.sh igmp` (SERVICE RESTART), which the keys it governs use.
+- Fix: `omcli debug detectiotvlan` (stock command 41) is marked
+  `[stock daemon only]` like the stock setters omcid does not carry out. omcid
+  takes the request and writes no answer file, so the client printed "the
+  daemon produced no output file", or printed as the answer a temp file an
+  earlier command had left in /tmp, and exited 0. Against omcid it now says
+  `omcid does not implement ...; nothing was sent` and exits 1.
+  `test/omcli_table_test.sh` now also checks the reads: a read omcid takes and
+  answers with nothing must carry the flag, and the queue reads with no case
+  are listed (`get loidnum` and `get oltloc` answer with a generic empty
+  reply, still).
+
+- `make lint` checks the documentation references (`tools/check-doc-links.py`,
+  tested by `test/check_doc_links_test.sh`): markdown links and `file.md#anchor`
+  references in docs, READMEs, code comments and scripts must reach an existing
+  file and heading (GitHub slug rules), and a `FILE.md, "Section title"`
+  reference, also one that wraps over lines, must name a title that is in that
+  file. Outside markdown only comment lines are searched for titles, so a shell
+  argument such as `cp README.md "$T/"` is not one; a number after an anchor
+  (`file.md#anchor, #123`) is an issue number, not a second anchor. The
+  checker and the files under a `fixtures` directory are not read as referrers
+  but may be linked to. CHANGELOG.md is read as a target only. It found one
+  reference cut by a line wrap in the QoS driver comment, fixed. The test
+  fixture C files (`driver.c`, `wrap.c`), which cannot carry an SPDX header
+  (the test expects their line numbers), are annotated in `REUSE.toml`.
+- docs/TOOLS.md: how to give the stick NTP when the router serves NTP only on
+  its LAN segments and reaches the stick through an address on its WAN port: a
+  host route to one public NTP server, and source NAT plus one firewall rule
+  on the router (worked out by a reporter on a Keenetic). It says that the OLT
+  time only aligns the PM intervals and never sets the clock, and that a
+  `LAN_ROUTES` change is a 90 s trial that replaces the whole list. Refs #562
+- Docs and comments of the management VLAN guard corrected: the list in
+  `odi_switch.service_vids` is not emptied when omcid restarts (it stays as
+  omcid last wrote it until the new omcid has rebuilt), and the VID the switch
+  already keeps out is not refused by `network.sh` (nor by the web UI). Refs #457.
+- The VIDs omcid publishes in `odi_switch.service_vids` now include the VLAN a
+  multicast replace rule writes, not only the one it matches. A profile that
+  rewrites VLAN 4000 to 100 puts the stream on the host port on 100, but only
+  4000 was listed, so `MGMT_VLAN=100` was accepted and its rules would have
+  trapped that stream. The multicast rules now go through `mcv_mark()` like the
+  unicast ones. Test: `vlan-test.sh` (omcid). Refs #457.
+- `network.sh` no longer turns off a management VLAN the switch driver has
+  suspended. Any later `network.sh addr` or `vlan` (so `apply.sh network`, the
+  management address trial and its revert) saw the held VID in
+  `service_vids`, refused it and wrote 0 to `odi_switch.mgmt_vlan`, which
+  dropped the VID the driver was keeping for when the OLT lets go, and made
+  `vlan-status` say off instead of suspended. A VID the parameter already holds
+  is now left alone (the address of the device still follows `MGMT_VLAN_ADDR`);
+  a VID the parameter does not hold is refused as before. Test:
+  `network_vlan_test.sh`. Refs #457.
+- The management VLAN (`MGMT_VLAN`) can no longer take a VLAN the OLT uses
+  for a service. A stick lost its internet service when `MGMT_VLAN=2` was set
+  on a line whose OLT adds VLAN 2 to the untagged frames: the management
+  rules trap that VID from the host port and drop it from the PON. omcid now
+  writes the VIDs its bridge rules name (filters, tags added or rewritten to,
+  the tag left on the PON side, the multicast VLANs) to the new switch
+  parameter `odi_switch.service_vids` after every rebuild; `network.sh` and
+  the web UI (odi-ui) refuse a `MGMT_VLAN` in that list; and the driver keeps
+  the rules out while the VID asked for is in it, whatever set the VLAN
+  (`odi_sw_mgmt_apply()`), putting them back when the service goes, with the
+  key untouched. `odi_switch.mgmt_vlan_clash` reads the VID held out,
+  `network.sh vlan-status` and `omcli vlan` say so, and omcid logs
+  `event=mgmt_vlan` once per change (docs/TOOLS.md). Host tests:
+  `odi_switch_mgmt_test` (the driver), `network_vlan_test.sh`, `vlan-test.sh`
+  (omcid); **the driver and omcid parts have not run on a stick yet**.
+  Refs #457.
+- `omcli vlan` and the omcid start-up line say which VLAN handling is in
+  force. With `VLAN_CFG_TYPE` other than 1 the OLT's rules are in charge, but
+  the `handling` line said `transparent` and the `vlan mode` line said
+  `manual tagging on` for a stored `VLAN_MANU_MODE` of 1, which that type
+  ignores. Now `handling` is `stick tags`, `OLT rules` or `transparent` by the
+  same gates the bridge builder uses, and `vlan mode` says `not used` when the
+  type is not 1; a stored mode other than 0 and 1 reads `manual tagging off`,
+  as the builder treats it. The line points to `omcli services` for the rules
+  the OLT provisioned. `src/omci/vlan-test.sh` covers type 0, 1 and 2 with
+  mode 0 and 1, type 1 with mode 2, and type 1 mode 1 without a priority. Refs #526.
+- Releases: confd v1.22.0. The web UI gains the time zone setting
+  (`POSIX_TZ_STRING`, Config > Services) beside the NTP server, applied at once
+  through `apply.sh tz`. The asset hashes in src/release-sha256.txt are the
+  release SHA256SUMS, checked by `make releases`.
+- Extended VLAN treatment priority 15, "priority from the DSCP", is applied
+  instead of refusing the whole class 171 table (the table of issue #526
+  was one such). Command 52 now writes the switch-wide DSCP-to-priority
+  table (`0x01c0d4`, seven words, 64 entries of 3 bits; a priority above 7
+  is refused and writes nothing; a MIB reset puts it back to 0), and a rule
+  that takes its priority from the DSCP sets the upstream C-tag priority
+  source of its classifier row to the DSCP map. The downstream rule that
+  undoes the tag matches the VID at any priority. Refused, with the reason
+  in the log: an S-tag priority from the DSCP, one on the IP host lane, and
+  one on a mapper that spreads the priorities over several GEM ports. The
+  rule log says `pri-from-dscp` and `omcli dump conn` prints `priority: from
+  the DSCP`. Written from the register map and another open
+  implementation's measurements of the same table. Run on the ISP2 test
+  stick with `tools/dscp-probe/dscp-probe.sh`: the map and an action row with
+  priority source 5 read back as written, and the port priority and the
+  weights were unchanged; the P-bit on the wire is **not measured** (it needs
+  a tagged capture from a line that provisions it).
+  Refs #526.
+- Multicast profile selection (OMCI): the subscriber (ME 310) now resolves
+  its profile pointer to an ME 309 or, when no 309 has that instance, to an
+  ME 65531, the extended (CTC) multicast operations profile. Its scalar
+  attributes and its 30-byte access control rows (row part 0 the GEM port,
+  VLAN and imputed bandwidth, parts 1 and 2 the destination range, IPv4 or
+  IPv6) are exported to igmpd's policy like a 309's. The service package
+  table (310 attribute 6), which used to be logged and ignored, is read:
+  every profile its rows name is exported, the scalars those of the row with
+  the lowest key, and a join is allowed when any named profile allows it (the
+  VLAN of a join cannot select among them, igmpd has no such input). The
+  private multicast tag ME 65282 with TagStrip 1 strips the downstream
+  multicast tag as bit 1 of `OMCI_CUSTOM_MCAST` does; that meaning is
+  inferred, and no OLT on file sends 65531 or 65282: the frame layouts come
+  from G.988 and from reading the stock profile handler, and the tests use
+  frames built from them (`mcast-test.sh`, `vlan-test.sh`). The extended
+  profile's querier address is not exported, and its ACL GEM ports do not yet
+  create extra multicast flows as a 309's do.
+- ME 298 (Dot1 rate limiter) now limits the upstream unicast flood, broadcast
+  and multicast rates the OLT provisions, as storm control on the UNI port:
+  the switch has a per-port storm control block with sixteen shared meters,
+  and driver commands 59 and 60, which the kernel used to refuse, program
+  it. The CIR of the traffic descriptor (bytes a second) becomes packets a
+  second at 64 bytes a frame, the smallest frame, so small broadcasts such
+  as ARP are not starved and larger frames pass at more bytes a second than
+  the CIR; the CBS is not used. A CIR of 0, or a deleted or null descriptor,
+  removes the limit; a CIR under 640 bytes a second is refused and the slot
+  keeps what it had. The PON and CPU ports cannot be limited. Measured on a
+  stick (`tools/storm-control/storm-probe.sh`): the broadcast class on the UNI
+  port holds 100 host broadcasts a second to a 5 a second limit (107 reached
+  the PON in 20 s); the unknown-unicast and multicast classes and the 64-byte
+  conversion are not measured. `docs/SWITCH.md#storm-control`.
+- Time zone: the stock key `POSIX_TZ_STRING` (a POSIX TZ string, for example
+  `ICT-7` for UTC+7 or `CET-1CEST,M3.5.0,M10.5.0/3`) now sets the zone of
+  `date`, `logread` and the timestamps syslogd puts on its lines, including
+  the copy sent to `SYSLOG_SERVER`. `/etc/TZ` is a link in the image to
+  `/var/run/TZ`, written at boot by `network.sh` and live by the new
+  `apply.sh tz` (new `tz.sh`), and removed when the key is empty, which is
+  the old behaviour: UTC, so nothing changes for anyone who does not set
+  it. Only letters, digits and `+ - , . / :` are accepted, at most 64
+  characters; a value that fails is not used and the kernel log says why
+  (`tz: event=invalid`). The quoted form `<-03>3` cannot be stored, as the
+  store refuses a `<`; use letters (`BRT3`). Nothing restarts: uClibc-ng
+  reads `/etc/TZ` again at every conversion of a time (source read; on the
+  ISP2 test stick `date` and the next `logread` line took a new zone at
+  once, and an invalid value left UTC). confd, omcid and metricsd keep UTC.
+  Refs #606.
+- OMCI: the Ethernet PM classes report the UNI counters, with threshold
+  crossing alerts. Ethernet PM (ME 24), Ethernet PM 3 (ME 296), Ethernet frame
+  PM downstream and upstream (ME 321, 322) and Ethernet frame extended PM
+  (ME 334) answered 0 for every attribute. They now count the Ethernet UNI of
+  the stick, switch port 0, per 15-minute interval like ME 312 (Get returns the
+  completed interval, Get current data the one running): octets, frames,
+  broadcast and multicast frames, size buckets, undersize, oversize, fragments,
+  jabbers, CRC errors, drop events and the collision counters, each from the
+  hardware counter whose meaning is the attribute's, upstream from what the port
+  received and downstream from what it sent. The counters come from the new
+  read-only `/proc/odi_sw_mib` of the switch driver (the counters
+  `diag mib dump counter port 0` shows; on the ISP2 test stick all 33 were
+  equal to diag). An attribute with no such counter (the
+  buffer overflows, SQE, the internal MAC errors, frames too long, the
+  downstream drop events) stays 0 on purpose, a wrong counter being worse than a
+  zero; `docs/TOOLS.md` gives the source of every attribute. ME 334 counts when
+  its control block names the UNI (or a bridge port of it) with no VLAN or
+  priority filter and the interval mode; any other control block answers 0.
+  The thresholds of ME 273 and 274 are now compared with the count of the
+  interval in progress, and a threshold crossing alert goes out as an alarm
+  notification, cleared at the end of the interval and on Synchronize time.
+  omcid takes room for 16 alarm bitmaps (it was 8) and a respawn from an older
+  snapshot starts from the MIB again. Refs #562.
+- Tests: `src/omci/vlan-test.sh` compares whole bridge descriptors again
+  where it says it does. The helper that cuts the last rebuild out of a dry
+  run used an awk `{3}` interval, which the mawk of the test image does not
+  match, so those checks compared only the header lines.
+- OMCI: the GEM port network CTP PM (ME 341) and the GEM port PM (ME 267)
+  report real downstream frames. They answered 0 for every attribute; the
+  Received GEM frames of ME 341 (attribute 4) and the Received packets of
+  ME 267 (attribute 5) now count the downstream frames of the flows of the
+  GEM port the GEM port network CTP of the same instance id names, from
+  `/proc/odi_gpon/flows`, per 15-minute interval like ME 312 (Get returns the
+  completed one, Get current data the one running). A flow created again
+  counts from zero and never takes counts from another, and a port with
+  several flows sums them. A look that cannot read the flows file adds nothing.
+  Everything else in these classes still answers 0
+  on purpose: the upstream frame count (the register runs at several times
+  the Ethernet frames, so it is not one count per GEM frame), the byte counts
+  (whether the GEM header is in them is not measured), the block counts and
+  the error counts, which nothing counts. No threshold crossing alert is
+  raised for them: the counters the thresholds guard are the ones still at 0.
+  ME 52, 89 and 255 are unchanged. `docs/TOOLS.md` lists which classes
+  report what. Refs #562.
+- omcid: the OLT requests that reach a driver command the kernel refuses (the
+  DSCP to P-bit map, the dot1 rate limiter of ME 298, the UNI maximum frame
+  size and loopback of ME 11, the ToD info of ME 131, the GEM block length of
+  ME 263) were answered success with only the kernel log saying nothing
+  happened. omcid now logs one `event=unsupported class=... cmd=... what=...`
+  line per class and command for the life of the process, and
+  docs/SWITCH.md lists these requests and what each means. The answer to the
+  OLT is unchanged. The DSCP map (command 52) and the dot1 rate limiter
+  (59, 60) are carried out since, see the entries above; the others are
+  still refused. Refs #526.
+- OMCI: a Get of the ME type table of the OMCI entity (ME 287, attribute 1)
+  now answers the class ids omcid supports, two bytes each, instead of an
+  empty list that an OLT could read as "this ONU supports nothing". The list
+  follows the model, with the gates of the MIB upload: the VoIP classes only
+  while `OMCI_POTS_PORTS` is on, the private classes 350, 370 and 373 only
+  while `OMCI_PRIVATE_ME` is on, the ONU capability class only with its
+  custom ME bit. The message type table (attribute 2) stays empty: the
+  action masks of the model come from G.988, not from what omcid handles.
+- OMCI: the wait for O5 after a re-registration no longer runs while the
+  fibre is dark: every second the downstream LOS reads set moves the deadline
+  out by a second, so a late light with a late O5 is not a `timeout` (a
+  refusal toward the hold on identity changes) any more. The extension is
+  capped at 600 s from `gponact`; an ONU still in O1 with LOS set then ends
+  as `result=no_light`, which is neither refused nor accepted, like `failed`.
+  A stick whose LOS line cannot be read waits as before. A hold on
+  changes also ends by itself now when the stick has no clock: a record with
+  no time (no NTP yet), and every record while the clock is not set, counts
+  for 2 boots (a sixth, optional field in `/etc/config/odi-reregister`; old
+  files read as before), where it used to hold across reboots and reflashes
+  for good. The `held` text of `omcli state` and the `flash` refusal now say
+  how it ends, and the docs say that removing `/etc/config/odi-reregister`
+  and rebooting is safe (only the history is lost).
+  Refs #591
+- OMCI: an OLT that tags in class 78 (VLAN tagging operation configuration
+  data) instead of class 171 is followed in the automatic VLAN mode
+  (`VLAN_CFG_TYPE` other than 1). An instance on the Ethernet UNI with
+  upstream mode 0x0f, or mode 1 with downstream mode 1, makes the stick add
+  the VLAN and priority of its tag to untagged frames and remove it from the
+  frames coming back, the same rules `VLAN_MANU_TAG_VID` and
+  `VLAN_MANU_TAG_PRI` build, so those no longer have to be set by hand on such
+  a line. Class 171 on the UNI still takes precedence, an instance on the IP
+  host is not used, and the manual setting still wins when it is on. Mode 1
+  tags untagged frames only. Refs #530
+- Releases: confd v1.21.0. The web UI gains the management VLAN setting
+  (`MGMT_VLAN`, `MGMT_VLAN_ADDR`, Config > Network) and the ONU vendor id
+  (`ONU_VENDOR_ID`, Config > ONU identity), a *Keep the current values as the
+  snapshot* action beside Restore on the identity panel, and a Topology
+  drawing whose connectors no longer cross the boxes of a column they skip.
+  The asset hashes in src/release-sha256.txt are the release SHA256SUMS,
+  checked by `make releases`.
+- Management VLAN: new odi-only keys `MGMT_VLAN` (a VID, 2 to 4094) and
+  `MGMT_VLAN_ADDR` (`a.b.c.d/len`) let the router reach the web UI, ssh and
+  the exporter on a VLAN of the host link, tagged, beside the untagged
+  management, which is unchanged. Off by default. The new kernel parameter
+  `odi_switch.mgmt_vlan` puts two fixed ACL rules of its own in the switch
+  (entries 6 and 7, template 0), which no OLT provisioning writes: the
+  frames of the VID from the host go to the CPU and nowhere else, so none
+  goes up the fibre, and the frames of the VID from the PON are dropped
+  (that second rule is not measured). `network.sh` sets the parameter and a
+  Linux VLAN device `mgmt` on `eth0.2` at boot, before omcid starts, and
+  live through the new `apply.sh mgmt-vlan` (and `apply.sh network`); a
+  safe-mode boot applies none. The igmpd hook leaves frames of the VLAN to
+  the device, so a report sent on it is never sent toward the fibre.
+  Neither layer of the PON isolation changes. Measured on ISP2 with the
+  rule written by hand (`tools/mgmt-vlan/vlan-probe.sh`): every frame
+  trapped reached the stick with its tag, and the stick reached the router
+  tagged with the VLAN table as the OLT left it. Refs #457.
+
+- `tools/mgmt-vlan/vlan-probe.sh`: a measurement, run by hand on a
+  provisioned stick, of what an opt-in management VLAN on the host link
+  rests on: whether a frame of the VLAN that an ACL trap on the UNI hands
+  the CPU keeps its tag, whether a tagged frame the stick sends reaches the
+  router tagged while the OLT provisioning holds the VLAN table, and
+  whether the trap keeps the VLAN off the PON port. It writes one ACL rule
+  through `diag register set` (no kernel change), refuses beside igmpd, an
+  ACL probe or a group counter, and puts everything back on every way out.
+  Nothing in the image uses it, and nothing in the image changes.
+  `docs/SWITCH.md` has what is not known. Refs #457.
+
+- Docs: FLASHING.md says what an erase of the config partition under the
+  stock firmware does to the identity snapshot (it is taken from the stock
+  defaults at the first boot of this image) and how to make it hold the
+  identity set afterwards (`identity.sh replace --yes`, or the web UI).
+  Refs #590
+
+- OMCI: the private WAN connection class 249 (`WANConfigCataDeti`, which
+  some vendor firmware acts on and omcid only stores) is now one of the
+  secret classes: its static address, mask, gateway, DNS servers and PPP
+  user name and password are masked in `omcli mib` and `omcli frames`, and
+  the contents of a Create or Set of it are kept out of the omcid log. The
+  diagnostics bundle collects the private classes 245, 248, 249 and 65282
+  too, so the VLANs an OLT sets in them can be seen. Refs #593
+
+- Diagnostics bundle: the stick MACs are masked wherever the config store
+  writes them. The MACs derived from `ELAN_MAC_ADDR` (the WAN `MacAddr`
+  and the `EPON_LLID_TBL` `macAddr` entries, base MAC plus 1 to 7), the
+  `WLAN_MAC_ADDR` and every MAC-shaped value of those keys are masked, and
+  a MAC in groups of four digits (`xxxx:xxxx:xxxx`, also with `-` or `.`)
+  is matched like the two-digit spellings. `omcli mib 78` (VLAN tagging
+  operation configuration data) is added to the OMCI classes collected.
+  Refs #530
+- OMCI: new odi-only key `ONU_VENDOR_ID` (exactly 4 printable characters),
+  the Vendor id answered in ONU-G and in the Circuit pack while the OLT
+  identity switch is on. Unset, it is the first four characters of the
+  serial, as before. The stock firmware answers its `PON_VENDOR_ID` key
+  there, so a line that worked on stock with a `PON_VENDOR_ID` different
+  from the serial prefix can need it. The stock key is not read, so nothing
+  changes for a stick that does not set the new one (a store the stock
+  firmware rebuilds after an erase holds `RTKG` there). `omcli ident` shows
+  it, a change re-registers like the other identity keys, and
+  `identity.sh` snapshots and restores it. A snapshot taken by an earlier
+  image has no line for it and is still read: the key shows as absent there,
+  and restore keeps its current value. Refs #589, #590.
+
+- DNS: new odi-only key `DNS_SERVERS` (1 to 3 IPv4 addresses) so
+  `NTP_SERVER` and `SYSLOG_SERVER` can be host names. `/etc/resolv.conf`
+  is a link in the image to `/var/run/resolv.conf`, written at boot (by
+  `network.sh`) and by the new `apply.sh dns` with only the valid entries,
+  and removed when the key is empty, which is the old behaviour (no
+  resolver). `apply.sh dns` also restarts ntpd and syslogd, each only when
+  its stored server is a host name, and prints which it restarted so the
+  web UI does not restart them again (ntpd twice in a row counted as a
+  crash loop for the respawn budget, and every syslogd restart empties its
+  log buffer). When the store cannot be read (flash fails or is slow),
+  `dns.sh` keeps the working resolver file, logs `dns: event=read_failed`
+  and `apply.sh dns` exits 1; it used to remove the file as if the key were
+  empty. When ntpd or
+  syslogd starts with an IPv4 address the stick has no route to, one line
+  in the kernel log says so. Nothing new listens. The stock `DNS1` to
+  `DNS3` stay unread. Refs #582.
+
+**Automated dependency bump.**
+- linux 6.18.65 -> 6.18.67
+
+
+- igmpd: a rewrite of the multicast policy now judges each held group on
+  its own VLANs. A group kept by an allowed preview row stays only if the
+  row names the entry's VLAN, and a group the new rows make preview-only
+  is dropped at the rewrite unless a preview of it runs, where it used to
+  keep full access until it aged out. Its next report begins a preview as
+  usual. Sources are still not judged at a rewrite. Refs #562.
+
+- OMCI: a VLAN tagging filter that forwards tagged frames only (0x02,
+  0x15) with an empty VLAN list now bridges tagged frames when a manual or
+  OLT tag is set too. It got the rule that adds the tag instead, so
+  untagged frames went through and tagged ones were dropped. Refs #562.
+
+- Boot: an omcid respawn writes the PLOAM password even when it is empty.
+  The driver keeps the last one it was given, so a password emptied and
+  saved without an apply went on being sent after the respawn. And during
+  a management address trial, a route to the network the trial keeps on
+  an alias is refused like one to the stick's own network. Refs #562.
+
+- Image build: the modes in the root filesystem no longer depend on the
+  umask of the checkout. The skeleton is copied with its modes, so a source
+  build from a checkout under umask 002 (the default of several
+  distributions) shipped `/` and `/etc` writable by group, and dropbear
+  takes no public key when a directory on the way to
+  `/etc/config/dropbear.d/authorized_keys` is: **such an image accepted the
+  root password and refused every SSH key**, where the release image of the
+  same commit (built under umask 022) accepted the key. New
+  `image/normalize-modes.sh` sets every directory to 755 and every file to
+  755 or 644 on the staged tree before the squash. A release image is
+  unchanged; a source build is now also the same image whatever the umask
+  (`docs/BUILDING.md`, "Reproducible builds"), and `docs/ACCESS.md` says
+  how to recognise the fault on a stick that runs an older source build.
+
+- Docs: TOOLS.md, COMPARISON.md and the software image source no longer
+  say omcid reads the slot record, which it stopped doing in the entry
+  below. The slot record keeps its key order for the exporter, which reads
+  the first 512 bytes. Refs #562.
+
+- omcid: the software image entity reports image 0 active and committed
+  whichever flash slot the image runs from, as it did before 1.6.0. Since
+  1.6.0 it read the slot record, but omcid starts several seconds before the
+  boot writes it, so a slot-1 stick reported image 0 anyway after every
+  boot, and an omcid respawn later in the boot would have switched the OLT
+  to image 1 mid-session. SETTINGS.md now says the version to set is always
+  `OMCI_SW_VER1`. Refs #562.
+
+- Switch: a newly pinned MAC whose table write timed out is now tracked.
+  The write may have landed after the engine stopped answering, and an
+  untracked row was never removed when the MAC changed. Refs #562.
+
+- Tools: `omcli --inject-file` skips a blank line of a file with CR LF line
+  ends (a lone CR) and an indented comment, where it used to refuse the CR
+  as a frame and stop, dropping every frame behind it. Refs #562.
+
+- Tools: `omcli cfgset` takes the config store writer lock
+  (`/var/tmp/flash-writer.lock`, the one `flash` and `identity.sh` hold) for
+  its write, so it cannot interleave with them. It does not wait for it:
+  omcid pings the watchdog from the same loop, so a held lock is answered
+  `busy, a flash holds the writer lock`. Refs #562.
+
+- OMCI: the ANI-G Test result reports the lowest power it can hold (-65.5
+  dBuW) when the module reads no light, instead of +61 dBuW. A DDM word of
+  0, which is also what an unreadable module gives, is -70 dBuW, below what
+  the signed 16-bit result field holds, and it wrapped. Refs #562.
+
+- OMCI: `omcli voip` shows the proxy and the outbound proxy from the large
+  string their pointers name, never from a network address entity that
+  happens to have the same id. The two pointers are to a large string; the
+  view looked for a network address of that id first, so with colliding ids
+  it showed another entity's URL, and with the TR-069 server's it put the
+  ACS URL in the view and, with `--secrets` (and so in the diagnostics
+  bundle secrets list), the ACS login as a SIP login. The registrar still
+  goes through its network address. Refs #562.
+
+- OMCI: `OMCI_FIXED_ME` per-instance entries (`CLASS:INSTANCE:ATTR:HEX`) for
+  a class omcid models itself, ONU-G for one, no longer add a second entity
+  to the MIB upload. The Get never used them (a class omcid models is not
+  overridden, as documented), but the upload listed them, so the OLT saw the
+  ME twice, with values that did not match what a Get answered. And a Get
+  of a per-instance entity whose attributes do not all fit in one answer
+  (25 bytes of values) now answers result 9 with the failed attribute mask,
+  as for omcid's own entities, not result 0 with a shorter mask. Refs #562.
+
+- OMCI: a change saved but not applied is no longer lost when omcid is
+  respawned. omcid took what it compared the store with from the store itself
+  when the process started, so after a respawn a serial number, password or
+  VLAN key that was waiting (deferred by `omci-live`, held back by the
+  re-registration guard, or saved while omcid was down) was taken as what
+  the ONU runs, and `apply.sh omci` answered `changed=none, ok` and applied
+  nothing. It now compares with what the ONU was last told, kept in
+  `/var/run/omcid-applied` and read back by a respawn that resumes its MIB; a
+  respawn that does not resume starts from the store, as before. The
+  automatic re-provisioning after such a respawn now also writes the serial
+  number (`gponsn`), as the boot does, not only the PLOAM password. Refs #562.
+
+- OMCI: a respawned omcid keeps the alarm state it had. The alarm bitmaps
+  the OLT was told, the sequence number of the next alarm notification and
+  the table of a Get All Alarms in progress are now part of the snapshot the
+  respawn resumes from. Before, they started empty: an alarm still standing
+  was declared again with sequence 1, one that cleared while omcid was down
+  was never cleared at the OLT, and a Get All Alarms Next inside the count
+  the OLT had just been given was answered with a parameter error. Attribute
+  value changes that happen while omcid is down are still not sent (the
+  values are taken as they stand when it starts), and the PM intervals
+  restart, as before. Refs #562.
+
+- OMCI: an OLT Set of MIB data sync (ONT data, attribute 1) now sets the
+  counter, as G.988 describes it for re-aligning the audit. The value the
+  OLT wrote was kept as a stored attribute and answered by every Get and
+  by the MIB upload, while the real counter went on counting underneath, so
+  after one Set the ONU kept reporting that value for ever. A Get and the
+  upload now report the counter, the next change counts from the value set
+  (255 still wraps to 1), and the Set itself is not counted on top of it.
+  Refs #562.
+
+- diag: the exit status says whether a line failed: 1 when a line did not
+  parse or its command failed (a `register set` whose write did not take),
+  else 0, for stdin batches as for argv. A stdin line over 511 characters
+  is refused with `% Command too long` instead of being cut and run. The
+  output is unchanged. Refs #562.
+
+- NIC: with `odi_nic.debug` on, the RX descriptor line shows bytes 12 to 23
+  of the frame, not the first 12, which are the two MAC addresses; the
+  diagnostics bundle masks a MAC in the spellings it knows and not as eight
+  and four hex digits split by a space. Refs #562.
+
+- Management address: `mgmt-addr.sh try -s` reads leading zeros as decimal
+  (`-s 0090` failed in the arithmetic as an invalid octal number, and
+  `-s 0030` would have been a 24 second window). Refs #562.
+
+- Boot: the trace of the second `mount -a` goes to `/var/mount-a.trace`; in
+  `/tmp` (which is `/var/tmp`) it was opened before the mount of `/var/tmp`
+  and hidden by it, so the file the breadcrumbs read was always empty. In
+  the development trial-diag a section that fails no longer ends the run:
+  it is noted and the next section runs. Refs #562.
+
+- Switch: the age of a bridge table entry (ME 50) is capped at 4095 seconds
+  instead of wrapping: with a long ageing time the 12-bit field showed an
+  old entry as a young one. Refs #562.
+
+- Multicast: igmpd drops a group the moment a policy change refuses it by
+  VLAN as well as by range (a row that moves a group to another VLAN took
+  effect only when the host stopped reporting), and an allowed preview row
+  that has run its minutes takes its group out at the next tick, not only
+  at the next join. The sources of a join are not kept, so a row that changes
+  only its source is still judged at the next report. Refs #562.
+
+- Multicast: the policy file omcid writes for igmpd holds the widest valid
+  setup. Its 8192-byte bound was passed by 32 dynamic and 32 static rows
+  with every field set, their bandwidth lines and 32 allowed preview rows
+  (about 9.6 KB), and omcid then wrote nothing and said nothing, so igmpd
+  kept the last file it had. The bound is 16384 bytes in both programs, and
+  omcid logs `multicast policy too large` if it is ever passed. Refs #562.
+
+- Multicast: a join on VID 0 (a priority only IGMP tag control) is judged by
+  the group ranges alone, as for any VLAN no row names. A row with no VLAN
+  stores VID 0, so a mix of rows made every join on VID 0 look addressed to
+  a stream VLAN, and the rows of the other VLANs were skipped: the join was
+  refused although its group was allowed. Refs #562.
+
+- Network: `LAN_ROUTES` refuses a route to the network the stick is on
+  (for example `192.168.1.0/24 via 192.168.1.254` on a `192.168.1.1/24`
+  stick, or the second subnet while it is on). `ip route replace` took the
+  kernel link route over, and the flush at the end of a trial or a re-apply
+  removed it, so the LAN was unreachable until a reboot. The whole key goes
+  off with a `network: LAN_ROUTES off:` line, like any other bad entry; a
+  longer or shorter prefix is still allowed. Refs #562.
+
+- OMCI: DsMode and FwdOp are read where they were skipped. A class 171 table
+  with the one add-tag shape (VID added to untagged frames, `VLAN_CFG_TYPE=0`)
+  built the manual add-tag rule whatever its DsMode, so the tag came off
+  downstream even for DsMode 1 (forward unchanged); now only DsMode 0, 2 and 5
+  build it, and any other goes to the rule-by-rule path, which follows
+  DsMode. A class 84 filter with an empty list and FwdOp 0x01, 0x02 or 0x15
+  forwarded every frame; it now bridges untagged only (0x01) or tagged only
+  (0x02, 0x15), as the code says. Codes that go by the list still forward
+  everything when it is empty. Refs #562.
+
+- OMCI: omcid reads a class 171 table in G.988 order, by its filter words,
+  whatever order the OLT set the entries in. The history order decided which
+  downstream rule the switch applied first: with `VLAN_CFG_TYPE=0` and
+  entries for priority-tagged, VID 1033 and untagged frames all tagged as
+  VID 1033, three of the six set orders sent the untagged entry first and the
+  router got its PPPoE replies untagged again. The log numbers of the
+  entries are now their place in that order. Refs #562.
+
+- Switch: a service re-sent under the same id as the rule for the rest of the
+  untagged frames (an EtherType table whose untagged rule names none) now
+  moves to the bottom region. The driver took it for the rule it already
+  held, as the match words are the same, so the row stayed ahead of the
+  EtherType rows and PPPoE could go up with the wrong VID. The driver now
+  compares the row class and the EtherType flag too. Refs #562.
+
+- `tools/bump-deps.sh` moves the confd and metricsd pins only to the latest
+  final release. `gh release list` includes pre-releases, and the pin was read
+  with a pattern that cut `-beta.1`, so the next run on a pin of
+  `v1.21.0-beta.1` wrote `v1.21.0-beta.1-beta.1`. It now lists with
+  `--exclude-pre-releases`, reads the whole tag, and never moves a pin back.
+  `test/bump_deps_test.sh` covers it with a stub `gh`. Refs #562.
+
+- `tools/config-backup.sh` refuses a backup that was cut off. confd sends
+  `/api/backup` without a Content-Length, so curl cannot see a cut, and the
+  script kept any body that held a `<Value Name=`, a copy with the hs store
+  (the identity) missing included. It now needs both stores whole: two
+  closed `<Config>` elements and the last closing tag at the end.
+  `test/config_backup_test.sh` covers it. Refs #562.
+
+- Docs: `docs/SETTINGS.md` says what "Reset the service config" does to the
+  keys omcid reads. The `OMCI_CUSTOM_ME` default (65536) has neither bit 64
+  (the CTC ONU capability entity) nor bit 256 (the VEIP slot of
+  `OMCI_VEIP_SLOT_ID`), so a reset turns both off; only the LOID keys were
+  named as read by omcid. `RTK_DEVINFO_SPECVER` is no longer listed among the
+  unused `RTK_DEVINFO_*` stock keys. Refs #562.
+
+- OMCI: a Create or Delete of an entity the ONU creates for itself (ANI-G, the
+  UNIs, the VEIP, the IP host, the T-CONTs) no longer changes the MIB. A
+  Create of one the ONU did not have added a row a MIB upload then reported,
+  and a Delete removed the row that held what the OLT Set (a Get then read
+  defaults while the hardware kept the value). Both are now answered success
+  and ignored, as the stock firmware does for a class that lists neither
+  message: no row added or removed, MIB data sync untouched, logged as
+  ignored. The classes come from the model, not a list. A Delete of a class
+  omcid has no model for is result 4 as a Create is, or success with
+  `OMCI_UNKNOWN_ME_OK=1`; it answered success before. Refs #562.
+
+- Web UI: an optional device name, `ODI_DEVICE_NAME` in `odi.conf`, shown in
+  the header and the browser tab title in place of the fixed `ODI DFP-34X-2C2`,
+  for a 2C3, a 2IY3 or several sticks. Up to 32 printable ASCII characters;
+  empty or absent shows the fixed text exactly as before. Only the page reads
+  it, so nothing is applied and nothing restarts. The key is on the `flash`
+  list of odi-only keys and in `docs/SETTINGS.md`; the field itself is in the
+  odi-ui release that adds it (System, Access). Not the stock `DEVICE_NAME`
+  key, which is in `lastgood.xml`. Refs #562.
+
+- kernel: the switch keeps tracking a pinned MAC whose static row it could
+  not remove or rewrite. A delete that failed, or a re-add that timed out
+  on a busy table engine, dropped the MAC from the pinned set, so a later
+  address sync never removed the row and a stale pin stayed on the CPU
+  port. Both are now retried by the next sync. When the set (4 MACs) is
+  full of such rows, a new MAC is refused with ENOSPC and logged as not
+  pinned, instead of writing a row nothing tracks. The MACs pinned before
+  are rewritten before the new ones, so a new MAC listed first cannot take
+  their slot. Refs #562.
+
+- GPON: ONU-ID 0 is a valid ID (G.984.3 allows 0 to 253) and the driver no
+  longer treats it as "none". `/proc/odi_gpon/status` showed `onu_id -1` for
+  an ONU the OLT had given ID 0, and with `GPON_DYING_GASP=1` such an ONU sent
+  no Dying_Gasp before a reboot. The ID now reads from the state (held in O4,
+  O5 and O6, `-1` otherwise). The Dying_Gasp push also takes the driver lock
+  now, as every other upstream PLOAM push does; the wait for the queue to
+  drain stays outside it. Host test `test/odi_gpon_onuid0_test.c`. Refs #562.
+
+- Docs: which software version to report to the OLT. Some OLTs drop an
+  ONU whose version they do not expect, and the stored `OMCI_SW_VER1` can be
+  the older version of the slot this image replaced, not the one the stock
+  firmware reported (docs/SETTINGS.md); docs/TOOLS.md points there from a
+  deactivation that repeats after every O5. Refs #559.
+
+- OMCI: a class 171 table whose rules for priority-tagged (VID 0),
+  tagged and untagged frames all leave with the same VLAN no longer sends
+  that VLAN back to the router as a VID 0 tag. The downstream rules of such
+  entries all match the same frames, and the one for the VID 0 entry was
+  sent first, so it won: with `VLAN_CFG_TYPE=0`, a router that tags its
+  PPPoE with the VLAN got the replies priority-tagged and never connected.
+  The VID 0 entry now has no downstream rule when another entry undoes the
+  same tag, and omcid logs `no downstream rule for priority-tagged frames`
+  when it builds the rules. Upstream nothing changes. Refs #560.
+
+- NIC: the receive and transmit buffers take a 1980-byte frame. They
+  were 1600 bytes, so a longer frame was dropped on receive and trimmed on
+  transmit; a G.988 extended OMCI frame is up to 1980 bytes (1986 with the
+  FCS the descriptor length counts and the DMA's 2-byte prefix). The cost
+  is about 37 KB of RAM over the 96 RX buffers. Nothing else changes: until
+  an OLT sends a longer frame, every frame fits as before. First of the
+  extended message set (#552).
+
+- Settings: new opt-in odi-only key `GPON_MCAST_DROP=1` drops all downstream
+  multicast in the GPON MAC, for a line with no IPTV whose OLT sends a
+  multicast stream nothing on the host joined (#547). It clears bit 0 of the
+  GPON multicast filter word, by read-modify-write, after the boot replay
+  that is the only writer of that word, and `apply.sh mcast` applies it
+  without a reboot. It drops joined groups too, so it is for lines without
+  IPTV only. Off by default, nothing changes unless it is set.
+
+- New opt-in `HOST_PAUSE=1` in `odi.conf`: the host port goes back to the
+  negotiated PAUSE toward the router, as the stock image ran it, at every
+  boot and live with `apply.sh pause` (new `host-pause.sh`). Unset or any
+  other value keeps PAUSE toward the host off, as before. For a router that
+  honours flow control, where a 2.5G host link over GPON dropped frames at
+  port 0 and held upload near 800 Mbps; the risk is a host that stalls while
+  the upstream does not drain. In `HOST_SERDES=hisgmii` nothing negotiates
+  PAUSE and the port stayed unable to send it, so there `HOST_PAUSE=1`
+  forces it on instead, kept across a mode change and the keeper's re-force
+  (#557); Fiber 1G and `2500basex` keep the negotiated way. Confirmed on two
+  2.5G hosts on v1.21.0-beta.1 in `2500basex` (#546, #557). Refs #546.
+
+- Host port: `HOST_SERDES=2500basex` and `hisgmii` now set bit 19 of switch
+  register `0x02d8b8`, the 2.5G override of the host port egress shaper,
+  and `fiber1g` clears it, on every path that changes the mode (boot, a
+  trial and its revert, the boot watch and its fallback, the keeper,
+  `reapply`). It was left clear, and an HSGQ v08 in a MikroTik RB5009 at
+  2.5G dropped about 48 000 frames on the PON port over two speed tests
+  with it clear and none with it set. The rate bits of an OLT UNI
+  limit are kept, and a mode whose bit 19 is wrong now counts as not
+  applied, so the boot sequence runs again. Confirmed on v1.21.0-beta.1
+  in `2500basex` (no PON port drops in back-to-back speed tests) and in
+  `hisgmii` (Refs #545, #557).
+
 - Tests: two flaky checks made deterministic. `mcast-test.sh` derives a
   group's join time from omcid's own clock (ONU2-G SysUpTime, which counts
   CLOCK_MONOTONIC) rather than `/proc/uptime`, which also counts time

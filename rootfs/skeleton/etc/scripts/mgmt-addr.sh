@@ -214,6 +214,9 @@ try() {
 		shift 2
 	fi
 	case $secs in ''|*[!0-9]*) die "SECONDS must be a number" ;; esac
+	# Leading zeros are not octal: $(( )) would read 0090 as an error and
+	# 0030 as 24.
+	while case $secs in 0?*) true ;; *) false ;; esac; do secs=${secs#0}; done
 	[ "$secs" -ge "$TRIAL_MIN_S" ] && [ "$secs" -le "$TRIAL_MAX_S" ] || die "SECONDS must be $TRIAL_MIN_S to $TRIAL_MAX_S"
 	[ $# -gt 0 ] || die "usage: mgmt-addr.sh try [-s SECONDS] KEY=VALUE..."
 	[ ! -f "$SAFE_FLAG" ] || die "this is a safe-mode boot: no trial, the rescue address is the way in. Store the addresses and run apply.sh network"

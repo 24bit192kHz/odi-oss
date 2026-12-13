@@ -27,6 +27,11 @@ SERVER=$(config_get SYSLOG_SERVER || true)
 # holds several boots worth of service and kernel messages on a device this
 # small without competing with the rest of RAM.
 if [ -n "$SERVER" ]; then
+	# One line when an IPv4 literal has no route (dns.sh route-check); syslogd
+	# starts either way. A name that does not resolve is retried by syslogd
+	# itself, at most every two minutes and only when a message is to be
+	# forwarded; it never exits for it.
+	sh /etc/scripts/dns.sh route-check "$SERVER" || true
 	# -R host[:port] forwards a copy remotely; -L keeps the local circular
 	# buffer too, so `logread` still works when the remote collector is not
 	# reachable.

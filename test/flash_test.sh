@@ -208,6 +208,14 @@ sh $F set SYSLOG_SERVER "$nl" >/dev/null 2>&1
 t "a newline cannot smuggle a second key"   "NTP_SERVER=pool.ntp.org:123" "$(sh $F get NTP_SERVER)"
 t "the ONU-G hardware version is an odi key too" "ONU_HW_VERSION=TEST-HW-1" "$(sh $F set ONU_HW_VERSION TEST-HW-1)"
 t "and lands in odi.conf, where omcid reads it" "1" "$(grep -c '^ONU_HW_VERSION=TEST-HW-1$' "$ODI_CONF")"
+t "the ONU-G vendor id is an odi key too" "ONU_VENDOR_ID=HWTC" "$(sh $F set ONU_VENDOR_ID HWTC)"
+t "and lands in odi.conf as well" "1" "$(grep -c '^ONU_VENDOR_ID=HWTC$' "$ODI_CONF")"
+t "the device name is an odi key too" "ODI_DEVICE_NAME=Garage 2IY3" "$(sh $F set ODI_DEVICE_NAME 'Garage 2IY3')"
+t "and lands in odi.conf, not in the stock XML" "1" "$(grep -c '^ODI_DEVICE_NAME=Garage 2IY3$' "$ODI_CONF")"
+sh $F set ODI_DEVICE_NAME 'a"b' >/dev/null 2>&1
+t "a quote in the device name is refused" "1" "$(grep -c '^ODI_DEVICE_NAME=Garage 2IY3$' "$ODI_CONF")"
+sh $F set ODI_DEVICE_NAME '' >/dev/null 2>&1
+t "an empty device name removes the key" "0" "$(grep -c '^ODI_DEVICE_NAME=' "$ODI_CONF")"
 rm -rf "$cfg"
 sh $F set SYSLOG_SERVER x >/dev/null 2>&1
 t "with no config dir a set fails rather than inventing one" "1" "$([ -e "$cfg" ] && echo 0 || echo 1)"
@@ -367,6 +375,7 @@ printf 'streak 2\n' > "$T/hold"
 out=$(hf set LOID other 2>&1); rc=$?
 t "held: a changed LOID is refused"          "1" "$rc"
 t "held: and says why, and what to use"      "1 1" "$(printf '%s\n' "$out" | grep -c 'refused the last 2 identity changes') $(printf '%s\n' "$out" | grep -c 'identity-trial.sh try --confirm LOID=')"
+t "held: and names the way out"              "1 1" "$(printf '%s\n' "$out" | grep -c 'ends by itself 24 h after the last refusal') $(printf '%s\n' "$out" | grep -c 'rm /etc/config/odi-reregister')"
 t "held: the store keeps the old LOID"       "LOID=someone" "$(hf get LOID)"
 t "held: the same value is stored"           "LOID=someone" "$(hf set LOID someone 2>/dev/null)"
 t "held: a changed HS identity key too"      "1" "$(hf set LOID_PASSWD_OLD new >/dev/null 2>&1; echo $?)"

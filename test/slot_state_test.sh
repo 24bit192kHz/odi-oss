@@ -276,7 +276,7 @@ st "a pass is recorded" "other_slot_check=ok"
 st "with what nv said, partial check and all" "other_slot_detail=slot 0: passes the partial check (uImage 1172619 bytes, header and data CRC match; squashfs superblock, 1542606 bytes); this is not proof that it boots"
 quiet "a pass on a committed slot adds nothing to the banner"
 if [ "$(sed -n 9p "$T/state")" = "uncommitted=0" ] && [ "$(sed -n 10p "$T/state")" = "other_slot=0" ]; then
-	ok "the new keys come after uncommitted (swimage.c reads the first 256 bytes)"
+	ok "the new keys come after uncommitted (metricsd reads the first 512 bytes)"
 else no "the new keys come after uncommitted"; fi
 if grep -qx "uncommitted=0" "$T/state.during" 2>/dev/null && grep -qx "other_slot_check=pending" "$T/state.during"; then
 	ok "the state file is complete, check pending, while nv reads the flash (trial-guard waits for it)"

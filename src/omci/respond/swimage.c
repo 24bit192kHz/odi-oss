@@ -33,7 +33,7 @@
  * The reported flags live in RAM and in SWIMAGE_PATH, on tmpfs: they hold
  * for the rest of this boot, across an omcid respawn (the OLT view of the ONU
  * does not change when omcid does), and are gone at the next reboot, which
- * comes back reporting what the stick really runs. They are not MIB state --
+ * comes back reporting image 0 active and committed. They are not MIB state --
  * a MIB reset does not touch them, which is why they are not in the resume
  * snapshot, which a MIB reset deletes. A download in progress is not saved:
  * after a respawn the OLT starts it again.
@@ -53,62 +53,15 @@
 
 struct sw_flags { uint8_t committed, active, valid; };
 
-/* What omcid has always reported: image 0 committed, active and valid,
- * image 1 valid. */
+/* Image 0 committed, active and valid, image 1 valid, whichever flash slot
+ * this image runs from. The real slots are not read: omcid starts several
+ * seconds before slot-state.sh records them (4.6 s against 13 s on one
+ * stick), and a slot-1 stick was seen reporting image 0 after the boot,
+ * while a respawn that found the record would report image 1, changing the
+ * active image the OLT reads in the middle of a session. Only an accepted
+ * download, Activate or Commit from the OLT moves these. */
 static struct sw_flags swf[2] = { { 1, 1, 1 }, { 0, 0, 1 } };
 static int swf_loaded;
-
-/* The slot state the boot recorded (rootfs/skeleton/etc/scripts/slot-state.sh):
- * `running=N` is the slot the kernel booted from, and `uncommitted=1` says
- * the slot U-Boot boots by default is the other one. Image N is the flash
- * slot N, so the active image is the running slot and the committed one is
- * the committed slot, the way the stock firmware reports them. Read-only;
- * absent or unreadable keeps the built-in flags above. */
-#define SLOT_STATE_PATH "/var/run/odi-slot"
-
-static int slot_value(const char *buf, long n, const char *key)
-{
-	unsigned kl = 0;
-
-	while (key[kl])
-		kl++;
-	for (long i = 0; i + (long)kl + 1 < n; i++) {
-		unsigned j = 0;
-
-		while (j < kl && buf[i + (long)j] == key[j])
-			j++;
-		if ((i == 0 || buf[i - 1] == '\n') && j == kl && buf[i + kl] == '=')
-			return buf[i + kl + 1] == '0' ? 0 :
-			       buf[i + kl + 1] == '1' ? 1 : -1;
-	}
-	return -1;
-}
-
-static void sw_slots_load(void)
-{
-	char buf[256];
-	long fd = sys_open(SLOT_STATE_PATH, O_RDONLY), n;
-	int run, com;
-
-	if (fd < 0)
-		return;
-	n = sys_read((int)fd, buf, sizeof buf);
-	sys_close((int)fd);
-	if (n <= 0)
-		return;
-	run = slot_value(buf, n, "running");
-	com = slot_value(buf, n, "uncommitted");
-	if (run < 0)
-		return;
-	/* uncommitted=1: the other slot is the committed one; 0 or unknown:
-	 * the running slot. */
-	com = com == 1 ? 1 - run : run;
-	for (int i = 0; i < 2; i++) {
-		swf[i].active = i == run;
-		swf[i].committed = i == com;
-		swf[i].valid = 1;
-	}
-}
 
 static void sw_flags_load(void)
 {
@@ -118,7 +71,6 @@ static void sw_flags_load(void)
 	if (swf_loaded)
 		return;
 	swf_loaded = 1;
-	sw_slots_load();
 	fd = sys_open(SWIMAGE_PATH, O_RDONLY);
 	if (fd < 0)
 		return;

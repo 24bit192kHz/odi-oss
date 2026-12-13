@@ -311,7 +311,8 @@ chmod +x "$R/stubdiag"
 cp "$R/bin/diag" "$R/bin/diag.real" 2>/dev/null
 cp "$R/stubdiag" "$R/bin/diag"
 # The Fiber 1G state as read off isp1 2026-09-15, with both diags, plus
-# 0x21808 at its reset value (bit 8 clear), which Fiber 1G compares.
+# 0x21808 at its reset value (bit 8 clear) and 0x2d8b8 at its reset value
+# (bit 19 clear), which Fiber 1G compares.
 fiber1g() {
 	cat > "$R/var/tmp/regs" <<'REGS'
 0x214=0x260004
@@ -326,6 +327,7 @@ fiber1g() {
 0x215bc=0x400f
 0x215e4=0xfc00
 0x21808=0x70e0
+0x2d8b8=0x3ffff
 0x1d0=0x8
 REGS
 }
@@ -406,7 +408,7 @@ serdes_mode() {   # serdes_mode MODE: boot network.sh in MODE from Fiber 1G
 	echo "HOST_SERDES=$1" > "$R/var/config/odi.conf"
 	PARAM_DIR=/var/tmp/param runlog "/tmp/sds-$1.log" /bin/busybox sh /etc/scripts/network.sh
 }
-note "SerDes: HOST_SERDES=2500basex, its nineteen writes in order, then the port forced"
+note "SerDes: HOST_SERDES=2500basex, its twenty writes in order, then the port forced"
 serdes_mode 2500basex
 cat > /tmp/sds-want-2500 <<'WANT'
 set 0x214 0x262004
@@ -428,6 +430,7 @@ set 0x110 0x1
 set 0x21500 0x10
 set 0x21500 0x30
 set 0x21500 0x0
+set 0x2d8b8 0xbffff
 WANT
 if grep -q "SerDes now 2500BASE-X" /tmp/sds-2500basex.log && cmp -s /tmp/sds-want-2500 "$R/var/tmp/sdsset"; then
 	ok "the 2500BASE-X sequence, in order, reads back"
@@ -441,7 +444,7 @@ i=0; while ! grep -q "^event=serdes_link" "$R/var/run/host-serdes" 2>/dev/null &
 if grep -q "^event=serdes_link" "$R/var/run/host-serdes"; then ok "2500BASE-X: the boot watch saw bit 17 of 0x214 and ended"
 else bad "2500BASE-X: the boot watch did not end on the sync bit" "$(cat "$R/var/run/host-serdes" 2>&1)"; fi
 
-note "SerDes: HOST_SERDES=hisgmii, its twenty writes, the PCS powered down, 0x21808 last"
+note "SerDes: HOST_SERDES=hisgmii, its twenty-one writes, the PCS powered down, 0x21808 last"
 serdes_mode hisgmii
 cat > /tmp/sds-want-hisgmii <<'WANT'
 set 0x214 0x262004
@@ -463,6 +466,7 @@ set 0x110 0x1
 set 0x21500 0x10
 set 0x21500 0x30
 set 0x21500 0x0
+set 0x2d8b8 0xbffff
 set 0x21808 0x71e0
 WANT
 if grep -q "SerDes now HiSGMII" /tmp/sds-hisgmii.log && cmp -s /tmp/sds-want-hisgmii "$R/var/tmp/sdsset" &&

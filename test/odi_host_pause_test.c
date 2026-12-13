@@ -262,6 +262,48 @@ static void test_select_rmw(void)
 	      "apply with host_pause=1 clears only TX_PAUSE (0x50 -> 0x10)");
 }
 
+/* HiSGMII (the port forced, the PCS auto-negotiation on): host_pause=Y
+ * forces TX_PAUSE to 1 rather than leaving it to a negotiation that gives
+ * it 0 there. 2500BASE-X (forced, auto-negotiation off) and Fiber 1G (not
+ * forced) keep the negotiated way, and host_pause=N forces 0 in all three.
+ */
+static void test_hisgmii(void)
+{
+	seed_live_stick();
+	odi_sw_host_pause = true;
+	odi_sw_host_forced = true;
+	odi_sw_host_autoneg = true;
+	odi_sw_host_pause_apply();
+	CHECK((reg(ODI_SW_PORT_FORCE_ABILITY(0)) & TX_PAUSE_BIT) != 0,
+	      "hisgmii, host_pause=1: PORT_FORCE_ABILITY(0).TX_PAUSE = 1");
+	CHECK((reg(ODI_SW_PORT_FORCE_SELECT(0)) & TX_PAUSE_BIT) != 0,
+	      "hisgmii, host_pause=1: PORT_FORCE_SELECT(0).TX_PAUSE forced");
+
+	odi_sw_host_autoneg = false;
+	odi_sw_host_pause_apply();
+	CHECK((reg(ODI_SW_PORT_FORCE_ABILITY(0)) & TX_PAUSE_BIT) == 0 &&
+	      (reg(ODI_SW_PORT_FORCE_SELECT(0)) & TX_PAUSE_BIT) == 0,
+	      "2500basex, host_pause=1: TX_PAUSE value 0, select clear (negotiated, as before)");
+
+	odi_sw_host_autoneg = true;
+	odi_sw_host_forced = false;
+	odi_sw_host_pause_apply();
+	CHECK((reg(ODI_SW_PORT_FORCE_ABILITY(0)) & TX_PAUSE_BIT) == 0 &&
+	      (reg(ODI_SW_PORT_FORCE_SELECT(0)) & TX_PAUSE_BIT) == 0,
+	      "fiber1g, host_pause=1: TX_PAUSE value 0, select clear (negotiated, as before)");
+
+	odi_sw_host_forced = true;
+	odi_sw_host_pause = false;
+	odi_sw_host_pause_apply();
+	CHECK((reg(ODI_SW_PORT_FORCE_ABILITY(0)) & TX_PAUSE_BIT) == 0 &&
+	      (reg(ODI_SW_PORT_FORCE_SELECT(0)) & TX_PAUSE_BIT) != 0,
+	      "hisgmii, host_pause=0: TX_PAUSE forced to 0");
+
+	odi_sw_host_forced = false;
+	odi_sw_host_autoneg = true;
+	odi_sw_host_pause = false;
+}
+
 int main(void)
 {
 	test_platform_default();
@@ -271,6 +313,7 @@ int main(void)
 	test_policy_on();
 	test_toggle();
 	test_select_rmw();
+	test_hisgmii();
 
 	if (failures) {
 		fprintf(stderr, "odi_host_pause_test: %d check(s) failed\n", failures);

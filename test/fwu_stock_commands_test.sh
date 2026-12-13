@@ -15,9 +15,9 @@
 # and exited -- accusing the flash map, which is the one failure mode
 # docs/FLASHING.md teaches you to fear. Nothing was written, so it was
 # fail-safe, but it cost the first flash. Neither of the other two fwu
-# harnesses could see it: test/fwu_guard_test.sh runs the script under the
-# HOST's bash and test/flash_harness_test.sh runs it under OUR busybox inside
-# QEMU. Both supply an interpreter whose completeness is the thing in question.
+# harnesses could see it: test/fwu_guard_test.sh and
+# test/fwu_write_order_test.sh run the script under the host bash and
+# tools, an interpreter whose completeness is the thing in question.
 #
 # It is an ALLOWLIST on purpose. A list of commands known to be absent cannot
 # find the next one -- that lesson was

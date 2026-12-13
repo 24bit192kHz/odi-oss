@@ -29,7 +29,7 @@
 #define SNAP_MAGIC1 'M'
 #define SNAP_MAGIC2 'S'
 #define SNAP_MAGIC3 '1'
-#define SNAP_VERSION 7   /* 2: the upstream state the driver holds (qos_prog_state()) and table attribute storage; 3: both; 4: rows of 96 bytes; 5: a wide row also carries the bytes past 96 (side pool); 6: a table pool of 255 rows; 7: the rebuilds pending (SNAP_PENDING_*) */
+#define SNAP_VERSION 9   /* 2: the upstream state the driver holds (qos_prog_state()) and table attribute storage; 3: both; 4: rows of 96 bytes; 5: a wide row also carries the bytes past 96 (side pool); 6: a table pool of 255 rows; 7: the rebuilds pending (SNAP_PENDING_*); 8: the alarm state after the services; 9: room for 16 alarm entities, the PM ones */
 
 /* The rebuilds a Create, Set or Delete marked and the main loop has not run
  * yet (conn_dirty, qos_dirty, qos_full): the MIB in the snapshot is ahead of
@@ -46,10 +46,11 @@
  * 33920), + the bytes past 96 of every wide row (32 * 288: 9216), + the
  * fixed pools (tblpool 255 * 35, flow_us, flow_ds, bc_flow, tcont_map, the
  * upstream state) + the service table worst case (256 * (2 + 160)) + the
- * trailing crc32 (4): close to 100 KB. Every row and 256 services in use at
- * once never happens on this MIB (ISP1 holds 185 rows and a handful of
- * services), but the buffer is sized for it so a pathological session
- * degrades to "truncated, next save catches up" rather than overrunning.
+ * alarm state (3 + 16 * 32) + the trailing crc32 (4): close to 100 KB.
+ * Every row and 256 services in use at once never happens on this MIB (ISP1
+ * holds 185 rows and a handful of services), but the buffer is sized for it
+ * so a pathological session degrades to "truncated, next save catches up"
+ * rather than overrunning.
  *
  * One buffer serves both the save and the resume. They cannot overlap:
  * the resume runs once, from main() before the main loop, and nothing it
@@ -195,7 +196,8 @@ int snapshot_save(void)
 	const uint32_t fixed_tail = (uint32_t)sizeof(tblpool) +
 		(uint32_t)sizeof(flow_us) + (uint32_t)sizeof(flow_ds) +
 		4 /* bc_flow */ + (uint32_t)sizeof(tcont_map) + qlen +
-		2 /* serv_count */ + 4 /* crc */;
+		2 /* serv_count */ + 4 /* crc */ +
+		3 + 2 * ALARM_ENT_MAX * (4 + ALARM_BITMAP_BYTES);
 
 	put_u8(&p, SNAP_MAGIC0);
 	put_u8(&p, SNAP_MAGIC1);
@@ -256,6 +258,30 @@ int snapshot_save(void)
 	}
 	put_u16(&servs_at, servs);
 
+	/* The alarm state: the sequence number, then the bitmaps the OLT was
+	 * told and the table of the Get All Alarms in progress, each as class,
+	 * instance and the 28-byte bitmap. At most 16 + 16 entries, so the
+	 * 2 * 16 * 32 + 3 bytes fit the room fixed_tail leaves for the crc and
+	 * the buffer is sized for them (SNAP_BUF_MAX). */
+	{
+		static struct alarm_state as;
+
+		alarm_state_get(&as);
+		put_u8(&p, as.seq);
+		put_u8(&p, as.nalm);
+		for (unsigned i = 0; i < as.nalm; i++) {
+			put_u16(&p, as.alm[i].cls);
+			put_u16(&p, as.alm[i].inst);
+			put_raw(&p, as.alm[i].bits, ALARM_BITMAP_BYTES);
+		}
+		put_u8(&p, as.nsnap);
+		for (unsigned i = 0; i < as.nsnap; i++) {
+			put_u16(&p, as.snap[i].cls);
+			put_u16(&p, as.snap[i].inst);
+			put_raw(&p, as.snap[i].bits, ALARM_BITMAP_BYTES);
+		}
+	}
+
 	crc_at = p;
 	put_u32(&p, 0);                          /* placeholder, patched below */
 	{
@@ -304,11 +330,12 @@ static int snap_whole(const uint8_t *p, const uint8_t *end, uint32_t qlen)
 	static const uint8_t *row[MIB_ROWS];     /* static: 1280 bytes */
 	uint8_t seen[(MIB_TBL_NODES + 7) / 8];
 	uint8_t slot[SERV_MAX / 8];
-	uint16_t rows, servs;
+	uint16_t rows, servs, alarms;
 	unsigned wide = 0;
 
 	if (end - p < 6)
 		return 0;
+	alarms = (uint16_t)((p[1] << 8) | p[2]);
 	p += 4;                                  /* sync, alarm, pending */
 	rows = get_u16(&p);
 	if (rows > MIB_ROWS)
@@ -348,7 +375,7 @@ static int snap_whole(const uint8_t *p, const uint8_t *end, uint32_t qlen)
 	servs = get_u16(&p);
 	if (servs > SERV_MAX)
 		return 0;
-	if (end - p != (long)servs * (long)(2 + sizeof(struct omci_bdgconn)))
+	if (end - p < (long)servs * (long)(2 + sizeof(struct omci_bdgconn)))
 		return 0;
 	/* Each service at a slot of its own within the table: the loader
 	 * skips one outside it and lets a second one overwrite the first, so
@@ -362,6 +389,26 @@ static int snap_whole(const uint8_t *p, const uint8_t *end, uint32_t qlen)
 			return 0;
 		slot[idx >> 3] |= (uint8_t)(1u << (idx & 7));
 		p += sizeof(struct omci_bdgconn);
+	}
+
+	/* The alarm state ends the file: its two counts within their tables,
+	 * the table of the Get All Alarms as long as the header says (the
+	 * count a Get All Alarms Next is judged against), and nothing after. */
+	{
+		unsigned nalm, nsnap;
+
+		if (end - p < 3)
+			return 0;
+		p++;                             /* sequence number */
+		nalm = get_u8(&p);
+		if (nalm > ALARM_ENT_MAX ||
+		    end - p < (long)nalm * (4 + ALARM_BITMAP_BYTES) + 1)
+			return 0;
+		p += nalm * (4 + ALARM_BITMAP_BYTES);
+		nsnap = get_u8(&p);
+		if (nsnap > ALARM_ENT_MAX || nsnap != alarms ||
+		    end - p != (long)nsnap * (4 + ALARM_BITMAP_BYTES))
+			return 0;
 	}
 
 	/* The list of each row: nodes in use, none of them twice, in this
@@ -410,7 +457,7 @@ int snapshot_try_resume(uint32_t onu_state, const char **why)
 	/* Header plus at least the fixed tail and its own crc; anything
 	 * shorter is not a snapshot this code wrote. */
 	if (n < 27 + 2 + (long)sizeof(tblpool) + (long)sizeof(flow_us) +
-		(long)sizeof(flow_ds) + 4 + (long)sizeof(tcont_map) + (long)qlen + 2 + 4)
+		(long)sizeof(flow_ds) + 4 + (long)sizeof(tcont_map) + (long)qlen + 2 + 3 + 4)
 		return refuse(why, "bad_snapshot");
 
 	p = buf;
@@ -525,6 +572,25 @@ int snapshot_try_resume(uint32_t onu_state, const char **why)
 					sizeof(struct omci_bdgconn));
 			else
 				p += sizeof(struct omci_bdgconn);
+		}
+
+		{
+			static struct alarm_state as;
+
+			as.seq = get_u8(&p);
+			as.nalm = get_u8(&p);
+			for (unsigned i = 0; i < as.nalm; i++) {
+				as.alm[i].cls = get_u16(&p);
+				as.alm[i].inst = get_u16(&p);
+				get_raw(&p, as.alm[i].bits, ALARM_BITMAP_BYTES);
+			}
+			as.nsnap = get_u8(&p);
+			for (unsigned i = 0; i < as.nsnap; i++) {
+				as.snap[i].cls = get_u16(&p);
+				as.snap[i].inst = get_u16(&p);
+				get_raw(&p, as.snap[i].bits, ALARM_BITMAP_BYTES);
+			}
+			alarm_state_put(&as);
 		}
 
 		mib_data_sync = sync;

@@ -49,8 +49,8 @@ nothing in the rootfs can reach turned off (the config says why, option by
 option, and which ones are kept on purpose), and the register replay tables
 loaded from `/lib/firmware/odi/` only while they are applied rather than
 compiled in, and the subsystems for hardware the board does not have (VT,
-input, HID, the FPU emulator, power management) off: the kernel is 15% under
-its 1328 KB partition (210 KB spare), and about 484 KB of RAM is not held by
+input, HID, the FPU emulator, power management) off: the kernel is 13.8% under
+its 1328 KB partition (187,317 bytes spare), and about 484 KB of RAM is not held by
 the tables.
 
 **A hung kernel resets itself, and so does a stuck boot script.** The
@@ -88,12 +88,12 @@ proprietary daemon or kernel module in the path. `docs/TOOLS.md` covers
 bias current, tx/rx power), exposed through `diag` and the Prometheus
 exporter.
 
-**IGMP snooping (`igmpd`)**: the group state machine and the switch
-programming (static L2 multicast entries through `/dev/odi_sw`) are written
-and host-tested, but it is shipped and not started: on this kernel no IGMP
-frame reaches it, and it cannot yet send a trapped report or query on
-(`docs/TOOLS.md` has why that rules out starting it). Treat multicast as an
-area still maturing rather than a finished feature.
+**IGMP snooping (`igmpd`)**: opt-in (`IGMP_SNOOPING=1`, off by default).
+The group state machine and the switch programming (static L2 multicast
+entries through `/dev/odi_sw`) are host-tested, and on a stick the switch
+rule that copies or takes the host's IGMP to the CPU was run, but it has not
+run against a real multicast stream (`docs/QUALIFICATION.md`). Treat
+multicast as an area still maturing rather than a finished feature.
 
 **The MAC table.** `diag l2-table get all` reads the switch L2 lookup table
 back -- learned addresses with the port each was learned on, and multicast
@@ -168,11 +168,12 @@ shapes as `omcli`.
 
 **Settings that say what they cost.** Of the 184 keys in the config store
 the stock firmware shares with this image, the UI offers for editing only
-the 22 stock keys this image acts on (and its own), each marked with what applying it costs:
+the 24 stock keys of the table this image acts on (and its own), each marked with what applying it costs:
 LIVE, SERVICE RESTART, INTERRUPTS INTERNET or REBOOT, the last two behind a
 confirmation. The rest are shown read-only and still round-trip
 through backup and restore. `apply.sh` applies the management addresses
-live and the OMCI settings without a reboot (it re-ranges the ONU), the
+live and the OMCI settings without a reboot (the VLAN keys rebuilt with the
+ONU in O5, the identity keys by a re-registration), the
 firmware page writes an uploaded image to the inactive slot
 (`fwu_starter.sh`), and the OLT identity keys are reported only behind an
 explicit switch. `docs/SETTINGS.md` has every key and control. **`metricsd`**, a Prometheus exporter (also a separate
@@ -212,7 +213,7 @@ an instruction audit (`packages/isa-audit.sh`, `packages/isa-allowlist.sh`)
 against what the RLX5281 actually implements, as a build gate rather than a
 report: a binary carrying an instruction this CPU traps on does not ship.
 `make test` runs lint, the host-side unit tests, `diag`'s tests (the
-exporter contract included) and the OMCI daemon under qemu (about 130
+exporter contract included) and the OMCI daemon under qemu (over 1,000
 checks) without touching a stick, and CI runs the same on every push and
 pull request (`.github/workflows/ci.yml`); `make test-qemu` goes further,
 booting the real rootfs full-system on a stock kernel and checking

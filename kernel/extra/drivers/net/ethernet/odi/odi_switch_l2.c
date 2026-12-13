@@ -279,6 +279,41 @@ static int l2_pins_has(const struct odi_sw_l2_pins *set, const uint8_t mac[6])
 	return 0;
 }
 
+/* Writes the static row of want->mac[i] and tracks it in *now. */
+static void l2_pin_one(struct odi_sw_l2_pins *now, const struct odi_sw_l2_pins *want,
+		       uint32_t i, int was_pinned, uint32_t port,
+		       struct odi_sw_l2_pin_report *rep)
+{
+	/* A MAC that is not tracked yet needs a free slot before its row is
+	 * written: a row in the table that no set tracks is never removed.
+	 * The refused one is tried again by the next sync, once a stuck row
+	 * has gone.
+	 */
+	if (!was_pinned && now->n >= ODI_SW_L2_PINS_MAX) {
+		rep->rc[i] = ODI_SW_L2_ENOSPC;
+		rep->failed |= 1U << i;
+		return;
+	}
+	rep->rc[i] = odi_switch_l2_ucast_static_add(want->mac[i], port, &rep->row[i]);
+	if (rep->rc[i]) {
+		rep->failed |= 1U << i;
+		/* The old static row may still be in the table: keep tracking
+		 * it so a later sync retries, or removes it if the MAC is no
+		 * longer wanted. A new MAC is tracked too when the engine timed
+		 * out: the wait after START may be the one that gave up, with
+		 * the row already written. The slot was checked above, and
+		 * deleting a row that is not there succeeds, so tracking a
+		 * write that never landed costs one lookup later.
+		 */
+		if (was_pinned || rep->rc[i] == ODI_SW_L2_EBUSY)
+			odi_switch_l2_pins_add(now, want->mac[i]);
+		return;
+	}
+	if (!was_pinned)
+		rep->added |= 1U << i;
+	odi_switch_l2_pins_add(now, want->mac[i]);
+}
+
 void odi_switch_l2_pins_sync(struct odi_sw_l2_pins *pinned, const struct odi_sw_l2_pins *want,
 			     uint32_t port, struct odi_sw_l2_pin_report *rep)
 {
@@ -298,21 +333,24 @@ void odi_switch_l2_pins_sync(struct odi_sw_l2_pins *pinned, const struct odi_sw_
 			 * say so instead of reporting a removal.
 			 */
 			memcpy(rep->stuck[rep->stuck_n++], pinned->mac[i], 6);
+			odi_switch_l2_pins_add(&now, pinned->mac[i]);
 			continue;
 		}
 		memcpy(rep->removed[rep->removed_n++], pinned->mac[i], 6);
 	}
 
-	for (i = 0; i < want->n && i < ODI_SW_L2_PINS_MAX; i++) {
-		rep->rc[i] = odi_switch_l2_ucast_static_add(want->mac[i], port, &rep->row[i]);
-		if (rep->rc[i]) {
-			rep->failed |= 1U << i;
-			continue;
-		}
+	/* The MACs pinned before first, then the new ones. Every MAC in
+	 * *pinned is either stuck above or wanted, so the first loop always
+	 * fits and the new MACs only get the slots left. In one loop a new
+	 * MAC listed first could take the slot of a pinned one, whose
+	 * rewritten row would then be tracked by no set.
+	 */
+	for (i = 0; i < want->n && i < ODI_SW_L2_PINS_MAX; i++)
+		if (l2_pins_has(pinned, want->mac[i]))
+			l2_pin_one(&now, want, i, 1, port, rep);
+	for (i = 0; i < want->n && i < ODI_SW_L2_PINS_MAX; i++)
 		if (!l2_pins_has(pinned, want->mac[i]))
-			rep->added |= 1U << i;
-		odi_switch_l2_pins_add(&now, want->mac[i]);
-	}
+			l2_pin_one(&now, want, i, 0, port, rep);
 	*pinned = now;
 }
 

@@ -411,7 +411,16 @@ default via 192.168.0.0
 default via 192.168.0.255
 default via 0.0.0.0
 default via 192.168.0.253,10.0.0.0/8 via 10.0.0.1
+192.168.0.0/24 via 192.168.0.253
+10.0.0.0/8 via 192.168.0.2,192.168.0.0/24 via 192.168.0.253
 EOF
+
+# The network the stick is on is the kernel link route: a static route with the
+# same prefix would replace it, and the flush would remove it. A longer or a
+# shorter prefix is another route and stays allowed.
+fresh_rt; setroutes "192.168.0.0/25 via 192.168.0.253,192.168.0.0/16 via 192.168.0.253"
+out=$(run addr); rc=$?
+t "routes: a longer and a shorter prefix than the own subnet are accepted" "0 0 192.168.0.0/25 via 192.168.0.253;192.168.0.0/16 via 192.168.0.253;" "$rc $(echo "$out" | grep -c 'LAN_ROUTES off:') $(rtd)"
 
 # the second address is a subnet the stick holds when it is on
 fresh_rt; setroutes "default via 10.9.9.254"
@@ -422,6 +431,15 @@ store 192.168.0.1 0 10.9.9.1
 rm -f "$T/if/br0:2"
 out=$(run addr)
 t "routes: the same gateway with LAN_ENABLE_IP2=0 turns the key off" "1 " "$(echo "$out" | grep -c 'LAN_ROUTES off:') $(rtd)"
+store 192.168.0.1 1 10.9.9.1
+fresh_rt; setroutes "10.9.9.0/24 via 10.9.9.254"
+out=$(run addr)
+t "routes: the connected route of the second subnet is refused while it is on" "1 " "$(echo "$out" | grep -c 'LAN_ROUTES off:') $(rtd)"
+store 192.168.0.1 0 10.9.9.1
+rm -f "$T/if/br0:2"
+fresh_rt; setroutes "10.9.9.0/24 via 192.168.0.253"
+run addr > /dev/null
+t "routes: ... and accepted once the second address is off" "10.9.9.0/24 via 192.168.0.253;" "$(rtd)"
 store 192.168.0.1 0 192.168.100.1
 
 # a safe-mode boot applies none, and touches none
@@ -447,6 +465,15 @@ t "trial over: the stored routes are back" "default via 192.168.0.253;" "$(rtd)"
 printf 'LAN_IP_ADDR=192.168.0.1\nLAN_SUBNET=255.255.255.0\nLAN_ENABLE_IP2=0\nLAN_IP_ADDR2=\nLAN_SUBNET2=\nLAN_ROUTES=default via 10.0.0.1\nKEEP_IP=\nKEEP_MASK=\n' > "$T/trial"
 out=$(run addr -n); rc=$?
 t "trial dry run: a bad LAN_ROUTES is refused with exit 1" "1 1" "$rc $(echo "$out" | grep -c 'nothing changed')"
+rm -f "$T/trial"
+
+# a trial keeps the previous address on its alias (KEEP_IP): the connected
+# network of that alias is a link route too, so a static route with its prefix
+# would replace it
+fresh_rt; setroutes ""
+printf 'LAN_IP_ADDR=192.168.0.1\nLAN_SUBNET=255.255.255.0\nLAN_ENABLE_IP2=0\nLAN_IP_ADDR2=\nLAN_SUBNET2=\nLAN_ROUTES=10.7.7.0/24 via 192.168.0.253\nKEEP_IP=10.7.7.5\nKEEP_MASK=255.255.255.0\n' > "$T/trial"
+out=$(run addr); rc=$?
+t "trial: a route to the KEEP_IP network is refused" "1 $(printf '')" "$(echo "$out" | grep -c 'LAN_ROUTES off:') $(rtd)"
 rm -f "$T/trial"
 
 # no iproute2 in the image: nothing to run, said when routes were wanted

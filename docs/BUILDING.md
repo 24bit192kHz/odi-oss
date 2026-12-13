@@ -31,13 +31,13 @@ RAM, default `JOBS=4`, measured 2026-09-25:
 
 | step | what it does | first run |
 |---|---|---|
-| `make kernel-tree` | fetches linux-6.18.65 from cdn.kernel.org, checks its SHA-256 and GPG signature, extracts it to `kernel/618/mainline` and packs it into `build/kernel-618/tree.tar` (`kernel/tree.sh`) | 1.5 min (mostly the 150 MB download) |
+| `make kernel-tree` | fetches linux-6.18.67 from cdn.kernel.org, checks its SHA-256 and GPG signature, extracts it to `kernel/618/mainline` and packs it into `build/kernel-618/tree.tar` (`kernel/tree.sh`) | 1.5 min (mostly the 150 MB download) |
 | `make toolchain` | pulls the two prebuilt toolchain images, pinned by digest in `toolchain/images.env`: gcc 16.2.0 / binutils 2.47 / uClibc-ng 1.0.59 for this CPU, and the freestanding Debian cross-gcc (see `toolchain/README.md`, and "The toolchain images" below) | under a minute, once the images pull |
 | `make toolchain-audit` | re-proves the target libraries in the uclibc image carry no instruction this CPU traps on (the image build already refused any) | seconds |
-| `make kernel` | Linux 6.18.65 for the RTL9602C (`VERSION=` stamps the ramlog build id, `CRUMBS_CORE=1` adds the debug crumbs) — `docs/KERNEL.md` | 2 min |
+| `make kernel` | Linux 6.18.67 for the RTL9602C (`VERSION=` stamps the ramlog build id, `CRUMBS_CORE=1` adds the debug crumbs) — `docs/KERNEL.md` | 2 min |
 | `make packages` | busybox (`make busybox`) with our applet list and config fragment, then dropbear (with `scp`) and iproute2, all ISA-audited | 2 min |
 | `make src` | our own tools (`diag`, `omcid`, `omcli`, `omciprobe`, `omcicap`, `nv`, `igmpd`), freestanding, into `out/bin` — `docs/CROSS-COMPILING.md` | 10 s |
-| `make releases` | fetches `confd` and `metricsd` as pinned release assets, checked against the release `SHA256SUMS` and the hashes committed in `src/release-sha256.txt` (confd v1.20.0, metricsd v1.12.0; `CONFD_TAG=`/`METRICSD_TAG=` to override, or `CONFD_TAG= CONFD_BIN=<binary>` / `METRICSD_TAG= METRICSD_BIN=<binary>` for a local `confd` / `metricsd` build) | 5 s |
+| `make releases` | fetches `confd` and `metricsd` as pinned release assets, checked against the release `SHA256SUMS` and the hashes committed in `src/release-sha256.txt` (confd v1.23.0, metricsd v1.13.0; `CONFD_TAG=`/`METRICSD_TAG=` to override, or `CONFD_TAG= CONFD_BIN=<binary>` / `METRICSD_TAG= METRICSD_BIN=<binary>` for a local `confd` / `metricsd` build) | 5 s |
 | `make image` | assembles the flashable tarball into `out/image/`: squashfs rootfs (with the register replay tables in `/lib/firmware/odi/`, built from `tools/regtrace/tables/`), the uImage, `fwu.sh` and `md5.txt` | 15 s |
 
 Total: about six minutes from `git clone` to `out/image/<version>.tar` once
@@ -100,11 +100,11 @@ implement, adding a `build.sh` there is a small, self-contained change.
 
 ## Verifying a build
 
-    make test          # lint + test-host + test-diag + test-omci, run side by side: about a minute on a native x86_64 host, longer under emulation
+    make test          # lint + test-host + test-diag + test-omci-respond + test-igmp + test-omci, run side by side: about a minute on a native x86_64 host, longer under emulation
     make lint           # shellcheck every script, plus a couple of repo-specific checks
     make test-host      # host-side unit tests for driver logic that has no kernel dependency
     make test-diag      # diag parser and conversions, and the exporter contract under qemu
-    make test-omci      # omcid under qemu-user, about 130 checks, no stick needed; the suites run side by side
+    make test-omci      # omcid under qemu-user, over 1,000 checks in 20 suites, no stick needed; the suites run side by side
     make test-rcs       # the rcS action trace against its goldens; needs out/busybox, not in `make test`
     make test-qemu      # boots the real rootfs under qemu-system-mips; needs the built pieces, not in `make test`
 
@@ -135,7 +135,7 @@ or normalised:
 |---|---|
 | every build time | `SOURCE_DATE_EPOCH`, the committer date of `HEAD` (`tools/source-date-epoch.sh`; an exported value wins, and `tools/remote-build.sh` hands the local one to a host whose copy has no history). It stamps the image manifest, `/etc/version`, the default `VERSION` date, the kernel (`KBUILD_BUILD_TIMESTAMP`, with `KBUILD_BUILD_USER`/`KBUILD_BUILD_HOST` fixed strings), the uImage header (`mkimage`), the squashfs and the tar |
 | the busybox banner | `KCONFIG_NOTIMESTAMP=1` (busybox kconfig): the `--help` banner carries no build date |
-| the squashfs | `-mkfs-time` and `-all-time` from `SOURCE_DATE_EPOCH`, `-all-root`, `-processors 1`, the default `-reproducible`, and a fixed `umask 022` while the rootfs is staged |
+| the squashfs | `-mkfs-time` and `-all-time` from `SOURCE_DATE_EPOCH`, `-all-root`, `-processors 1`, the default `-reproducible`, a fixed `umask 022` while the rootfs is staged, and `image/normalize-modes.sh` on the staged tree before the squash: every directory 755, every file 755 or 644 by its owner execute bit (the one bit git keeps), so the umask of the checkout does not reach the image either |
 | the tar | GNU tar with `--sort=name --mtime --owner=0 --group=0 --numeric-owner --mode=go-w` |
 | the toolchains | pinned by digest (`toolchain/images.env`) |
 | the image tools (`mksquashfs`, `qemu-mips-static`, `openssl`) | `image/Dockerfile`: `debian:bookworm-slim` by digest, packages from a dated snapshot.debian.org archive (the date the toolchain images use). The tools image is built once per host and cached, so a build with it present does not contact the snapshot |
@@ -161,9 +161,10 @@ default for a source build.
 
 `ROOT_PW=locked` ships root with **no password at all** instead: the
 account's password field is `!`, a hash no `crypt()` ever produces, and the
-image also carries `/etc/odi-keys-only`, which `/etc/init.d/services` reads
-to start dropbear with `-s` (refuse password logins outright), so ssh does
-not even offer a password prompt. This is what the published releases build
+image also carries `/etc/odi-keys-only`, which `/etc/scripts/svc-dropbear.sh`
+reads to start dropbear with `-s` (refuse password logins outright), so ssh
+does not even offer a password prompt (except on a safe-mode boot a power
+cycle led into, `docs/SETTINGS.md`). This is what the published releases build
 with — a per-build password baked into a squashfs anyone can unpack is not
 a secret. First access to a `ROOT_PW=locked` image is through the web UI
 (`confd`, port 80 — the built-in `admin`/`admin` until a password is set).

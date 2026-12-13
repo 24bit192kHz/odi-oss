@@ -74,6 +74,9 @@ long sys_kill(long pid, int sig);
 long sys_getdents64(int fd, void *buf, unsigned n);
 long sys_rename(const char *from, const char *to);
 long sys_unlink(const char *path);
+#define LOCK_EX 2
+#define LOCK_NB 4
+long sys_flock(int fd, int op);
 long sys_nanosleep(long sec, long nsec);
 long sys_clock_gettime(int clk, long *sec, long *nsec);
 

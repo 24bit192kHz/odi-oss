@@ -265,6 +265,65 @@ static void test_join_rules(void)
 	   "G13: the OLT lengthening a row moves its end, not its start");
 }
 
+/* What an entry keeps across a rewrite of the policy. */
+static int reload(struct igmp_db *db, const char *t)
+{
+	static struct igmp_policy np;
+	struct igmp_change ch[IGMP_MAX_GROUPS];
+
+	igmp_policy_parse(t, slen(t), &np);
+	return igmp_db_set_policy(db, &np, ch, IGMP_MAX_GROUPS);
+}
+
+static void test_policy_rewrite(void)
+{
+	static struct igmp_db db;
+	struct igmp_change ch[8];
+	struct igmp_rx rx;
+	uint8_t body[64];
+	uint32_t g = 0xe1010101;        /* 225.1.1.1 */
+	int n;
+
+	/* a) source: an INCLUDE join of 10.0.0.1 under a row that names it. */
+	policy_from(&db, "snooping=1\nallow=225.0.0.0-225.255.255.255 s=10.0.0.1\n");
+	rx = mk(IGMP_V3_REPORT, 1, 0, 0);
+	rx.body = body;
+	rx.nrec = 1;
+	rx.body_len = mk_v3(body, 1, g, 1);
+	igmp_db_rx(&db, &rx, 10, 0, ch, 8);
+	ok(igmp_db_count(&db) == 1, "rewrite a: the include join of the allowed source is held");
+	n = reload(&db, "snooping=1\nallow=225.0.0.0-225.255.255.255 s=10.0.0.9\n");
+	ok(n == 0 && igmp_db_count(&db) == 1,
+	   "rewrite a: sources are not kept, so a row naming another source leaves the entry to its next report");
+	policy_from(&db, "snooping=1\nallow=225.0.0.0-225.255.255.255 s=10.0.0.9\n");
+	rx.body_len = mk_v3(body, 1, g, 1);
+	igmp_db_rx(&db, &rx, 11, 0, ch, 8);
+	ok(igmp_db_count(&db) == 0, "rewrite a: control, the same join afresh is refused");
+
+	/* b) a full row becomes preview-only. */
+	policy_from(&db, "snooping=1\nallow=225.0.0.0-225.255.255.255\n");
+	ok(joined(&db, IGMP_V2_REPORT, 0, g, 10), "rewrite b: full access, joined");
+	n = reload(&db, "snooping=1\nallow=225.0.0.0-225.255.255.255 p=30,60,1,0\n");
+	ok(igmp_db_count(&db) == 0, "rewrite b: the row is preview-only now: the entry is cut at the reload");
+	n = igmp_db_tick(&db, 130, ch, 8);
+	ok(igmp_db_count(&db) == 0, "rewrite b: 120 s after the change, no report yet: gone");
+	policy_from(&db, "snooping=1\nallow=225.0.0.0-225.255.255.255\n");
+	joined(&db, IGMP_V2_REPORT, 0, g, 10);
+	reload(&db, "snooping=1\nallow=225.0.0.0-225.255.255.255 p=30,60,1,0\n");
+	joined(&db, IGMP_V2_REPORT, 0, g, 135);
+	n = igmp_db_tick(&db, 166, ch, 8);
+	ok(igmp_db_count(&db) == 0, "rewrite b: after the next report a preview runs 30 s and ends");
+
+	/* c) two grant rows, one group, two VLANs; no ACL row admits the group. */
+	policy_from(&db, "snooping=1\nallow=226.0.0.0-226.255.255.255\ngrant=239.9.0.1 a=0 u=10\ngrant=239.9.0.1 a=0 u=20\n");
+	ok(joined(&db, IGMP_V2_REPORT, 10, 0xef090001, 10), "rewrite c: vlan 10 joined through its grant");
+	ok(joined(&db, IGMP_V2_REPORT, 20, 0xef090001, 10), "rewrite c: vlan 20 joined through its grant");
+	n = reload(&db, "snooping=1\nallow=226.0.0.0-226.255.255.255\ngrant=239.9.0.1 a=0 u=20\n");
+	ok(igmp_db_count(&db) == 1, "rewrite c: the vlan 10 row is gone: only the vlan 20 entry stays");
+	ok(!joined(&db, IGMP_V2_REPORT, 10, 0xef090001, 20), "rewrite c: control, a fresh vlan 10 join is refused");
+	(void)n;
+}
+
 int main(void)
 {
 	static struct igmp_db db;
@@ -689,6 +748,7 @@ int main(void)
 	   db.ring[db.refusals % IGMP_REFUSAL_RING].group == 0xef000103,
 	   "the newest is the last written and the oldest kept is the one after it");
 	test_join_rules();
+	test_policy_rewrite();
 	out_fmt("\n%s\n", failures ? "FAILURES" : "all ok");
 	out_flush();
 	return failures ? 1 : 0;

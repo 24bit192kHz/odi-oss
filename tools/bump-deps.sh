@@ -137,12 +137,30 @@ tag_archive_line() {
 	archive_line="$1 $2 source.tar.gz $(sha256_of "$3/source.tar.gz")"
 }
 
+# tag_newer <current> <latest>: true when <latest> is a later release than
+# <current>. A pre-release (v1.21.0-beta.1) sorts before its own final
+# (v1.21.0) and after the release before it; sort -V alone puts the beta
+# after the final, so the suffix is taken off for the comparison.
+tag_newer() {
+	cb=${1%%-*} lb=${2%%-*}
+	[ "$cb" != "$lb" ] || { [ "$1" != "$cb" ] && [ "$2" = "$lb" ]; return; }
+	[ "$(printf '%s\n%s\n' "$cb" "$lb" | sort -V | tail -n 1)" = "$lb" ]
+}
+
 bump_release_tag() {
 	var=$1 repo=$2 assets=$3
-	current=$(grep -m1 -oE "${var}[:-]+v[0-9.]+" src/fetch-releases.sh | grep -oE 'v[0-9.]+' | tail -1)
-	latest=$(gh release list --repo "$repo" --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || true)
+	# The whole tag, a pre-release suffix included: a pin on v1.21.0-beta.1
+	# read as v1.21.0 made the rewrite below append the suffix a second time.
+	current=$(grep -m1 -oE "${var}[:-]+v[0-9][0-9.]*(-[0-9A-Za-z.]+)?" src/fetch-releases.sh |
+		grep -oE 'v[0-9][0-9.]*(-[0-9A-Za-z.]+)?$' | tail -1)
+	# Only a published, final release: the list includes pre-releases and
+	# drafts otherwise, and the newest of those is not a pin to move to.
+	latest=$(gh release list --repo "$repo" --limit 1 --exclude-pre-releases --json tagName --jq '.[0].tagName' 2>/dev/null || true)
 	[ -n "$latest" ] || { echo "bump-deps.sh: could not list releases for $repo (gh not authenticated?)" >&2; return; }
 	[ "$latest" != "$current" ] || return 0
+	# Never move a pin back: one set by hand to a pre-release of a version
+	# newer than the latest final stays where it is.
+	tag_newer "$current" "$latest" || return 0
 	tmp=$(mktemp -d)
 	new_lines=
 	for a in $assets; do

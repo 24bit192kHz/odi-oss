@@ -18,9 +18,11 @@
 #define IGMP_POLICY_PATH      "/var/run/odi-mcast.conf"
 #define IGMP_POLICY_MAX_RANGES 32
 #define IGMP_POLICY_MAX_GRANTS 32
-/* A range line can carry five more fields (about 115 bytes), and the dynamic
- * and static lists hold 32 ranges each, so the file outgrew 4096 bytes. */
-#define IGMP_POLICY_MAX_BYTES  8192
+/* The widest valid file: 32 dynamic lines of 111 bytes, 32 static lines of
+ * 85, 32 bw lines of 46, 32 grant lines of 62, the header lines, and the IPv6
+ * lines, which omcid writes only while they fit. The IPv4 part alone is about
+ * 10 KB, so 8192 bytes dropped a wide but valid setup without a word. */
+#define IGMP_POLICY_MAX_BYTES  16384
 
 /* One row of an access control list (ME 309 attributes 7 and 8), as far as
  * igmpd reads it. The fields past the range are what the row says about the

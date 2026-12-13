@@ -65,9 +65,10 @@ enum { A_NONE, A_MIBSEL, A_CLSENT, A_ATTR, A_NUM,
 /* The command exists in the stock daemon, and omcid does not implement it
  * (respond/vqsrv.c has no case for the id, or a case that only returns): its
  * reply goes to a file this client never reads for these rows, so the command
- * would print nothing and change nothing. Against omcid the client says so and
- * sends nothing. test/omcli_table_test.sh keeps the flag in step with
- * vq_dispatch(). */
+ * would print nothing and change nothing. (A read is the same when omcid takes
+ * it and answers nothing: it prints "no output file", or whatever an earlier
+ * command left in /tmp.) Against omcid the client says so and sends nothing.
+ * test/omcli_table_test.sh keeps the flag in step with vq_dispatch(). */
 #define F_NOOMCID 2
 
 /* Keyword tables the vendor resolves by strcmp inside the handler or the
@@ -86,10 +87,9 @@ struct cmd {
 	const char *help;
 };
 
-/* Only the commands that read. The setters are the same transport and are the
- * next thing to add; until each one's payload has been read out of its handler
- * rather than guessed, sending it would be writing bytes into a live daemon on
- * a hunch. */
+/* The commands of the stock daemon, readers and setters. One that writes needs -f
+ * (F_WRITE), and one omcid does not carry out is refused against omcid
+ * (F_NOOMCID). */
 static const struct cmd cmds[] = {
 { "get",  "sn",        1,  ANS_FILE,  A_NONE,   0, "serial number" },
 { "get",  "log",       3,  ANS_FILE,  A_NONE,   0, "runtime log level" },
@@ -129,7 +129,7 @@ static const struct cmd cmds[] = {
 { "dump", "tasks",    38,  ANS_FILE,  A_NONE,   0, "tasks" },
 
 { "debug", "simavc",  40,  ANS_NONE,  A_SIMAVC, F_WRITE | F_NOOMCID, "classId entityId attrIndex (1..16)" },
-{ "debug", "detectiotvlan", 41, ANS_FILE, A_NONE, 0, "detect IOT vlan info" },
+{ "debug", "detectiotvlan", 41, ANS_FILE, A_NONE, F_NOOMCID, "detect IOT vlan info" },
 { "debug", "gendot",  42,  ANS_FILE,  A_NONE,   0, "write /tmp/omci_dot_file" },
 { "debug", "showregmod", 43, ANS_FILE, A_NONE,  0, "registered feature modules" },
 { "debug", "showregapi", 44, ANS_FILE, A_NONE,  0, "registered feature api" },
@@ -218,7 +218,6 @@ static void usage(void)
 	    "own commands are used instead -- `omcli help` for those. A command marked\n"
 	    "[stock daemon only] is refused when omcid is listening: omcid does not\n"
 	    "implement it, and sending it would print nothing and change nothing.\n");
-	out("  Read commands only for now; the setters come with their payloads.\n");
 	out_flush();
 }
 
@@ -1016,6 +1015,10 @@ int main(int argc, char **argv)
 				eol++;
 			if (*eol)
 				*eol++ = 0;
+			/* A file written on Windows ends its lines with CR LF:
+			 * a blank line is then a lone CR, which is no frame. */
+			while (*line == ' ' || *line == '\t' || *line == '\r')
+				line++;
 			if (*line && *line != '#') {
 				if (inject_frame(q, line) != 0)
 					return 1;

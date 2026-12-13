@@ -1048,13 +1048,16 @@ static int odi_rx_ring(unsigned int ring, int budget)
 		src_port = odi_nic_rx_src_port(d);
 		skb = r->skb[r->head];
 
-		/* odi_nic.debug: the first descriptors, raw. */
+		/* odi_nic.debug: the first descriptors, raw. The bytes shown
+		 * start after the two MAC addresses (12 bytes): a log line is
+		 * collected by diag-bundle, which masks a MAC only in the
+		 * spellings it knows, and these would not be one of them. */
 		if (odi_nic_debug && odi_rx_log_count < 6) {
-			pr_info(DRV_NAME ": rx ring %u desc[%u] opts1=0x%08x opts2=0x%08x opts3=0x%08x len=%u src_port=%u first bytes %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x\n",
+			pr_info(DRV_NAME ": rx ring %u desc[%u] opts1=0x%08x opts2=0x%08x opts3=0x%08x len=%u src_port=%u bytes 12-23 %02x%02x%02x%02x %02x%02x%02x%02x %02x%02x%02x%02x\n",
 				ring, r->head, d->opts1, d->opts2, d->opts3, len, src_port,
-				skb->data[0], skb->data[1], skb->data[2], skb->data[3],
-				skb->data[4], skb->data[5], skb->data[6], skb->data[7],
-				skb->data[8], skb->data[9], skb->data[10], skb->data[11]);
+				skb->data[12], skb->data[13], skb->data[14], skb->data[15],
+				skb->data[16], skb->data[17], skb->data[18], skb->data[19],
+				skb->data[20], skb->data[21], skb->data[22], skb->data[23]);
 			odi_rx_log_count++;
 		}
 

@@ -26,13 +26,13 @@ needs changing when a pin moves.
 The published uclibc image is `linux/amd64` only; on an arm64 host Docker
 runs it under emulation, correctly and slower (or build it natively, below).
 
-**While the packages are private**, a pull needs a one-time login with a
-GitHub token that has `read:packages`:
+The packages are public: an anonymous pull works, with no login. A fork
+that publishes its own private images needs a one-time login with a GitHub
+token that has `read:packages`:
 
     echo "$TOKEN" | docker login ghcr.io -u <github user> --password-stdin
 
-Once they are public, no login is needed. `toolchain/image.sh` says so when a
-pull fails.
+`toolchain/image.sh` says so when a pull fails.
 
 ## Building the toolchain from source instead
 

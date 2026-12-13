@@ -11,6 +11,11 @@
  * shell should stop. */
 int shell_run_line(const char *line);
 
+/* Whether a line failed so far (did not parse, or its command returned
+ * non-zero), and a way for the caller to count a line it refused itself. */
+int shell_failed(void);
+void shell_note_failure(void);
+
 /* List the commands `line` is the start of: the '?' path. */
 void shell_help(const char *line);
 

@@ -282,7 +282,7 @@ void ev_start(int restart, int resumed, const char *why, uint32_t onu_state)
  *   event=reload changed=<none|vlan|identity> action=<none|rebuild|reregister|
  *                held> keys=<store key names>
  *   event=reload_step verb=<gpondeact|gponsn|gponpw|gponact> rc=<errno>
- *   event=reload_done changed=.. action=.. result=<ok|failed|timeout|
+ *   event=reload_done changed=.. action=.. result=<ok|failed|timeout|no_light|
  *                no_services|sn_not_applied|pw_not_applied|refused|held> duration_s=..
  *                [o5_s=..] services=.. [refusals=..]
  *
@@ -1241,6 +1241,68 @@ void ev_uni_lock(uint16_t inst, int port, const char *action)
 	if (action[0] == 'a')
 		ev_str(&e, "effect", "host_link_down_until_unlock");
 	ev_emit(&e, action[0] == 'a' ? EV_SEV_WARNING : EV_SEV_NOTICE);
+}
+
+/* The management VLAN (MGMT_VLAN) and the VLANs of the OLT services
+ * (apply_bridge.c, svc_vids_publish): the switch driver keeps the rules out
+ * while a service holds the VID, so the line says it, once per change. action
+ * is suspended (a warning: the owner asked for a VLAN the OLT uses, the
+ * service wins and the management VLAN is not reachable) or resumed (no
+ * service holds the VID any more and the rules are back). */
+void ev_mgmt_vlan(unsigned vid, const char *action)
+{
+	static unsigned held;
+	struct evline e;
+
+	if (action[0] == 's') {
+		if (held == vid)
+			return;
+		held = vid;
+	} else {
+		unsigned was = held;
+
+		/* vid is the VID asked for now: 0, or another one, means the
+		 * owner changed it meanwhile, and nothing is resumed. */
+		held = 0;
+		if (!was || was != vid)
+			return;
+	}
+	ev_begin(&e, "mgmt_vlan");
+	ev_num(&e, "vid", vid);
+	ev_str(&e, "action", action);
+	if (action[0] == 's')
+		ev_str(&e, "reason", "olt_service_uses_vid");
+	ev_emit(&e, action[0] == 's' ? EV_SEV_WARNING : EV_SEV_NOTICE);
+}
+
+/* A driver command the kernel refuses as not implemented, for a request the
+ * OLT made (a Set of the UNI frame size or loopback, the ToD info, the GEM
+ * block length, or a rate limiter the switch cannot give: another port than
+ * the UNI, or a slot or class it has none of; the DSCP map is carried out). The OLT is answered success
+ * and nothing changes in the switch, so this line is the only trace of it in
+ * omcid: one per class and command for the life of the process, not one per
+ * Set. */
+void drv_note_refused(uint16_t cls, uint32_t cmd, const char *what)
+{
+	static struct { uint16_t cls; uint16_t cmd; } seen[16];
+	static unsigned n;
+	struct evline e;
+
+	if (!omci_drv_last_refused())
+		return;
+	for (unsigned i = 0; i < n; i++)
+		if (seen[i].cls == cls && seen[i].cmd == cmd)
+			return;
+	if (n < sizeof seen / sizeof seen[0]) {
+		seen[n].cls = cls;
+		seen[n].cmd = (uint16_t)cmd;
+		n++;
+	}
+	ev_begin(&e, "unsupported");
+	ev_num(&e, "class", cls);
+	ev_num(&e, "cmd", cmd);
+	ev_str(&e, "what", what);
+	ev_emit(&e, EV_SEV_NOTICE);
 }
 
 /* Once a second, from the main loop. */

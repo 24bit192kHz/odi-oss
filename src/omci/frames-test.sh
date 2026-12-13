@@ -126,6 +126,27 @@ for spec in '<- 0003440a' '<- 0004480a' '-> 0005290a'; do
 	      "$(printf '%s\n' "$masked" | line "$1" "$2" | cut -c89-96)" "00000000"
 done
 
+# ------------------------- private WAN connection: credentials of the line
+# Create class 249 instance 1 (its two set-by-create attributes), then Set
+# the PPP user name (attribute 11) and Get it back: kept out of the log, and
+# the dump shows the name as ** while the address mode stays readable.
+PPP=6c696e65757365720000000000000000000000000000000000   # "lineuser", 25 bytes
+send "$log" 0f01 44 00f9 0001 0201
+send "$log" 0f02 48 00f9 0001 "0020${PPP}"
+send "$log" 0f03 49 00f9 0001 0020
+masked=$(frames)
+check "249 masked: the Set keeps its attribute mask and nothing after it" \
+      "$(printf '%s\n' "$masked" | line '<-' 0f02480a | cut -c17-24)" "0020eeee"
+check "249: the user name is nowhere in the masked list" \
+      "$(printf '%s\n' "$masked" | grep -c 6c696e6575736572)" "0"
+check "249: the user name is in the --full list" \
+      "$(frames --full | grep -c 6c696e6575736572)" "2"
+dump=$($Q cli/build/omcli mib 249 1 2>&1)
+check "249 dump: the user name is masked" \
+      "$(printf '%s\n' "$dump" | grep -c -i -e 6c696e6575736572 -e lineuser)" "0"
+check "249 dump: the address mode stays readable" \
+      "$(printf '%s\n' "$dump" | grep -c 'ip_pMode *02')" "1"
+
 # ------------------------------------- the bridge table: learned LAN MACs
 # A Create of MAC bridge port config data (47) instance 1 brings its bridge
 # table data (50) with it. A Get-Next of that table (attribute 1) answers
@@ -229,6 +250,18 @@ check "the newest is the last line" \
       "$(frames | tail -1 | cut -c1-13)" "-> ff02290a01"
 check "oldest first" \
       "$($Q cli/build/omcli frames | head -1 | sed 's/^[0-9]*\.[0-9]* //' | cut -c1-3)" "<- "
+
+# ------------------------------------------- a file with CR LF line ends
+# A blank line of such a file is a lone CR, and an indented comment is still a
+# comment: neither ends the file.
+{ printf '%s\r\n\r\n' "$(frame 3001 49 0002 0000 8000)"
+  printf '  # a comment\r\n'
+  printf '%s\r\n' "$(frame 3002 49 0002 0000 8000)"; } > /tmp/frames-crlf
+got=$($Q cli/build/omcli --inject-file /tmp/frames-crlf 2>&1)
+check "a blank CR LF line does not end the file" "$got" "injected 2 frames"
+sync_send "$log"
+check "and the frame behind it was answered" \
+      "$(grep -c -e '^-> 3001' -e '^-> 3002' "$log")" "2"
 
 # ----------------------------------------------------------- diag bundle
 B=../../rootfs/skeleton/etc/scripts/diag-bundle.sh

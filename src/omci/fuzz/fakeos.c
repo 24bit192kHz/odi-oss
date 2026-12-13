@@ -475,6 +475,14 @@ long sys_write(int fd, const void *buf, unsigned long n)
 	return rc;
 }
 
+/* No other process holds anything here. */
+long sys_flock(int fd, int op)
+{
+	(void)fd;
+	(void)op;
+	return 0;
+}
+
 long sys_unlink(const char *path)
 {
 	struct fk_file *f = file_find(path);
