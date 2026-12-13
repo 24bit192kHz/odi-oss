@@ -167,8 +167,8 @@ fi
 # this image has fought hardest to keep fast (rc2 to rc3: 85-90 s boot down
 # to 31 s). No step here has ever been observed to hang; the crumb before
 # and after each already names a stuck one in the ramlog if it ever does.
-# The bound is worth the fork cost on rcs-lib.sh's PON steps and
-# switch_init (a handful of calls, once per boot) -- not on a 23-iteration
+# The bound is worth the fork cost on the PON steps and switch_init of
+# rcs-lib.sh (a handful of calls, once per boot) -- not on a 23-iteration
 # loop with no history of hanging.
 if [ -w /proc/odi_init ]; then
 	for step in intr irq switch svlan stp oam acl qos sec rate classify stat trunk l2 vlan port mirror cpu rldp trap gpio time ponmac; do

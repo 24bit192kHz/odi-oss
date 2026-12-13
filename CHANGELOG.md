@@ -205,6 +205,8 @@ listed here.
   52 is carried out), and did not say why a `rate_limiter` line can still
   appear (commands 59 and 60 limit the UNI port only; a request for another
   port, or for a slot or class the switch has none of, is still refused).
+- Comments: the `rcS` comment on bounded calls, rewritten by the second pass,
+  carried an apostrophe; rephrased.
 - Comments: the `omcli` command table comment rewritten by the consistency
   pass carried an apostrophe, which AGENTS.md forbids in code comments;
   rephrased.
