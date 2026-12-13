@@ -5,6 +5,10 @@ listed here.
 
 ## Unreleased
 
+- Docs: KERNEL.md names the writer of each replay table: the `rcS` step loop
+  and `rcS.pon` for the sdkinit verbs on `/proc/odi_init`, and `omci_start()`
+  in `rcs-lib.sh` (a `switch_init` write to `/proc/odi_omci`) for modload.
+
 - CI: the weekly dependency-bump job now starts `ci.yml` on its bump branch
   (a `workflow_dispatch`, which the workflow token may send), as it already did
   for `kernel.yml`. The pull request it opens gets no `pull_request` run,
