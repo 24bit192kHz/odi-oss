@@ -7,7 +7,8 @@ listed here.
 
 - Docs: SETTINGS.md says ME 7 reports image 0 active and committed on a trial
   boot too, while `sw_commit` still names the other slot; it does not follow
-  `sw_commit`, so the OLT sees no change at commit or fall-back.
+  `sw_commit`, so the OLT sees no change at commit or fall-back. The `live`
+  suite now checks the trial-boot case (slot record with `uncommitted=1`).
 
 - omcid: `omcli mib` (and `omcicli mib get` for the classes it does not print
   in the stock shape) lists every row of a table attribute, one numbered line
