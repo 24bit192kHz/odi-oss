@@ -379,7 +379,14 @@ t "status shows the fallback" "fallback=1.*link_source=host_link" "$(sh "$S" sta
 newboot
 sh "$S" boot > /dev/null 2>&1
 echo f1g > "$T/model"
-WATCH_S=6 RESYNC_S=2 /usr/bin/timeout 60 sh "$S" watch > /dev/null 2>&1
+# Bounded by a plain-sh watchdog: /usr/bin/timeout does not exist on macOS, and
+# without it this watch never ran there (the phase stayed in "watch").
+WATCH_S=6 RESYNC_S=2 sh "$S" watch > /dev/null 2>&1 &
+wp=$!
+( /bin/sleep 60; kill "$wp" 2> /dev/null ) > /dev/null 2>&1 &
+wd=$!
+wait "$wp" 2> /dev/null
+kill "$wd" 2> /dev/null
 t "watch, Fiber 1G host, re-latching in the phase: still falls back to Fiber 1G" "^fallback 1 fiber1g steady$" "$(st event) $(st fallback) $(st running) $(st phase)"
 
 # A 2.5G host that comes up late: Fiber 1G, then 2500BASE-X again.

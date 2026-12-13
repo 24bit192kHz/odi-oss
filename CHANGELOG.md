@@ -5,6 +5,10 @@ listed here.
 
 ## Unreleased
 
+- Tests: host_serdes_test no longer calls `/usr/bin/timeout`, which macOS lacks:
+  the "re-latching in the phase" watch never ran there, so that check failed on
+  a Mac. A plain-sh watchdog bounds the watch instead.
+
 - Tests: host_serdes_test no longer uses a bare `sed -i`, which BSD sed (macOS)
   reads as a backup suffix, so `make test-host` fails on a Mac; it uses a
   `sedi` helper as identity_test does. `make lint` now refuses a bare
