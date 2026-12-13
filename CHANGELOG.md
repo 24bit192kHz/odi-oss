@@ -5,6 +5,17 @@ listed here.
 
 ## Unreleased
 
+- Fix: `omcli debug detectiotvlan` (stock command 41) is marked
+  `[stock daemon only]` like the stock setters omcid does not carry out. omcid
+  takes the request and writes no answer file, so the client printed "the
+  daemon produced no output file", or printed as the answer a temp file an
+  earlier command had left in /tmp, and exited 0. Against omcid it now says
+  `omcid does not implement ...; nothing was sent` and exits 1.
+  `test/omcli_table_test.sh` now also checks the reads: a read omcid takes and
+  answers with nothing must carry the flag, and the queue reads with no case
+  are listed (`get loidnum` and `get oltloc` answer with a generic empty
+  reply, still).
+
 - `make lint` checks the documentation references (`tools/check-doc-links.py`,
   tested by `test/check_doc_links_test.sh`): markdown links and `file.md#anchor`
   references in docs, READMEs, code comments and scripts must reach an existing

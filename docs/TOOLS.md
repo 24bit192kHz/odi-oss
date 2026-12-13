@@ -1219,7 +1219,8 @@ stock output format, which is what `confd`'s MIB and Services pages and the
 exporter's `omcicli dump srvflow` rely on. `omcli` with no arguments prints
 the stock command list. omcid implements none of the setters in it
 (`set log|logfile|sn|devmode|dmmode|loid|resetlauth`, `mib set|create|delete`,
-`debug simavc`; the list marks them `[stock daemon only]`; omcid accepts `set
+`debug simavc`, and the read `debug detectiotvlan`, which omcid takes and
+answers with nothing; the list marks them `[stock daemon only]`; omcid accepts `set
 logfile` and does nothing with it): when omcid is listening, `omcli`
 says `omcid does not implement ...; nothing was sent` and exits 1, without
 sending, with or without `-f` (and for `--vendor --id N`). They are sent only to

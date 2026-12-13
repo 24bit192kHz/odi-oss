@@ -65,9 +65,10 @@ enum { A_NONE, A_MIBSEL, A_CLSENT, A_ATTR, A_NUM,
 /* The command exists in the stock daemon, and omcid does not implement it
  * (respond/vqsrv.c has no case for the id, or a case that only returns): its
  * reply goes to a file this client never reads for these rows, so the command
- * would print nothing and change nothing. Against omcid the client says so and
- * sends nothing. test/omcli_table_test.sh keeps the flag in step with
- * vq_dispatch(). */
+ * would print nothing and change nothing. (A read is the same when omcid takes
+ * it and answers nothing: it prints "no output file", or whatever an earlier
+ * command left in /tmp.) Against omcid the client says so and sends nothing.
+ * test/omcli_table_test.sh keeps the flag in step with vq_dispatch(). */
 #define F_NOOMCID 2
 
 /* Keyword tables the vendor resolves by strcmp inside the handler or the
@@ -129,7 +130,7 @@ static const struct cmd cmds[] = {
 { "dump", "tasks",    38,  ANS_FILE,  A_NONE,   0, "tasks" },
 
 { "debug", "simavc",  40,  ANS_NONE,  A_SIMAVC, F_WRITE | F_NOOMCID, "classId entityId attrIndex (1..16)" },
-{ "debug", "detectiotvlan", 41, ANS_FILE, A_NONE, 0, "detect IOT vlan info" },
+{ "debug", "detectiotvlan", 41, ANS_FILE, A_NONE, F_NOOMCID, "detect IOT vlan info" },
 { "debug", "gendot",  42,  ANS_FILE,  A_NONE,   0, "write /tmp/omci_dot_file" },
 { "debug", "showregmod", 43, ANS_FILE, A_NONE,  0, "registered feature modules" },
 { "debug", "showregapi", 44, ANS_FILE, A_NONE,  0, "registered feature api" },
