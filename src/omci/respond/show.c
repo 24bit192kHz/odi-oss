@@ -26,6 +26,37 @@ static void row_hex(const struct mib_row *r, int off, uint16_t w, int mask)
 	}
 }
 
+/* A table attribute (tbl_is_rows()): its name on a line of its own, then
+ * every row the store holds, one a line, numbered, in the order a Get-Next
+ * walk returns them (tbl_serialise(), newest first). An empty table is the
+ * name alone. The flat copy of the attribute in the row is only the last row
+ * the OLT wrote, whatever its key, and after a delete it is the delete
+ * itself, so it is not printed. */
+static void cli_table(const struct mib_row *r, const struct omci_class *c,
+		      unsigned k, int mask)
+{
+	uint16_t w = attr_width(c, k);
+	long n = 0;
+
+	out_fmt("    %s\n", c->attrs[k].name);
+	for (uint8_t i = r->tbl_head; i != MIB_TBL_NONE; i = tblpool[i].next) {
+		int hide = 0;
+
+		if (tblpool[i].attr != k)
+			continue;
+		for (uint16_t b = 0; mask && b < w; b++)
+			hide |= tblpool[i].data[b] != 0;
+		out_fmt("      %2d  ", n++);
+		for (uint16_t b = 0; b < w; b++) {
+			if (hide)
+				out("**");
+			else
+				out_hex(tblpool[i].data[b], 2);
+		}
+		out_char('\n');
+	}
+}
+
 void cli_row(const struct mib_row *r, int secrets)
 {
 	const struct omci_class *c = find_class(r->classId);
@@ -36,12 +67,18 @@ void cli_row(const struct mib_row *r, int secrets)
 		uint16_t w = attr_width(c, k);
 		int off = attr_offset(c, k);
 
-		if (!w || off < 0 || off + w > row_cap(r))
+		if (!w || off < 0 || off + w > row_cap(r) || tbl_is_rows(c, k))
 			continue;
 		out_fmt("    %-24s ", c->attrs[k].name);
 		row_hex(r, off, w, !secrets && me_attr_secret(r->classId, k));
 		out_char('\n');
 	}
+	/* The tables after every other attribute: a parser that reads the
+	 * name line as the start of a block (odi-ui does) then takes no
+	 * ordinary attribute into it. */
+	for (unsigned k = 1; c && k < c->nattr && k <= 16; k++)
+		if (tbl_is_rows(c, k))
+			cli_table(r, c, k, !secrets && me_attr_secret(r->classId, k));
 	/* Class 171 in words. The vendor dump prints PRI 15, VID 4096 and
 	 * nobody can read that; the same table can say what it does to a frame.
 	 *
