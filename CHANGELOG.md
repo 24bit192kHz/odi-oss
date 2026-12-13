@@ -9,21 +9,15 @@ listed here.
   tested by `test/check_doc_links_test.sh`): markdown links and `file.md#anchor`
   references in docs, READMEs, code comments and scripts must reach an existing
   file and heading (GitHub slug rules), and a `FILE.md, "Section title"`
-  reference must name a title that is in that file. It found one reference cut
-  by a line wrap in the QoS driver comment, fixed. The test fixture
-  `driver.c`, which cannot carry an SPDX header (the test expects its line
-  numbers), is annotated in `REUSE.toml`.
-  A number after an anchor (`file.md#anchor, #123`) is an issue number, not a
-  second anchor, so it is no longer reported as a missing heading.
-  A link to the checker itself or to a file under a `fixtures` directory is
-  no longer reported as a missing path: those are skipped as referrers, not
-  as targets.
-  A `FILE.md, "Title"` reference whose line wraps right after the file name
-  and its comma (as in `cfgstore.c`) is checked too; the prefilter needed a
-  space after the name.
-  A quoted argument after a file name in code, such as `cp README.md
-  "$T/"`, is no longer read as a missing title: outside markdown only
-  comment lines (and Python docstrings) are searched for titles.
+  reference, also one that wraps over lines, must name a title that is in that
+  file. Outside markdown only comment lines are searched for titles, so a shell
+  argument such as `cp README.md "$T/"` is not one; a number after an anchor
+  (`file.md#anchor, #123`) is an issue number, not a second anchor. The
+  checker and the files under a `fixtures` directory are not read as referrers
+  but may be linked to. CHANGELOG.md is read as a target only. It found one
+  reference cut by a line wrap in the QoS driver comment, fixed. The test
+  fixture C files (`driver.c`, `wrap.c`), which cannot carry an SPDX header
+  (the test expects their line numbers), are annotated in `REUSE.toml`.
 - Releases: confd v1.22.0. The web UI gains the time zone setting
   (`POSIX_TZ_STRING`, Config > Services) beside the NTP server, applied at once
   through `apply.sh tz`. The asset hashes in src/release-sha256.txt are the
