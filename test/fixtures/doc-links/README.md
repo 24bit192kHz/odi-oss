@@ -22,3 +22,5 @@ and GUIDE.md, "A section that was removed".
 
 Good, the skipped paths still exist: [tool](tools/check-doc-links.py),
 [data](fixtures/data.txt).
+
+Good: docs/GUIDE.md#setup, #123 and #4 are an anchor and two issue numbers.

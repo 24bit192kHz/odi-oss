@@ -17,6 +17,7 @@ Run by `make lint`, from the repository root. Reads every tracked file
      the drivers). The file is looked up next to the referencing file, from
      the root, and by its basename when exactly one tracked file has it.
      An anchor cut by a line wrap (it ends in a hyphen) is reported.
+     A number after an anchor (`file.md#a, #123`) is an issue, not an anchor.
   3. `FILE.md, "Section title"`: the title must occur in FILE.md, as a
      heading, a bold lead-in or plain text (whitespace and case ignored).
      The reference may wrap over lines and comment leaders. Outside *.md
@@ -111,10 +112,12 @@ def md_scan(text):
     return slugs, lines
 
 
-# `file.md#a`, then any ", #b and #c" that follows it.
+# `file.md#a`, then any ", #b and #c" that follows it. A following #123 is an
+# issue number, not an anchor (a heading slug that is only digits is not
+# followed this way, a slug such as 2-install is).
 REF = re.compile(
     r"(?<![\w/.-])((?:[\w.+-]+/)*[\w.+-]+\.md)#([A-Za-z0-9_-]+)"
-    r"((?:,? (?:and |or )?#[A-Za-z0-9_-]+)*)")
+    r"((?:,? (?:and |or )?#(?!\d+(?![A-Za-z0-9_-]))[A-Za-z0-9_-]+)*)")
 TITLE = re.compile(
     r"((?:[\w.+-]+/)*[A-Z][\w+-]*\.md)`?,? (?:section |under |in )?\(?"
     r"[“\"]([^\"”]{3,80})[”\"]")

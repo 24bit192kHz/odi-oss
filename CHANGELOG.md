@@ -13,6 +13,8 @@ listed here.
   by a line wrap in the QoS driver comment, fixed. The test fixture
   `driver.c`, which cannot carry an SPDX header (the test expects its line
   numbers), is annotated in `REUSE.toml`.
+  A number after an anchor (`file.md#anchor, #123`) is an issue number, not a
+  second anchor, so it is no longer reported as a missing heading.
   A link to the checker itself or to a file under a `fixtures` directory is
   no longer reported as a missing path: those are skipped as referrers, not
   as targets.

@@ -58,6 +58,7 @@ refuse "script.sh:4:" "a shell argument cp README.md \"\$T/\" is not a title"
 refuse "script.sh:5:" "a quoted word after a name on a code line is not a title"
 refuse "README.md:23:" "a link to the checker itself (not scanned, but tracked)"
 refuse "README.md:24:" "a link into a fixtures directory (not scanned, but tracked)"
+refuse "README.md:26:" "an anchor followed by issue numbers (#123, #4)"
 
 n=$(printf '%s\n' "$out" | grep -c '^[^ ]*:[0-9]*: ')
 if [ "$n" = 12 ]; then echo "ok    exactly the 12 bad references"; pass=$((pass + 1))
