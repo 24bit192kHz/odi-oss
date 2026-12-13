@@ -595,9 +595,13 @@ const char *evtocd_plan_stag(const struct evtocd_entry *e, uint16_t input_tpid,
 	 * only a tag of its own (passed, or the inner one of two) would come
 	 * back to a C-tag rule, the case that was discarded: refused. */
 	if (stag8100 && nres) {
-		if (nadd && res[0].kind == KIND_C)
+		if (nadd && res[0].kind == KIND_C) {
 			res[0].kind = add[0].kind = KIND_S;
-		else if (nres == 1 && res[0].kind == KIND_C)
+			/* The DSCP check above saw a C-tag; as an S-tag the
+			 * priority from the DSCP is refused as on any S-tag. */
+			if (add[0].pri_dscp)
+				return "a priority taken from the DSCP on an S-tag";
+		} else if (nres == 1 && res[0].kind == KIND_C)
 			return "a rule that leaves the frame one 0x8100 tag of its own, which with the S-VLAN TPID at 0x8100 is dropped on the way back";
 	}
 	if (nres == 2 && !(res[0].kind == KIND_S && res[1].kind == KIND_C))

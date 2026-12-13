@@ -1010,6 +1010,24 @@ int main(void)
 		why = evtocd_plan_stag(&t, 0x88a8, 0x8100, 1, &u);
 		ok(why && contains(why, "a 0x88a8 tag"), "stag8100: and so is a single tag named by Input TPID 0x88a8");
 
+		/* A tag added with the priority from the DSCP becomes the S-tag
+		 * under the setting, and the S-tag priority source is not known
+		 * to take the DSCP: refused, as for a 0x88a8 S-tag. */
+		build(e, 15, 4096, 0,  15, 4096, 0, 0,
+		      0, 15, 4096, 0,  EVTOCD_T_PRI_FROM_DSCP, 1001, EVTOCD_T_TPID_8100);
+		evtocd_decode(e, &t);
+		ok(!evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u) && u.c.op == EVTOCD_OP_PUSH &&
+		   u.c.pri_dscp, "stag8100 0: an untagged frame given C 1001, priority from the DSCP");
+		why = evtocd_plan_stag(&t, 0x8100, 0x8100, 1, &u);
+		ok(why && str_eq(why, "a priority taken from the DSCP on an S-tag"),
+		   "stag8100: the same tag, an S-tag now, is refused");
+		build(e, 15, 4096, 0,  8, 4096, 0, 0,
+		      0, 15, 4096, 0,  EVTOCD_T_PRI_FROM_DSCP, 1001, EVTOCD_T_TPID_8100);
+		evtocd_decode(e, &t);
+		why = evtocd_plan_stag(&t, 0x8100, 0x8100, 1, &u);
+		ok(why && str_eq(why, "a priority taken from the DSCP on an S-tag"),
+		   "stag8100: and so is S 1001 from the DSCP in front of a C-tag");
+
 		/* Three tags in either mode: a single-tagged frame given two. */
 		build(e, 15, 4096, 0,  8, 4096, 0, 0,
 		      0, 3, 1001, EVTOCD_T_TPID_8100,  0, 100, EVTOCD_T_TPID_8100);

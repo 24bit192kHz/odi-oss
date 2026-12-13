@@ -1545,7 +1545,9 @@ back). Only on `1` does it plan the class 171 tables with
   uses it), or that leaves the frame only a tag of its own (the router's tag
   passed, or the inner of two kept), refuses the table as before: the first
   is a tag the switch no longer reads, the second would go up as a C-tag and
-  come back as the single-tagged frames that were discarded;
+  come back as the single-tagged frames that were discarded; a tag that
+  becomes the S-tag this way with its priority from the DSCP is refused too,
+  as on any S-tag;
 - a table of only an untagged add (the one shape that otherwise becomes the
   manual add-tag rule) is planned with the rest, so its tag is an S-tag too.
 

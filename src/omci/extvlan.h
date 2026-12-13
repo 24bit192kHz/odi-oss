@@ -270,7 +270,8 @@ const char *evtocd_plan(const struct evtocd_entry *e, uint16_t input_tpid,
  *    router C-tag or alone on an untagged frame (the PON port, an S-VLAN
  *    uplink, is taken to read the outermost 0x8100 tag as the S-tag);
  *  - a rule that leaves the frame only a tag of its own is refused (it would
- *    come back as an S-tag to a C-tag rule), and so is any 0x88a8 tag.
+ *    come back as an S-tag to a C-tag rule), and so is any 0x88a8 tag, and
+ *    an added tag that becomes the S-tag with its priority from the DSCP.
  * A rule that leaves three tags returns evtocd_three_tags in either mode. */
 const char *evtocd_plan_stag(const struct evtocd_entry *e, uint16_t input_tpid,
 			     uint16_t output_tpid, int stag8100, struct evtocd_plan *p);

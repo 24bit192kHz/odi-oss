@@ -25,7 +25,8 @@ listed here.
   rule that would leave three tags is left out, said once in the omcid log,
   and the rest of the table applied, where before the whole table was refused;
   a rule that names a 0x88a8 tag, or that leaves the frame only a tag of its
-  own, still refuses it. With 0, or no line, every rule is what it was (the
+  own, still refuses it, and so does a tag pushed as the S-tag with its
+  priority from the DSCP (refused on an S-tag in any mode). With 0, or no line, every rule is what it was (the
   host suite compares the descriptors). `omcli vlan` prints an `svlan tpid`
   line while it is on, and omcid takes `-o file` in place of `/proc/odi_omci`
   for the tests. Replaying the `svlan` verb of `/proc/odi_init` (it writes
