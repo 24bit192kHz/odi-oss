@@ -5,6 +5,14 @@ listed here.
 
 ## Unreleased
 
+- Docs and tests: with `SVLAN_TPID_8100=1`, a class 171 default row that passes
+  its frames builds no rule, as without the setting, and is not refused as an
+  explicit single-tag pass row is: a default names no frame, and refusing it
+  would refuse every table that passes what it does not name. The tagged
+  frames no row names get the port forward-all rule (class 84 plan), which SETTINGS.md already
+  says do not suit such a line. A host test pins the #586 table with passing
+  defaults. Refs #588.
+
 - OMCI: with `SVLAN_TPID_8100=1` and the stick on Router tags
   (`VLAN_CFG_TYPE` 1, the manual modes), the omcid log no longer says that an
   outer 0x8100 tag is planned as the S-tag, which nothing is in that mode (the

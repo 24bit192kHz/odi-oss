@@ -2029,6 +2029,31 @@ check "stag8100 0: every descriptor and log line as with no stag8100 line" \
 	"$(dryblock /tmp/omcid-171-qinqn.log; grep -o 'ext vlan.*' /tmp/omcid-171-qinqn.log)"
 check "stag8100 0: nothing said about the setting" "$(grep -c 'S-VLAN TPID' /tmp/omcid-171-qinq0.log)" "0"
 
+# The same table with the two default rules passing instead of discarding
+# (G.988 9.3.13: a default row is the rule of the frames no other row names,
+# and "pass" is the state of a table that says nothing about them). A default
+# builds no rule of its own, with the setting as without it, so the table
+# applies as it did with the discards and nothing is refused or left out for
+# them; the tagged frames no row names get the port forward-all rule, where
+# the discards left them none; the explicit single-tag pass below is refused because it NAMES a frame
+# and leaves it as a single 0x8100 tag. What the frames no row names do is for
+# the class 84 rules, which the settings docs say do not suit such a line.
+QINQP="${QINQ% $DEF1 $DEF2} $PASS1 $PASS2"
+# shellcheck disable=SC2086
+sessionx 8100 8100 $QINQP > /tmp/s171-qinqd.txt
+run171s qinqd 1 /tmp/s171-qinqd.txt
+check "stag8100 1, the #586 table with passing defaults: the same rules, and forward-all for the tagged frames no row names" \
+	"$(rebuild /tmp/omcid-171-qinqd.log 0)" "$QINQ_RULES
+47/1002 gem 657 rule forward-all vid -1 pri -1"
+check "and no default rule is refused or left out" \
+	"$(grep -c 'a default rule\|OLT rule not applied' /tmp/omcid-171-qinqd.log)" "0"
+check "and only the three-tag rows are left out, as with the discards" \
+	"$(grep -c 'ext vlan 171/0001 entry [0-9]*: 8 entries left out (a rule that leaves three tags on the frame), the rest applied' \
+		/tmp/omcid-171-qinqd.log)" "1"
+run171s qinqd0 0 /tmp/s171-qinqd.txt
+check "stag8100 0, the same table: refused on the double-tag rows, as without defaults" \
+	"$(grep -c 'OLT rule not applied (a double-tag rule on two tags of one kind), transparent' /tmp/omcid-171-qinqd0.log)" "1"
+
 # A refusal other than three tags still refuses the table: the #586 table and
 # a row that passes C-VID 7 on alone, which would come back as an S-tag.
 # shellcheck disable=SC2086
