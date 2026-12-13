@@ -2462,7 +2462,8 @@ away from the services, the last one independent of the other two:
   `2,100-110`; empty for none): the filters, the tags the rules add or
   rewrite to, the tag a rule leaves on the PON side, and the VLANs of the
   multicast profile, both the one a multicast rule matches and the one a
-  replace rule writes. `[hw] service VIDs: ...` in its log says what it wrote.
+  replace rule writes, and the VID of the `OMCI_MCAST_VID` rule while that
+  rule is applied (docs/SETTINGS.md, "`OMCI_MCAST_VID`"). `[hw] service VIDs: ...` in its log says what it wrote.
 - `network.sh` (and so `apply.sh mgmt-vlan`) and the web UI refuse a
   `MGMT_VLAN` in that list ("VLAN 2 is used by the OLT for a service"),
   except the VID the switch already holds out (`mgmt_vlan_clash`): that is the

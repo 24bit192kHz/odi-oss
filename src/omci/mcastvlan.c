@@ -73,6 +73,10 @@ static const char *plan(int type, unsigned vid, unsigned t_vid, unsigned t_pri,
 	p->out_vid = (int16_t)vid;
 	p->out_pri = -1;
 	switch (type) {
+	case MCV_PASS:
+		/* Only mcv_vid_pass() gets here: the tag stays as it came. */
+		kind = "mcast-vid";
+		break;
 	case MCV_STRIP:
 		p->c.op = EVTOCD_OP_POP;
 		p->c.out = 0;
@@ -190,6 +194,16 @@ void mcv_plan(const struct mcv_in *in, struct mcv_out *o)
 			o->nrule++;
 		}
 	}
+}
+
+void mcv_vid_pass(unsigned vid, struct mcv_rule *r)
+{
+	struct evtocd_plan p;
+
+	r->kind = plan(MCV_PASS, vid, 0, 0, &p);
+	r->vid = (uint16_t)vid;
+	evtocd_plan_oper(&p, &r->vr);
+	r->vr.out.is_mcast = 1;
 }
 
 int mcv_vid0_strips(const uint8_t tci[3], int force_strip)

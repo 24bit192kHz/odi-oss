@@ -34,6 +34,7 @@
 #include "../kernel/extra/drivers/net/ethernet/odi/odi_switch_cmd.c"
 #include "../kernel/extra/drivers/net/ethernet/odi/odi_switch_bdgconn.c"
 #include "../src/omci/extvlan.c"
+#include "../src/omci/mcastvlan.c"
 
 #include "bdgconn_rules.h"
 
@@ -1109,6 +1110,46 @@ int main(void)
 			    odi_mock.log[i].val != 0)
 				w++;
 		ok(w == 0, "and every pattern word it writes is 0");
+	}
+
+	puts("OMCI_MCAST_VID: the downstream-only pass rule of one VID (mcv_vid_pass):");
+	{
+		struct mcv_rule mr;
+		struct omci_bdgconn b;
+		struct odi_sw_cf_leg us, ds;
+		uint32_t vv, vval, vany;
+		const uint32_t masks[2] = { 5, 0xdU };   /* UNI 0 and the PON; with the CPU bit too */
+		int k;
+
+		odi_mock_reset();
+		odi_switch_cmd_reset_state();
+		mcv_vid_pass(2104, &mr);
+		for (k = 0; k < 2; k++) {
+			bdg_conn(&b, k, OMCI_DIR_DS, masks[k], 0, 7, &mr.vr);
+			ok(!bdgconn_derive_gen(&b, &us, &ds, &vv, &vval, &vany), "the descriptor is expressible");
+			ok(!us.present && ds.present, "downstream leg only, nothing upstream");
+			ok(vv == 2104 && vval == ODI_SW_VLAN_ROW(0x1U | (1U << ODI_SW_PON_PORT), 0),
+			   "VLAN row 2104: the UNI and the PON as members, tagged, nothing else");
+			ok(!(vval & (1U << ODI_SW_CPU_PORT)), "the CPU port is not a member");
+			ok(vany == 0, "it adds no members to the other VLAN rows");
+			ok(((ds.act[2] >> ODI_SW_CF_A2_DS_PMSK_SHIFT) & 0xfU) == 0x1U,
+			   "the rule forwards to the UNI port only, not the CPU port");
+		}
+		ok(odi_switch_cmd(51, &b, sizeof b) == 0, "cmd 51 takes it");
+		/* The row: downstream, a C-tag of VID 2104 and no S-tag, the
+		 * priority not compared; both tag actions leave the frame as it
+		 * is, forwarded to the UNI port. */
+		ok_row("the row: C-tag VID 2104, no S-tag -> forward as it comes, UNI port only",
+		       W1_DS | W1_CT | W1_VID(2104), (CARE_DS_BASE | VIDM) & ~(W1_DS | W1_CT | W1_VID(2104)),
+		       (ODI_SW_CF_CACT_TRANSPARENT << ODI_SW_CF_A1_CACT_SHIFT) | DS_FWD_A1,
+		       DS_FWD_A2 | S_TRANSP, row_of(1, 1));
+		ok(vlan_row_of(2104) == ODI_SW_VLAN_ROW(0x1U | (1U << ODI_SW_PON_PORT), 0),
+		   "the VLAN table row of 2104 is the one above");
+		ok(vlan_row_of(2105) == 0 && vlan_row_of(10) == 0, "other VLAN rows are untouched");
+		ok(vlan_default() == 0, "no row carries members on every VID");
+		release(1);
+		ok(vlan_row_of(2104) == 0, "released: the row of 2104 is empty again");
+		release(0);
 	}
 
 	if (failures) {

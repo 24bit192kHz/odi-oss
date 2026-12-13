@@ -97,6 +97,13 @@ struct mcv_out {
 
 void mcv_plan(const struct mcv_in *in, struct mcv_out *out);
 
+/* The rule of OMCI_MCAST_VID: downstream only, frames with a C-tag of `vid`
+ * and no S-tag, forwarded as they come (tag kept, nothing rewritten). The
+ * same encoding as the rules above, so the driver writes the classifier row
+ * and the VLAN row of `vid` (the UNI ports and the PON port, never the CPU
+ * port) from it with no special case. */
+void mcv_vid_pass(unsigned vid, struct mcv_rule *r);
+
 /* The VIDs a bridge rule names, in its filter or in a tag it writes, set in
  * `map` (MCV_VIDMAP_BYTES). The caller marks every unicast rule of the line,
  * and hands the map to mcv_plan(). */
