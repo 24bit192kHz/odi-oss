@@ -5,6 +5,10 @@ listed here.
 
 ## Unreleased
 
+- Docs: LICENSING.md says how CVE scan findings are triaged and lists the three
+  busybox 1.38.0 findings (CVE-2026-38753, -38754, -38755) with their decision
+  and the date checked, 2026-12-13.
+
 - Tests: host_serdes_test no longer calls `/usr/bin/timeout`, which macOS lacks:
   the "re-latching in the phase" watch never ran there, so that check failed on
   a Mac. A plain-sh watchdog bounds the watch instead.

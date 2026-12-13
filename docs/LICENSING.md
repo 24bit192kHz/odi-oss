@@ -201,6 +201,43 @@ weekly `cve-scan.yml` put the report in the run's summary.
 `tools/verify-sbom.sh` checks it; `docs/FLASHING.md`, "Verifying a release",
 says how.
 
+### Triage of scan findings
+
+The scan is `tools/cve-scan.sh` (the weekly `cve-scan.yml` and the release
+job, above). For busybox it queries the NVD by CPE name; it never fails a job.
+This repository does not run a third-party scanner such as grype; one that
+flags busybox 1.38.0 does so from the same kind of CPE match.
+
+Each finding is read for three things: whether the affected function is
+compiled in (`packages/busybox/applets.txt`, `config.fragment`), whether
+anything on the stick can feed it input from outside, and whether upstream has
+a fix. This project does not patch the upstream tools it ships. A finding with
+no fix in an upstream release is recorded here and waits for that release;
+"wait for upstream" means the next busybox release is taken through the
+normal version bump, not that the finding is closed. A local patch would be
+considered for a finding that input from the management network or the fibre
+can reach, as a change to the pinned source with its own PR and test.
+
+Busybox 1.38.0, checked 2026-12-13 (no release after 1_38_0 exists; upstream
+master was read at that date):
+
+| CVE | Function | Upstream fix | NVD severity (CVE.org vector) | Decision |
+|---|---|---|---|---|
+| CVE-2026-38753 | `awk_sub` use-after-free (awk) | none found in master; only a mailing-list patch | Medium 4.9, local | wait for upstream |
+| CVE-2026-38754 | `ifsbreakup` (ash) | commit a448b6d (2026-06-18) on master, in no release | Medium 5.1, local | wait for the release that carries it |
+| CVE-2026-38755 | `evalcommand` per the NVD text; the one reference describes an `evalfun` recursion stack overflow | none found in master | Low 2.9, local | wait for upstream; the description and the reference disagree |
+
+The NVD record of each also carries a second score, 7.5 High with a network
+vector, from a different source (id 134c704f-9b21-4f2e-91b3-4a467353bcc0); the
+decisions above rest on the call sites, not on either score.
+
+Both ash and awk are enabled. The only shell the management daemon starts is
+`/bin/sh` on two constant scripts (`apply_omci` in confd `mib.c` and the
+reboot in `routes.c`), with no request data in them, so reaching these
+functions takes someone who can already run shell or awk on the stick. The
+boot and service scripts under `rootfs/skeleton` also run ash and awk; this
+check did not audit whether any of them feeds attacker-chosen text to awk.
+
 ## Public references this code is written against
 
 `docs/REFERENCES.md` — the ITU-T documents the GPON code implements (G.984.3
