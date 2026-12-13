@@ -888,8 +888,8 @@ port mode from that page (Linux phylink and its SFP driver, for example)
 may run its port at 1000BASE-X whatever `HOST_SERDES` says; a host whose
 port mode is set by hand (a router SFP port forced to 2.5G, as in the
 measurement above) is not affected. This is a caution, not a measured
-failure: the one Linux host that has been tried against `2500basex`, an
-OpenWrt router with the `mvpp2` driver and phylink (#554), linked at 2.5G
+failure: the one phylink host that has been tried against `2500basex`, an
+OpenWrt router with the `mvpp2` driver (#554), linked at 2.5G
 while its `ethtool -m` read the 1300 MBd page of the board; whether phylink
 took the mode from that page or from the router configuration is not known.
 
@@ -1949,7 +1949,8 @@ waiting on it forever (CHANGELOG.md, "Unreleased"). The pattern:
   Fiber 1G with no 2.5G host left the SerDes and port words as before.
   `hisgmii` has not been run on a stick of ours, only by community reporters
   (2.5G media converters and a UniFi gateway: `docs/QUALIFICATION.md`), who ran
-  its trials and, in #478, its link watch. Not run on hardware: the safe
+  its trials and, in #478, the sync bit across link drops (bit 17 of 0x214
+  followed the lane). Not run on hardware: the safe
   mode with the key set, whether the HSGQ board links in Fiber 1G, and bit 17
   of 0x214 as the sync signal beyond those runs (`test/host_serdes_test.sh`
   and `test/odi_host_forced_test.c` cover them as write sequences).

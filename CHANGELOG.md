@@ -41,11 +41,12 @@ listed here.
   52 is carried out), and did not say why a `rate_limiter` line can still
   appear (commands 59 and 60 limit the UNI port only; a request for another
   port, or for a slot or class the switch has none of, is still refused).
-- Docs: `docs/SETTINGS.md` no longer says that no Linux host has been tried
-  against `HOST_SERDES=2500basex` (an OpenWrt RB5009 with phylink linked at
-  2.5G on v1.19.0, #554) or that `hisgmii` has not run on hardware with this
-  image (community reports in `docs/QUALIFICATION.md` ran its trials and, in
-  #478, its link watch). The phylink row of QUALIFICATION.md cites #554.
+- Docs: `docs/SETTINGS.md` no longer says that no host with phylink has been
+  tried against `HOST_SERDES=2500basex` (an OpenWrt RB5009 with phylink linked
+  at 2.5G on v1.19.0, #554) or that `hisgmii` has not run on hardware with
+  this image (community reports in `docs/QUALIFICATION.md` ran its trials
+  and, in #478, read the sync bit across link drops). The phylink row of
+  QUALIFICATION.md cites #554.
 - Docs: `docs/TOOLS.md` said `flash set` only changes a key already in the
   XML files and that every key written is also what the stock image reads.
   The odi-only keys go to `/etc/config/odi.conf` (created by `set`, removed
