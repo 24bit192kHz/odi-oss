@@ -5,6 +5,26 @@ listed here.
 
 ## Unreleased
 
+- Management VLAN: a stick the OLT never provisioned (no fibre, the laser
+  off, or before the first bridge rule) now answers on it tagged. The frames
+  it sent on `mgmt` left the host port untagged there, so the router received
+  its replies in its untagged VLAN; on a provisioned stick they were tagged.
+  Read from the code, the one switch state between the two that bears on it
+  is the untag set of the VLAN row of the VID (every egress tag mode is 0 in
+  both): the boot leaves every row with all ports untagged, and only the
+  OLT's provisioning (cmd 51) rewrote rows 2 to 4094 with none, which is why
+  the design measurement, taken on a provisioned stick, needed no VLAN row.
+  `odi_switch.mgmt_vlan` now also holds the row of its VID with the host port
+  out of the untag set, against every later write of it (the boot sweep, both
+  passes of every cmd 51, a service leaving), and gives the row back exactly
+  as the boot or the provisioning left it when the VLAN goes off or moves, or
+  while a service of the OLT holds the VID. Only that bit of that row changes;
+  no other traffic is tagged differently. Host tests: the order of the row and
+  the rules (`test/odi_switch_mgmt_test.c`), and the row against the boot
+  sweep, cmd 51 before and after the VLAN, a MIB reset and a service taking
+  the VID (`test/odi_switch_mgmt_row_test.c`, new). Not yet measured on a
+  stick. docs/SWITCH.md, "The VLAN row". Refs #457
+
 - `tools/mgmt-vlan/egress-probe.sh`: a measurement, run by hand on a stick,
   of whether the frames the stick sends on its management VLAN leave the
   host port tagged, and which switch state decides it. It sets `MGMT_VLAN`

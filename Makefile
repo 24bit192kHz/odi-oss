@@ -219,6 +219,7 @@ test-host:
 	bash test/odi_switch_mcast_test.sh
 	bash test/odi_switch_acl_probe_test.sh
 	bash test/odi_switch_mgmt_test.sh
+	bash test/odi_switch_mgmt_row_test.sh
 	bash test/odi_switch_mc_count_test.sh
 	bash test/mcast_probe_test.sh
 	bash test/count_proof_test.sh

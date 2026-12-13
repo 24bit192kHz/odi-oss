@@ -2467,8 +2467,9 @@ untagged management of `br0`: the router reaches the web UI, ssh and the
 exporter on that VLAN, and no frame of it goes up the fibre. Two odi-only
 keys turn it on (`MGMT_VLAN`, `MGMT_VLAN_ADDR`, docs/SETTINGS.md); off by
 default. It lives in fixed rules of its own, never in the rules omcid builds
-from the OLT's provisioning, and changes neither layer of [PON port
-isolation](#pon-port-isolation).
+from the OLT's provisioning, and in the VLAN row of its VID, which the driver
+holds against what the boot and the provisioning write there; it changes
+neither layer of [PON port isolation](#pon-port-isolation).
 
 ### The rules
 
@@ -2497,13 +2498,53 @@ snooping copy (8 to 11, a mirror: the copy of a management VLAN IGMP frame
 would still go up the fibre) and the extended VLAN discards (16 to 47); the
 replayed rule (entry 1) applies no forwarding decision. Nothing the OLT's
 provisioning drives writes entries 0 to 7 or template 0: cmd 51 writes the
-classifier rows, VLAN rows 2 to 4094, the egress tag modes and the discards
+classifier rows, VLAN rows 2 to 4094 (the management one too, see [The VLAN
+row](#the-vlan-row)), the egress tag modes and the discards
 (16 to 47, template 5); snooping writes 8 to 11 and templates 6 and 2, the
 group counters 48 to 63 and template 1, the probes 88 to 95 and template 4.
 The boot empties the ACL tables (the platform step) and replays entry 1;
 `odi_switch_boot_init()` then writes the management rules again from the
 parameter, which `network.sh` set before, so they are in before omcid
 starts.
+
+### The VLAN row
+
+The rules decide where a frame of the VID goes, not whether it leaves the
+host port tagged. That is the untag set of the VLAN row of the VID (bits
+7:4 of the row, one bit a port, the host port bit 4), with every egress tag
+mode 0 (`PORT_EGRESS_TAG_MODE`, 0x02a000, 0 in the boot replay and in every
+cmd 51). The VLAN table holds two different things on the two kinds of
+stick, from the code:
+
+| state | who wrote the row last | row of a VID no service names | host port |
+|---|---|---|---|
+| never provisioned (no fibre, O1, or before the OLT's first bridge rule) | the boot sweep (the `vlan` verb of the SDK-init replay, rows 1 to 4095) | 0xf0: no member, all four ports untagged | untagged |
+| provisioned (any cmd 51 since the boot) | the second pass of cmd 51, rows 2 to 4094 | 0, or the members of a pass-any-VID service, none untagged | tagged |
+
+`VLAN_SETUP`, `VLAN_INGRESS_CHECK` and the PVIDs end the same in both (the
+module-load replay and cmd 51 both leave `VLAN_SETUP` at 0x18), so the
+untag set is the one difference that bears on a frame of the VID. That
+matches what the stick did (ISP2, 2026-12-13, below): provisioned, the
+frames it sent on `mgmt` left the host port tagged; with the laser off and
+nothing ever provisioned, the same frames left untagged, and so did the
+replies of a reporter's stick without fibre, whose router saw them arrive
+in its PVID VLAN.
+
+So the driver holds the row (`odi_sw_vlan_mgmt_row()`, `odi_switch_cf.c`,
+which owns every VLAN table write). While the management VLAN is on, every
+write of its row goes in with bit 4 clear, whoever makes it: the boot sweep,
+both passes of cmd 51 (the first pass writes 0xf0 to every row, so without
+this a provisioning would leave the host port untagged for the length of
+the sweep), a service leaving, a pass-any-VID service coming or going. The
+word the writer meant is kept, and goes back when the VLAN goes off or
+moves, so the row is then exactly what the boot or the provisioning left:
+0xf0 on a stick never provisioned, the cmd 51 word on one that is. Only bit
+4 is changed; the members and the other ports stay as written. Taking a VID
+reads its row through the table engine first, and writes it only when bit 4
+is set. The row goes in before the rules and goes back after them, so the
+first frame the trap hands the CPU is already answered tagged. A row that
+cannot be read or written keeps the rules out, as an ACL write that fails
+does.
 
 **Entry 7 is not measured.** Whether an ACL rule on the PON ingress matches
 at all is open here (the probe run in [ACL probes](#acl-probes) saw two PON
@@ -2524,7 +2565,8 @@ reason 134 (128 plus the entry), its tag still in the frame, so it reaches
 `mgmt` is tagged by the kernel in the frame and leaves through `eth0.2`'s
 transmit, port mask 0x1 and no VLAN operation in the descriptor ([Frames the
 stick sends](#frames-the-stick-sends)): no change to the NIC driver either
-way. The igmpd hook (`odi_omci.c`) leaves a frame of the management VLAN to
+way. Whether the tag is still on it when it leaves the host port is the VLAN
+row ([The VLAN row](#the-vlan-row)). The igmpd hook (`odi_omci.c`) leaves a frame of the management VLAN to
 the net device: igmpd would otherwise take a report the router sends on it
 and send it on toward the fibre. The web UI, ssh and the exporter listen on
 every address, so they answer on the VLAN address with no change.
@@ -2546,7 +2588,9 @@ of its host port with `192.168.40.1/30`, the stick `192.168.40.2/30`, VID
   the TCI: the tag stays in the frame.
 - The stick reached the router on the VLAN: 20 of 20 pings, neighbour
   REACHABLE, with VLAN row 4000 at 0 and every egress tag mode 0 as the
-  provisioning leaves them. No VLAN row is needed, and none is written.
+  provisioning leaves them. That holds only on a provisioned stick: the row
+  was 0 because cmd 51 had rewritten it, and on a stick the OLT never
+  provisioned it is the boot sweep's 0xf0 (below).
 - Port 2 sent out 6 broadcast and multicast frames in the first window and
   9 in the second: on this line the frames of VID 4000 did not go up
   without the trap either, so that the trap keeps them off the PON is not
@@ -2565,6 +2609,20 @@ of 10, the web UI, the exporter and ssh answered; `rx_pon_dropped` stayed 0
 and the ONU in O5. That trial found the template write too wide: template 0
 word 0 read 0x0100c101 before and 0x00000009 with the VLAN on, and stayed
 so after it went off. It now writes slot 0 alone and puts its code back.
+
+ISP2, 2026-12-13, the image with the rules and without the VLAN row hold,
+`MGMT_VLAN` 2222 and 4000, the stick pinging an address nobody holds on
+`mgmt`, a capture with link headers on the far side of the host port:
+provisioned (O5), its ARP requests left tagged (802.1Q, the VID, priority
+0); booted with `/etc/config/optics.off` (laser off, O1, nothing ever
+provisioned), the same requests left untagged. A reporter without fibre saw
+the same from the router side: the tagged frames reached `mgmt`, and the
+replies arrived untagged in the PVID VLAN of his switch. That the row is
+what differs is read from the code (the table above), and the hold is
+host-tested; neither is measured on a stick yet:
+`tools/mgmt-vlan/egress-probe.sh` reads the row and the registers around it
+in both states and, on an image without the hold, clears the one bit by hand
+while the far side captures.
 
 ### A VLAN the OLT uses
 
@@ -2607,6 +2665,14 @@ VID asked for and the rules in one place under one lock, so the change is one
 step that cannot leave the rules half in; omcid does not run programs, and a
 script it signalled would be one more polling or signalling mechanism. `network.sh vlan-status` says on, off or suspended.
 
+The VLAN row follows the rules: while the VID is held out, the driver does
+not hold its row, and the row is the service's, exactly as cmd 51 computed
+it. Between the cmd 51 that brings the service in and the list omcid writes
+at the end of the same rebuild, the row of the VID is written with the host
+port out of its untag set, the same window in which the rules still trap
+the service's frames from the host; the list then gives the row its cmd 51
+word back.
+
 ### Checking it on a stick
 
 - `cat /sys/module/odi_switch/parameters/mgmt_vlan`: the VID, 0 when off;
@@ -2616,14 +2682,24 @@ script it signalled would be one more polling or signalling mechanism. `network.
   in words.
 - `ip -d link show mgmt` and `ip -4 addr show dev mgmt`: the device, its
   VID and address.
+- The VLAN row of the VID: `sh egress-probe.sh check`
+  (`tools/mgmt-vlan/egress-probe.sh`) prints it with the registers around
+  it, changing nothing; bit 4 (0x10) clear while the VLAN is on. A capture
+  with link headers on the router side shows the frames of the stick
+  tagged.
 - From the router, on the VLAN: ping, ssh and the web UI answer; from the
   untagged side as before.
 - `/proc/odi_nic`: `rx_pon_dropped` 0 as always.
 
 `test/odi_switch_mgmt_test.c` checks each rule by what it matches (the
 management VID from each port, other VIDs, untagged, the CPU), its action
-by bit, the order of the writes, a change of VID, the refusals, every
-failed write and the frame test of the hook; `test/network_vlan_test.sh`
+by bit, the order of the writes (the VLAN row before the rules, back after
+them), a change of VID, the refusals, every failed write and the frame test
+of the hook; `test/odi_switch_mgmt_row_test.c` the VLAN row against the boot
+sweep, cmd 51 before and after the VLAN, a MIB reset, a pass-any-VID service
+and a service taking the VID, with a model of the table engine (the row
+never untags the host port while the VLAN is on, not even inside one cmd 51,
+and gets its own word back after); `test/network_vlan_test.sh`
 the keys, the order of the switch rule and the device, and every refusal.
 `tools/mgmt-vlan/vlan-probe.sh` stays: it measures the same on any image,
 and `test/vlan_probe_test.sh` runs it against a stub switch.

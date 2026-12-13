@@ -24,6 +24,25 @@
 #define ODI_SW_VLAN_MEMBERS_IDX1_1ST	0x0003f8ffU	/* row 1, first write */
 #define ODI_SW_VLAN_MEMBERS_IDX1_2ND	0x0003f800U	/* row 1, second write */
 
+/* The management VLAN row (odi_sw_vlan_mgmt_row(), odi_switch_dal.h): the VID
+ * held, 0 for none, and the word its row would hold without the hold. */
+static uint32_t vlan_mgmt_vid;
+static uint32_t vlan_mgmt_word;
+
+/* The host port bit of the untag set. */
+#define ODI_SW_VLAN_UNTAG_HOST		ODI_SW_VLAN_ROW(0, 1U << ODI_SW_HOST_PORT)
+
+/* Every VLAN row write of this file: the row of the management VLAN goes in
+ * with the host port out of its untag set, the word meant kept for later. */
+static int vlan_row_write(uint32_t idx, uint32_t v)
+{
+	if (vlan_mgmt_vid && idx == vlan_mgmt_vid) {
+		vlan_mgmt_word = v;
+		v &= ~ODI_SW_VLAN_UNTAG_HOST;
+	}
+	return odi_switch_table_write(ODI_SW_TBL_VLAN_MEMBERS, idx, &v, 1);
+}
+
 /* One pass of the reserved-multicast (LINK_MCAST) block, written twice per
  * cmd 51, as captured, repeats included.
  */
@@ -165,8 +184,7 @@ void odi_sw_cf_add(const struct odi_sw_cf_entry *cf, unsigned int n_cf,
 		odi_switch_vlan_egress_tag_group_write(0xf, tag);
 	}
 
-	v = ODI_SW_VLAN_MEMBERS_IDX1_1ST;
-	(void)odi_switch_table_write(ODI_SW_TBL_VLAN_MEMBERS, 1, &v, 1);
+	(void)vlan_row_write(1, ODI_SW_VLAN_MEMBERS_IDX1_1ST);
 
 	/* PORT_VLAN_INDEX(n) is a word holding the PVID of ports 2n and 2n+1:
 	 * (0) is ports 0-1, (1) is ports 2-3, and each write below replaces
@@ -231,16 +249,14 @@ void odi_sw_cf_add(const struct odi_sw_cf_entry *cf, unsigned int n_cf,
 		      ODI_SW_VLAN_SETUP_VID0_MODE_SET(
 		      ODI_SW_VLAN_SETUP_VID4095_MODE_SET(0, 1), 1));
 
-	v = ODI_SW_VLAN_MEMBERS_IDX0_2ND;
-	(void)odi_switch_table_write(ODI_SW_TBL_VLAN_MEMBERS, 0, &v, 1);
+	(void)vlan_row_write(0, ODI_SW_VLAN_MEMBERS_IDX0_2ND);
 
 	odi_reg_write(ODI_SW_PORT_VLAN_INDEX(0), 0x1000U);
 	odi_reg_write(ODI_SW_PORT_VLAN_INDEX(0), 0x0U);
 	odi_reg_write(ODI_SW_PORT_VLAN_INDEX(1), 0x1000U);
 	odi_reg_write(ODI_SW_PORT_VLAN_INDEX(1), 0x0U);
 
-	v = ODI_SW_VLAN_MEMBERS_IDX1_2ND;
-	(void)odi_switch_table_write(ODI_SW_TBL_VLAN_MEMBERS, 1, &v, 1);
+	(void)vlan_row_write(1, ODI_SW_VLAN_MEMBERS_IDX1_2ND);
 
 	/* Second VLAN pass, rows 2..4094: vlan_default (0 in every capture)
 	 * except the service rows the caller lists. Row 4095 keeps the
@@ -254,7 +270,7 @@ void odi_sw_cf_add(const struct odi_sw_cf_entry *cf, unsigned int n_cf,
 				break;
 			}
 		}
-		(void)odi_switch_table_write(ODI_SW_TBL_VLAN_MEMBERS, idx, &v, 1);
+		(void)vlan_row_write(idx, v);
 	}
 }
 
@@ -275,7 +291,43 @@ void odi_sw_cf_act_write(uint32_t idx, int is_us, const uint32_t act[3])
 
 void odi_sw_vlan_row_set(uint32_t vid, uint32_t val)
 {
-	(void)odi_switch_table_write(ODI_SW_TBL_VLAN_MEMBERS, vid, &val, 1);
+	(void)vlan_row_write(vid, val);
+}
+
+/* odi_switch_dal.h has the contract. The row of a VID let go gets the word
+ * its last writer meant, whatever that was: the sweep sentinel on a stick
+ * the OLT never provisioned, the row cmd 51 computed on one it did. */
+int odi_sw_vlan_mgmt_row(uint32_t vid)
+{
+	uint32_t old = vlan_mgmt_vid, v;
+	int rc = 0, rc2;
+
+	if (vid == old)
+		return 0;
+	if (old) {
+		vlan_mgmt_vid = 0;
+		rc = vlan_row_write(old, vlan_mgmt_word);
+	}
+	if (!vid)
+		return rc;
+	rc2 = odi_switch_table_read(ODI_SW_TBL_VLAN_MEMBERS, vid, &v, 1);
+	if (rc2)
+		return rc2;
+	vlan_mgmt_vid = vid;
+	vlan_mgmt_word = v;
+	if (v & ODI_SW_VLAN_UNTAG_HOST)
+		rc2 = vlan_row_write(vid, v);
+	return rc2 ? rc2 : rc;
+}
+
+uint32_t odi_sw_vlan_mgmt_vid(void)
+{
+	return vlan_mgmt_vid;
+}
+
+uint32_t odi_sw_vlan_mgmt_word(void)
+{
+	return vlan_mgmt_word;
 }
 
 /* ---- the table fills of the register replays ------------------------------
@@ -293,7 +345,7 @@ void odi_sw_vlan_members_fill(uint32_t first, uint32_t count)
 	if (first >= ODI_SW_VLAN_ID_COUNT || count > ODI_SW_VLAN_ID_COUNT - first)
 		return;
 	for (idx = first; idx < first + count; idx++)
-		(void)odi_switch_table_write(ODI_SW_TBL_VLAN_MEMBERS, idx, &v, 1);
+		(void)vlan_row_write(idx, v);
 }
 
 /* Rule and mask of each row cleared, the A tables below pattern1 and the
