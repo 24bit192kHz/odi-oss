@@ -400,12 +400,20 @@ printf 'OMCI_MCAST_VID=2104\n' > "$ODI"
 $Q cli/build/omcli --inject-file /tmp/rl-mcv-session.txt > /tmp/rl-inject.txt 2>&1
 settled "$log"
 check "MCAST_VID set, no reload: a rebuild by the OLT builds no rule" "0" "$(mcv_n)"
+got=$($Q cli/build/omcli vlan 2>&1)
+check "MCAST_VID set, no reload: omcli vlan shows the stored VID" \
+	"mcast vid   2104 (OMCI_MCAST_VID: an unbridged multicast GEM, that VID only)" \
+	"$(printf '%s\n' "$got" | grep '^mcast vid')"
+check "MCAST_VID set, no reload: omcli vlan names the key not applied" \
+	"not applied OMCI_MCAST_VID (apply.sh omci)" "$(printf '%s\n' "$got" | grep '^not applied')"
 old_id=$(st id)
 kill -HUP "$pid"
 wait_done "$old_id" 15 || bad "MCAST_VID set: the reload did not finish"
 check_grep "MCAST_VID set: the reload sees it and rebuilds in place" \
 	"event=reload changed=vlan action=rebuild keys=OMCI_MCAST_VID\$" "$log"
 check "MCAST_VID set: the reload builds the rule" "1" "$(mcv_n)"
+check "MCAST_VID set: omcli vlan has nothing left to apply" "" \
+	"$($Q cli/build/omcli vlan 2>&1 | grep '^not applied')"
 printf 'OMCI_MCAST_VID=\n' > "$ODI"
 old_id=$(st id)
 done_n=$(grep -c 'event=reload_done' "$log")
@@ -429,6 +437,24 @@ check "MCAST_VID empty to invalid: the reload sees it" \
 check "MCAST_VID invalid: said once that it is ignored" "1" \
 	"$(grep -c 'OMCI_MCAST_VID is not a VID 2 to 4094, ignored' "$log" | tr -d ' ')"
 check "MCAST_VID invalid: no rule" "1" "$(mcv_n)"
+check "MCAST_VID invalid: omcli vlan says it is ignored" \
+	"mcast vid   OMCI_MCAST_VID is not a VID 2 to 4094, ignored" \
+	"$($Q cli/build/omcli vlan 2>&1 | grep '^mcast vid')"
+# The bounds as omcli vlan reads the stored key, with no reload: 2 and 4094 are
+# VIDs, 1 and 4095 are not.
+for v in 2 4094; do
+	printf 'OMCI_MCAST_VID=%s\n' "$v" > "$ODI"
+	check "OMCI_MCAST_VID=$v: omcli vlan takes it" \
+		"mcast vid   $v (OMCI_MCAST_VID: an unbridged multicast GEM, that VID only)" \
+		"$($Q cli/build/omcli vlan 2>&1 | grep '^mcast vid')"
+done
+for v in 1 4095; do
+	printf 'OMCI_MCAST_VID=%s\n' "$v" > "$ODI"
+	check "OMCI_MCAST_VID=$v: omcli vlan says it is ignored" \
+		"mcast vid   OMCI_MCAST_VID is not a VID 2 to 4094, ignored" \
+		"$($Q cli/build/omcli vlan 2>&1 | grep '^mcast vid')"
+done
+printf 'OMCI_MCAST_VID=abc\n' > "$ODI"
 stop_omcid
 rm -f "$ODI"
 
