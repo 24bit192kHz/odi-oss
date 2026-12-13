@@ -205,6 +205,10 @@ listed here.
   52 is carried out), and did not say why a `rate_limiter` line can still
   appear (commands 59 and 60 limit the UNI port only; a request for another
   port, or for a slot or class the switch has none of, is still refused).
+- Comments: `image/gen-root-account.sh` said `/etc/init.d/services` reads
+  `/etc/odi-keys-only` (`svc-dropbear.sh` does), and the serial-number comment
+  of `mibstore.c` said rcS starts omcid at the `omcimods` step (init starts it
+  as a respawn entry, beside `rcS.pon`).
 - Comments: the `test-rcs` comment of the Makefile said three flag sets;
   `test/fixtures` has four rcS traces, as HACKING.md and AGENTS.md now say.
 - Comments: the `rcS` comment on bounded calls, rewritten by the second pass,

@@ -13,7 +13,7 @@
 #
 # Usage: gen-root-account.sh <STAGE> <OUT> <VERSION> <MODE> [PW] [HASH]
 #   MODE=locked     no password at all. Ships /etc/odi-keys-only, which
-#                    /etc/init.d/services reads to start dropbear with -s
+#                    /etc/scripts/svc-dropbear.sh reads to start dropbear with -s
 #                    (refuse password logins outright). First access is the
 #                    web UI (confd), built-in admin/admin until a password
 #                    is set, which can add an SSH key for root. See
