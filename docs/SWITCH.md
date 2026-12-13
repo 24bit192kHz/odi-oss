@@ -2445,7 +2445,8 @@ away from the services, the last one independent of the other two:
   at the end of every rebuild of the bridge connections (a list with ranges,
   `2,100-110`; empty for none): the filters, the tags the rules add or
   rewrite to, the tag a rule leaves on the PON side, and the VLANs of the
-  multicast profile. `[hw] service VIDs: ...` in its log says what it wrote.
+  multicast profile, both the one a multicast rule matches and the one a
+  replace rule writes. `[hw] service VIDs: ...` in its log says what it wrote.
 - `network.sh` (and so `apply.sh mgmt-vlan`) and the web UI refuse a
   `MGMT_VLAN` in that list ("VLAN 2 is used by the OLT for a service").
   The list is only what omcid last said: empty at boot, before omcid has

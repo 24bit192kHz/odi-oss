@@ -2235,9 +2235,14 @@ static void svc_vids_publish(void)
 
 	for (unsigned i = 0; i < sizeof svc; i++)
 		svc[i] = uc_vids[i];
-	for (int k = 0; k < mcv.nrule; k++)
+	/* A multicast rule names the VLAN it matches and, for a replace or an
+	 * add, the one it writes: the stream reaches the host port on that one,
+	 * so mcv_mark() counts both, as for the unicast rules. */
+	for (int k = 0; k < mcv.nrule; k++) {
 		if (mcv.rule[k].vid >= 1 && mcv.rule[k].vid <= 4094)
 			svc[mcv.rule[k].vid >> 3] |= (uint8_t)(1u << (mcv.rule[k].vid & 7));
+		mcv_mark(svc, &mcv.rule[k].vr);
+	}
 	for (int k = 0; k < mcv.nskip; k++)
 		if (mcv.skip[k].vid >= 1 && mcv.skip[k].vid <= 4094)
 			svc[mcv.skip[k].vid >> 3] |= (uint8_t)(1u << (mcv.skip[k].vid & 7));

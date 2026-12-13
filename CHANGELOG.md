@@ -5,6 +5,12 @@ listed here.
 
 ## Unreleased
 
+- The VIDs omcid publishes in `odi_switch.service_vids` now include the VLAN a
+  multicast replace rule writes, not only the one it matches. A profile that
+  rewrites VLAN 4000 to 100 puts the stream on the host port on 100, but only
+  4000 was listed, so `MGMT_VLAN=100` was accepted and its rules would have
+  trapped that stream. The multicast rules now go through `mcv_mark()` like the
+  unicast ones. Test: `vlan-test.sh` (omcid). Refs #457.
 - `network.sh` no longer turns off a management VLAN the switch driver has
   suspended. Any later `network.sh addr` or `vlan` (so `apply.sh network`, the
   management address trial and its revert) saw the held VID in

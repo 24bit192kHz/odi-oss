@@ -1750,5 +1750,16 @@ echo 0 > /tmp/mgmt-cli/mgmt_vlan_clash
 check "omcli vlan: nothing about it when no service holds it" "$($Q cli/build/omcli vlan 2>&1 | grep -c '^mgmt vlan')" "0"
 omcid_stop "$pid"
 
+# f. A multicast replace rule: the profile rewrites VLAN 4000 to 100 (ISP2,
+#    type 3, TCI VID 100). The stream reaches the host port on 100, so 100 is
+#    a VLAN of the OLT as much as 4000 is, and MGMT_VLAN 100 is suspended.
+tci_store isp2 1
+tci_session isp2 8005 03a064 4000 > /tmp/s-guard-rep.txt
+guard rep 100 /tmp/s-guard-rep.txt
+check "multicast replace 4000 -> 100: both VIDs are in the list" \
+	"$(listed /tmp/omcid-guard-rep.log 1 | tr ',' '\n' | grep -c '^100$\|^4000$')" "2"
+check "MGMT_VLAN 100 on the VID the replace rule writes: suspended" \
+	"$(grep -c '^event=mgmt_vlan vid=100 action=suspended ' /tmp/omcid-guard-rep.log)" "1"
+
 if [ "$fail" -eq 0 ]; then echo "all ok"; else echo "FAILED ($fail)"; fi
 suite_exit
