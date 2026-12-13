@@ -27,7 +27,7 @@ listed here.
   exist, called `VLAN_MANU_MODE` 0 transparent whatever `VLAN_CFG_TYPE`
   says (with a type other than 1 the OLT's class 171 rule applies; so in
   `docs/COMPARISON.md`), and said metricsd bounds every child's whole run,
-  which the pinned v1.12.0 does for one of them only. `docs/TOOLS.md` gave
+  which metricsd v1.12.0 (the pin until this release) does for one of them only. `docs/TOOLS.md` gave
   a short list of what a metricsd scrape reads and runs.
 - Docs: `src/diag/README.md` listed nine of the eleven commands the exporter
   sends (`pon get transceiver limits` and `monitoring-type` too; they are
@@ -135,7 +135,7 @@ listed here.
 - Docs: `docs/SETTINGS.md`, `docs/COMPARISON.md` and `docs/QUALIFICATION.md`
   said the pinned confd (named as v1.19.0) does not read `login=` or
   `exit_at=`, so the web UI opened `admin` / `admin` on every safe-mode boot
-  and showed no countdown. The image pins confd v1.22.0, and confd reads both
+  and showed no countdown. The image pins confd v1.23.0 (v1.22.0 until this release), and confd reads both
   since v1.20.0: the saved login holds on a safe mode the stick entered by
   itself, and the banner says when the boot reboots and offers Acknowledge
   with no record too. What an older confd does is still said.
