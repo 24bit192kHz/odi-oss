@@ -337,7 +337,7 @@ none)
 	;;
 locked)
 	"$ROOT/image/gen-root-account.sh" "$STAGE" "$OUT" "$VERSION" locked
-	echo "  root password LOCKED (ROOT_PW=locked) -- keys only, see docs/FLASHING.md"
+	echo "  root password LOCKED (ROOT_PW=locked) -- keys only, see docs/ACCESS.md"
 	;;
 *)
 	gen=

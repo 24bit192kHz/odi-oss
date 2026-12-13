@@ -644,6 +644,15 @@ void ev_vlan_fwdop_override(uint16_t inst, uint8_t code, uint8_t used);
 /* An OLT lock or unlock of an Ethernet UNI, or a lock a MIB reset or start
  * undid (apply_uni.c): event=uni_lock, once per change of a port's state. */
 void ev_uni_lock(uint16_t inst, int port, const char *action);
+/* The management VLAN kept out because the OLT uses its VID for a service,
+ * and back (apply_bridge.c): event=mgmt_vlan, once per change. `vid` is the
+ * VID asked for; "resumed" says nothing unless it is the one suspended. */
+void ev_mgmt_vlan(unsigned vid, const char *action);
+/* The directory of the odi_switch parameters omcid writes service_vids to and
+ * reads mgmt_vlan from (-M, test only). */
+extern const char *mgmt_param_dir;
+/* The VID of the management VLAN a service of the OLT holds out, 0 for none. */
+unsigned mgmt_vlan_clash(void);
 void ev_tick(void);
 
 /* ------------------------------------------- alarms and AVCs (alarm.c)

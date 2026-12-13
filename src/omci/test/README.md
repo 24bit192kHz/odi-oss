@@ -1,7 +1,8 @@
-# Fixture config stores
+# Fixture config stores, and C unit tests
 
-Two pairs of `lastgood.xml` / `lastgood_hs.xml`, in xmlconfig's format, for the
-`ident` tests in `qemu-test.sh`.
+Pairs of `lastgood.xml` / `lastgood_hs.xml`, in xmlconfig's format, for the
+`ident` tests in `qemu-test.sh` and other suites, and the C unit tests of
+omcid modules (`*_test.c`, run by `make test-omci-respond`).
 
 **Every value here is invented.** Real serials, PLOAM passwords and LOIDs are
 kept in a separate private repository, not in this one, which is public.

@@ -100,11 +100,11 @@ implement, adding a `build.sh` there is a small, self-contained change.
 
 ## Verifying a build
 
-    make test          # lint + test-host + test-diag + test-omci, run side by side: about a minute on a native x86_64 host, longer under emulation
+    make test          # lint + test-host + test-diag + test-omci-respond + test-igmp + test-omci, run side by side: about a minute on a native x86_64 host, longer under emulation
     make lint           # shellcheck every script, plus a couple of repo-specific checks
     make test-host      # host-side unit tests for driver logic that has no kernel dependency
     make test-diag      # diag parser and conversions, and the exporter contract under qemu
-    make test-omci      # omcid under qemu-user, about 130 checks, no stick needed; the suites run side by side
+    make test-omci      # omcid under qemu-user, over 1,000 checks in 20 suites, no stick needed; the suites run side by side
     make test-rcs       # the rcS action trace against its goldens; needs out/busybox, not in `make test`
     make test-qemu      # boots the real rootfs under qemu-system-mips; needs the built pieces, not in `make test`
 
@@ -161,9 +161,10 @@ default for a source build.
 
 `ROOT_PW=locked` ships root with **no password at all** instead: the
 account's password field is `!`, a hash no `crypt()` ever produces, and the
-image also carries `/etc/odi-keys-only`, which `/etc/init.d/services` reads
-to start dropbear with `-s` (refuse password logins outright), so ssh does
-not even offer a password prompt. This is what the published releases build
+image also carries `/etc/odi-keys-only`, which `/etc/scripts/svc-dropbear.sh`
+reads to start dropbear with `-s` (refuse password logins outright), so ssh
+does not even offer a password prompt (except on a safe-mode boot a power
+cycle led into, `docs/SETTINGS.md`). This is what the published releases build
 with — a per-build password baked into a squashfs anyone can unpack is not
 a secret. First access to a `ROOT_PW=locked` image is through the web UI
 (`confd`, port 80 — the built-in `admin`/`admin` until a password is set).

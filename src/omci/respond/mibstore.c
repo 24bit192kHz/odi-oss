@@ -77,9 +77,10 @@ static int serial_src;
 
 /* The serial number, and why it is not simply read once at startup.
  *
- * rcS starts omcid at the "omcimods" pon step and programs the serial at the
- * "gponsn" step right after it, so the one read omcid used to make at startup
- * raced the step that sets it and, when it lost, answered 00000000 for the rest
+ * init starts omcid (the respawn entry svc-omcid.sh) while rcS.pon, at the same
+ * time, programs the serial at its "gponsn" step, so the one read omcid used
+ * to make at startup raced the step that sets it and, when it lost, answered
+ * 00000000 for the rest
  * of the run: ONU-G serial, `omcicli get sn`, `omcli state`, every MIB dump.
  *
  * So this is asked again until the kernel has a real one, from the places that

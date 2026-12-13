@@ -342,14 +342,14 @@ and GPON hardware are driven.
 | file | what it drives |
 |---|---|
 | `odi_nic.c` | the CPU-port Ethernet DMA engine (rings, NAPI, TX/RX) |
-| `odi_switch.c`, `odi_switch_{tbl,dal,cmd}.c` | the switch fabric: MMIO map, indirect table access, the OMCI command dispatch `omcid` drives it through |
+| `odi_switch.c`, `odi_switch_{tbl,cmd}.c`, `odi_switch_dal.h` | the switch fabric: MMIO map, indirect table access, the OMCI command dispatch `omcid` drives it through |
 | `odi_switch_l2.c` | the L2 lookup table: row readback and the valid-row walk (the MAC table), L2 multicast add/delete (igmpd), static unicast rows (the stick's MACs) |
 | `odi_switch_mcast.c` | IGMP snooping's half of the switch: the ACL rule that copies the host port's IGMP to the CPU, the drop of unregistered IPv4 multicast from the PON, and the lease that takes both back (`docs/SWITCH.md`, "Multicast") |
 | `odi_switch_pin.c` | the stick's MACs pinned to the CPU port as static L2 rows, kept in step by a netdevice notifier (`docs/SWITCH.md`, "The stick's MAC") |
 | `odi_gpon*.c` | the GPON MAC block: the O1–O7 activation state machine and PLOAM codec (ITU-T G.984.3), register leaves, the interrupt handler, the switch interrupt line, whose one consumer it is, and the link counters (`odi_gpon_ctr.c`, below) |
 | `odi_omci.c` | the netlink transport that carries OMCI frames between the kernel and `omcid`, and the copies of the host's IGMP to `igmpd` (redirect type 4, `odi_igmp_rx.h`) |
 | `odi_board.c`, `odi_board_data.c` | board-init: LED and I2C core bring-up, an ordered 88-write replay built into the kernel (it runs before any filesystem), and the `laser` verb: the laser is switched on only when the laser driver id is the GN25L95 (0x6a), or after `laser unverified` (see `docs/BOOT.md`) |
-| `odi_init.c`, `odi_switch_sdkinit.c`, `odi_gpon_init.c` | `/proc/odi_init`, the SDK-init and PON verbs rcS writes, and the register replays behind them |
+| `odi_init.c`, `odi_switch_sdkinit.c`, `odi_gpon_init.c` | `/proc/odi_init`, the SDK-init verbs rcS writes and the PON verbs rcS.pon writes, and the register replays behind them |
 | `odi_replay.c` | the one replay loop every captured write sequence goes through (`docs/SWITCH.md`, "Register replays") |
 | `odi_soc.c` | the SoC system-controller window: one `ioremap()`, named offsets, the one allowlist every driver access there goes through (the replays, the watchdog, the optics) |
 | `odi_replay_blob.c`, `odi_replay_fw.c` | the replay tables as firmware files: parser and loader (below) |
@@ -824,10 +824,12 @@ it arms the watchdog itself at init, on every boot, at the same operating
 point U-Boot's own `en_wdt` sets, and — critically — it also tracks a
 **userland confirmation** deadline, not just "the kernel is alive." Unless
 something writes `1` to `/proc/odi_wdt/userland_ok` within 120 s of
-uptime, the kernel forces the reset itself. rcS writes it once its own
-steps have run (the network is not a condition; with the development
-flag `/etc/config/confirm-arp` it waits for an ARP reply from the address
-the file holds instead), so a kernel that boots fine but
+uptime, the kernel forces the reset itself. `rcS.pon` writes it once the
+required mounts, the config partition, a configured management address and
+the switch init are in place (`docs/BOOT.md`, stage 11; that anything
+answers on the network is not a condition, but with the development flag
+`/etc/config/confirm-arp` it also waits for an ARP reply from the address
+the file holds), so a kernel that boots fine but
 whose init scripts hang still gets reset. Before that
 forced reset, the watchdog calls `wdt_pre_reset_hook`, which `odi_nic.c`
 sets to its own quiesce function, so the NIC's DMA engine is stopped the

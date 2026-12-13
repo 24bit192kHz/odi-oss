@@ -35,9 +35,10 @@ There is a payload size cap of 1600 bytes; the kernel drops anything
 longer.
 
 This describes the stock firmware. On this repository's kernel the
-redirect transport (`odi_omci.c`) delivers only OMCI frames (RX reason 246,
-redirect type 1); nothing delivers IGMP on uid 4, and `igmpd` is shipped
-but not started, so IGMP snooping is off on this image.
+redirect transport (`odi_omci.c`) delivers the OMCI frames (RX reason 246)
+and, on the same RX hook table, the host's IGMP and MLD to `igmpd`
+(redirect type 4). `igmpd` is opt-in: it runs only with `IGMP_SNOOPING=1`
+(`docs/SETTINGS.md`), so IGMP snooping is off by default.
 
 ## Why it matters
 

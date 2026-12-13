@@ -29,5 +29,5 @@ own `README.md` has the engineering detail.
 Adding or removing a file here changes the patch stamp, so the next build
 re-extracts the tree; an edit to an existing file rebuilds incrementally.
 
-All of it is our own code, GPL-2.0, an independent implementation for this
+All of it is our own code, GPL-2.0-or-later, an independent implementation for this
 board — see `docs/LICENSING.md`.

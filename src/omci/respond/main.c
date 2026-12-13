@@ -77,7 +77,7 @@ static void catch_signals(int fd, uint32_t tid)
 static void usage(void)
 {
 	out("usage: omcid [-a] [-r] [-d] [-f] [-w units] [-c caps-hex] [-s state]\n"
-	    "             [-g file] [-m file] [-n file] [-p file] [-t file] [-u file] [-i file] [-j seconds] [-k pid] [-h]\n"
+	    "             [-g file] [-l file] [-m file] [-n file] [-p file] [-t file] [-u file] [-i file] [-j seconds] [-k pid] [-h]\n"
 	    "\n"
 	    "The OMCI responder: registers for redirect type 1 and answers the\n"
 	    "OLT, and serves the omcli and omcicli queues.\n"
@@ -94,6 +94,8 @@ static void usage(void)
 	    "              instead of /proc/odi_gpon/status (test only)\n"
 	    "  -l file     read the UNI link bit from this file instead of\n"
 	    "              the odi_switch host_link parameter (test only)\n"
+	    "  -M dir      the odi_switch parameter directory: service_vids is\n"
+	    "              written and mgmt_vlan read there (test only)\n"
 	    "  -m file     read the bridge MAC address of class 46 from this\n"
 	    "              file instead of the sysfs one of eth0 (test only)\n"
 	    "  -n file     read the FEC counters from this file instead of\n"
@@ -210,6 +212,11 @@ int main(int argc, char **argv)
 		else if (str_eq(argv[i], "-l") && i + 1 < argc) {
 			uni_link_path = argv[++i];
 		}
+		/* -M dir: where the odi_switch parameters service_vids and
+		 * mgmt_vlan are, for the same reason. */
+		else if (str_eq(argv[i], "-M") && i + 1 < argc) {
+			mgmt_param_dir = argv[++i];
+		}
 		/* -m file: the stick MAC address, "aa:bb:cc:dd:ee:ff", for class
 		 * 46 instead of /sys/class/net/eth0/address; under qemu the
 		 * sysfs file would be the test host's. */
@@ -311,7 +318,8 @@ int main(int argc, char **argv)
 	cfg_load_report();
 	out_fmt("store: loid %s, manual vlan %s, identity report %s\n",
 		ident.loid[0] ? "set" : "none",
-		vlanCfg.manual ? "on" : "off (transparent)",
+		vlanCfg.manual ? "on" :
+		cfg_olt_tagging() ? "off (OLT rules)" : "off (transparent)",
 		report.on ? "on" : "off");
 	cfg_load_unknown_me();
 	out_fmt("unknown entities: %s\n", unknown_me_ok

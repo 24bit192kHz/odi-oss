@@ -28,6 +28,9 @@
 #     network.sh vlan       re-apply only the management VLAN (MGMT_VLAN,
 #                           MGMT_VLAN_ADDR, below), live; `addr` applies it too
 #     network.sh vlan -n    say what `vlan` would change, change nothing
+#     network.sh vlan-status  say whether the management VLAN is on, off, or
+#                           suspended because the OLT uses its VID for a
+#                           service
 #     network.sh primary    print "ADDR MASK" of the address the primary device
 #                           holds now, for mgmt-addr.sh; exit 1 when it has none
 #     network.sh configured live check: exit 0 only if the address rcS's
@@ -67,9 +70,10 @@ DRY=0
 case "$MODE" in
 boot) ;;
 addr|vlan) [ "${2:-}" = -n ] && DRY=1 ;;
+vlan-status) ;;
 configured) ;;
 primary) ;;
-*)    echo "usage: $0 [addr [-n]|vlan [-n]|configured|primary]" >&2; exit 1 ;;
+*)    echo "usage: $0 [boot|addr [-n]|vlan [-n]|vlan-status|configured|primary]" >&2; exit 1 ;;
 esac
 
 CONF=${CONF:-/var/config/lastgood.xml}
@@ -596,9 +600,24 @@ routes() {
 # goes in before the device comes up and out after it goes. Anything that
 # does not pass turns the VLAN off, with one line saying why. Not applied in
 # a safe-mode boot, like LAN_ROUTES: the rescue address is the way in.
+#
+# The VID is never one the OLT provisions for a service: the rules would trap
+# the service frames of that VID from the host port and drop them from the
+# PON. omcid tells the switch driver the VIDs of the services after every
+# rebuild of the bridge connections (odi_switch.service_vids), and this reads
+# that list: a VID in it is refused here (but not the one the switch already
+# holds, see vlan_parse), and the driver itself keeps the rules out while a
+# service holds the VID (odi_switch.mgmt_vlan_clash), whatever set the VLAN.
+# The list is empty at boot, before omcid has run, and after that it is what
+# omcid wrote last (it stays in the driver when omcid restarts, until the new
+# omcid has rebuilt), so the driver is the guard that does not depend on this
+# check running at the right time.
 VLAN_DEV=${VLAN_DEV:-mgmt}
 VLAN_PARENT=${VLAN_PARENT:-eth0.2}
 VLAN_PARAM=${VLAN_PARAM:-/sys/module/odi_switch/parameters/mgmt_vlan}
+VLAN_SVC=${VLAN_SVC:-/sys/module/odi_switch/parameters/service_vids}
+VLAN_CLASH=${VLAN_CLASH:-/sys/module/odi_switch/parameters/mgmt_vlan_clash}
+VLAN_HELD=
 
 # odi_val KEY: one odi-only key of odi.conf, the first line wins.
 odi_val() { sed -n "s/^$1=//p" "$ODI_CONF" 2>/dev/null | head -n 1 | tr -d ' \t'; }
@@ -628,8 +647,29 @@ nets_overlap() {
 	[ $(( $(ip_int "$1") & _om )) -eq $(( $(ip_int "$3") & _om )) ]
 }
 
+# vlan_service VID: 0 when the OLT provisions VID for a service, as the
+# switch driver last heard ("2,100-110"); 1 when not, and when it has no
+# list (a kernel without it, or nothing said yet).
+vlan_service() {
+	_vs=$(cat "$VLAN_SVC" 2>/dev/null) || return 1
+	_vi=$IFS
+	IFS=,
+	for _vt in $_vs; do
+		case $_vt in
+		*[!0-9-]* | '') continue ;;
+		*-*)	if [ "$1" -ge "${_vt%-*}" ] && [ "$1" -le "${_vt#*-}" ]; then IFS=$_vi; return 0; fi ;;
+		*)	if [ "$1" = "$_vt" ]; then IFS=$_vi; return 0; fi ;;
+		esac
+	done
+	IFS=$_vi
+	return 1
+}
+
 # vlan_parse VID ADDR: sets VLAN_VID, VLAN_IP and VLAN_LEN, or returns 1 with
-# VLAN_WHY.
+# VLAN_WHY. A VID the switch already holds (VLAN_HELD, set by mgmt_vlan from
+# odi_switch.mgmt_vlan) is not refused for being in the service list: the
+# driver suspended it, and turning the parameter off here would drop the VID
+# the driver is keeping for when the OLT lets go of it.
 vlan_parse() {
 	VLAN_WHY=''
 	case $1 in
@@ -638,6 +678,10 @@ vlan_parse() {
 	esac
 	if [ "$1" -lt 2 ] || [ "$1" -gt 4094 ]; then
 		VLAN_WHY="MGMT_VLAN=$1 is not a VLAN id 2 to 4094"
+		return 1
+	fi
+	if [ "$VLAN_HELD" != "$1" ] && vlan_service "$1"; then
+		VLAN_WHY="MGMT_VLAN=$1: VLAN $1 is used by the OLT for a service"
 		return 1
 	fi
 	case $2 in
@@ -699,9 +743,27 @@ vlan_dev_del() {
 	fi
 }
 
+# vlan_status: one line, whether the management VLAN is on, off or suspended.
+vlan_status() {
+	_sk=$(cat "$VLAN_PARAM" 2>/dev/null)
+	_sc=$(cat "$VLAN_CLASH" 2>/dev/null)
+	_sv=$(odi_val MGMT_VLAN)
+	if [ -n "$_sc" ] && [ "$_sc" != 0 ]; then
+		echo "network: management VLAN $_sc suspended: VLAN $_sc is used by the OLT for a service; MGMT_VLAN stays set and the VLAN comes back when the OLT stops using it"
+	elif [ -n "$_sk" ] && [ "$_sk" != 0 ]; then
+		_sd=$(vlan_dev_vid)
+		echo "network: management VLAN $_sk on ($VLAN_DEV ${_sd:-no device} $(vlan_dev_addr))"
+	elif [ -n "$_sv" ] && [ "$_sv" != 0 ]; then
+		echo "network: management VLAN off, though MGMT_VLAN=$_sv is set: see the network lines of the services log"
+	else
+		echo "network: management VLAN off"
+	fi
+}
+
 mgmt_vlan() {
 	_vv=$(odi_val MGMT_VLAN)
 	VLAN_VID=0
+	VLAN_HELD=$(cat "$VLAN_PARAM" 2>/dev/null)
 	if [ -n "$_vv" ] && [ "$_vv" != 0 ]; then
 		if [ -f "$SAFE_FLAG" ]; then
 			echo "network: safe-mode boot, MGMT_VLAN not applied"
@@ -857,6 +919,11 @@ fi
 
 if [ "$MODE" = vlan ]; then
 	mgmt_vlan
+	exit 0
+fi
+
+if [ "$MODE" = vlan-status ]; then
+	vlan_status
 	exit 0
 fi
 

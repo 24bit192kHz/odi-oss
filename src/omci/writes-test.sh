@@ -523,6 +523,19 @@ got=$($Q cli/build/omcli mib reset -f 2>&1); rc=$?
 check "an implemented setter (mib reset -f) is not refused" \
       "$rc:$(printf '%s' "$got" | grep -c 'does not implement')" "0:0"
 
+# `debug detectiotvlan` (id 41) is a read in the stock client table, answered
+# through the temp file; omcid takes the request and writes no file. Run on a
+# clean /tmp, and then with the file an earlier command left behind.
+rm -f /tmp/temp_omcicli*
+got=$($Q cli/build/omcli debug detectiotvlan 2>&1); rc=$?
+want='1:% omcid does not implement `debug detectiotvlan` (command 41); nothing was sent'
+check "omcli debug detectiotvlan, no file around: refused, status 1" "$rc:$got" "$want"
+printf 'STALE LEFT BY ANOTHER COMMAND\n' > /tmp/temp_omcicli_stale
+got=$($Q cli/build/omcli debug detectiotvlan 2>&1); rc=$?
+check "omcli debug detectiotvlan, a stale file around: not printed as its answer" \
+      "$rc:$(printf '%s' "$got" | grep -c STALE)" "1:0"
+rm -f /tmp/temp_omcicli*
+
 omcid_stop "$pid"
 
 # OMCI_UNKNOWN_ME_OK=1 answers a Delete of an unknown class with success, as

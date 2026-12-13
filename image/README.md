@@ -48,8 +48,8 @@ missing package or confd asset set is fatal unless `ALLOW_PARTIAL=1`.
 `build.sh` also writes `/etc/version` (read by confd), `/etc/odi-build` (the
 image, kernel and component versions and md5s, read by the exporter's
 `gpon_image_info`), and `/etc/kernel-config`, the `.config` the kernel was
-built from. `rcS` gates platform init and `omcid` on that file, so a build
-without one fails unless `ALLOW_NO_KCONFIG=1`.
+built from, which records on the device what its kernel was built with; a
+build without one fails unless `ALLOW_NO_KCONFIG=1`.
 
 Every ELF staged is run through `packages/isa-audit.sh` (instructions this
 CPU traps on) and `packages/isa-allowlist.sh` (anything not confirmed to
@@ -95,8 +95,8 @@ On this kernel `/dev` is devtmpfs, mounted before init runs
 needs no root): those nodes are the `/dev` of the squashfs itself, which
 devtmpfs covers before init starts.
 
-Nothing resolves a partition by number — `mount-config.sh` and `fwu.sh` both
-look the name up in `/proc/mtd`. The board has fourteen partitions and the
+Nothing resolves a partition by number — `fwu.sh` looks the name up in
+`/proc/mtd`, and `etc/fstab` mounts `mtd:config` by name. The board has fourteen partitions and the
 numbering is not a promise.
 
 ## The root account
@@ -132,5 +132,6 @@ trial's log.
 config partition survives the flash), makes the new image skip the OMCI
 side at boot: no odi_switch platform init, no module-load replay, no
 `omcid`. Management networking, ssh and the web UI still come up, so a
-trial can be checked before it talks to the OLT. `apply.sh omci` refuses
+trial can be checked before it answers OMCI; the PON steps still run, so
+the ONU still ranges with the OLT (`optics.off` keeps the laser off too). `apply.sh omci` refuses
 while the flag is set.

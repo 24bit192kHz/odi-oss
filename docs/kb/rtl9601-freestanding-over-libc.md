@@ -82,8 +82,9 @@ exercised only by this project.
 
 That argues for better tests of the hand-written formatter, not for 100+ KB
 of libc — the formatter's self-test suite grew directly out of finding this
-bug, and a property-based test over random format/argument pairs is the
-obvious next step, at zero runtime cost.
+bug, and a property-based test over random format/argument pairs
+followed, at zero runtime cost: `src/diag/test/fmt_prop.h`, which
+`make test-diag` runs against the host printf.
 
 Also intentionally absent: a general-purpose allocator, a generic sort
 routine, command-line option parsing, and string-to-number parsing beyond

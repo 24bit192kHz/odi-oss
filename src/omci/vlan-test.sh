@@ -293,6 +293,57 @@ check "omcli vlan: the manual tag is stick tags" "$got" \
 got=$($Q cli/build/omcli vlan /tmp/store-transparent.xml 2>&1 | sed -n '6p')
 check "omcli vlan: mode 0 is transparent" "$got" \
       "handling    transparent: no tag added or removed, the router tags"
+# Every combination of type and mode (odi-oss #526: type 0 with mode 1 used to
+# say "manual tagging on" and "transparent" while the OLT rules were built).
+vstore() { # <name> <type> <mode> [drop-pri]
+	sed -e "s/\"VLAN_CFG_TYPE\" Value=\"1\"/\"VLAN_CFG_TYPE\" Value=\"$2\"/" \
+	    -e "s/\"VLAN_MANU_MODE\" Value=\"1\"/\"VLAN_MANU_MODE\" Value=\"$3\"/" \
+	    "$FIX/omci-store-isp2.xml" > "/tmp/store-vlan-$1.xml"
+	[ -z "${4:-}" ] || sed -i '/VLAN_MANU_TAG_PRI/d' "/tmp/store-vlan-$1.xml"
+}
+OLTH="handling    OLT rules: the tagging the OLT provisions (class 171, or class 78) applies; none provisioned is transparent (omcli services)"
+vstore t0m1 0 1
+check "omcli vlan, type 0 mode 1: the mode is not used" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t0m1.xml 2>&1 | sed -n '1p')" \
+      "vlan mode   1 (not used: VLAN_CFG_TYPE is not 1)"
+check "omcli vlan, type 0 mode 1: no manual tag applied" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t0m1.xml 2>&1 | sed -n '5p' | cut -c1-23)" \
+      "manual tag  not applied"
+check "omcli vlan, type 0 mode 1: the OLT rules are in charge" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t0m1.xml 2>&1 | sed -n '6p')" "$OLTH"
+vstore t0m0 0 0
+check "omcli vlan, type 0 mode 0: the OLT rules are in charge" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t0m0.xml 2>&1 | sed -n '6p')" "$OLTH"
+vstore t2m1 2 1
+check "omcli vlan, type 2 mode 1: the OLT rules are in charge" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t2m1.xml 2>&1 | sed -n '6p')" "$OLTH"
+vstore t2m0 2 0
+check "omcli vlan, type 2 mode 0: the OLT rules are in charge" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t2m0.xml 2>&1 | sed -n '6p')" "$OLTH"
+check "omcli vlan, type 2 mode 0: the mode is not used" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t2m0.xml 2>&1 | sed -n '1p')" \
+      "vlan mode   0 (not used: VLAN_CFG_TYPE is not 1)"
+# A mode other than 0 and 1 is no manual tag: the mode line and the handling
+# line must agree (mode 2 used to read "manual tagging on" beside "transparent").
+vstore t1m2 1 2
+check "omcli vlan, type 1 mode 2: the mode line says off" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t1m2.xml 2>&1 | sed -n '1p')" \
+      "vlan mode   2 (manual tagging off)"
+check "omcli vlan, type 1 mode 2: transparent" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t1m2.xml 2>&1 | sed -n '6p')" \
+      "handling    transparent: no tag added or removed, the router tags"
+vstore t1m1 1 1
+check "omcli vlan, type 1 mode 1: the mode line says on" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t1m1.xml 2>&1 | sed -n '1p')" \
+      "vlan mode   1 (manual tagging on)"
+vstore t1m1np 1 1 drop
+check "omcli vlan, type 1 mode 1 without a pri: transparent, and says what is missing" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t1m1np.xml 2>&1 | sed -n '6p')" \
+      "handling    transparent: mode 1 needs a vid and a pri to tag; no tag added or removed, the OLT rules are not read with type 1"
+vstore t1m0 1 0
+check "omcli vlan, type 1 mode 0: the mode line says off" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t1m0.xml 2>&1 | sed -n '1p')" \
+      "vlan mode   0 (manual tagging off)"
 omcid_stop "$pid"
 
 # ---- the whole table: one rule per entry, whatever the shape ----------------
@@ -1745,6 +1796,108 @@ check "Set of the TCI: the rule follows to VLAN 200" "$(rebuild /tmp/omcid-171-m
 	"47/1002 gem 657 rule manual-add vid 200 pri 0"
 check "Delete of the instance: back to transparent" "$(rebuild /tmp/omcid-171-m78-live.log 0 | sed -n 2p)" \
 	"47/1002 gem 657 rule forward-all vid -1 pri -1"
+
+# 9. The management VLAN against the VLANs of the OLT (MGMT_VLAN, docs/SWITCH.md).
+#    omcid writes the VIDs its rules name to the odi_switch parameter
+#    service_vids after every rebuild, and says once, with an event line, when
+#    the VID asked for in mgmt_vlan is one of them (the driver keeps the rules
+#    out then, host test odi_switch_mgmt_test). The parameters are two files
+#    here (omcid -M), and the run is in apply mode, with the driver calls only
+#    logged (omcid-drvtrace), as drv-test.sh runs it.
+printf 'state 5 (O5)\nonu_id 26\nsn 4f44495400000001\neqd multiframe 0 inframe 0\nploam ds_rx 0 us_tx 0\nalloc_ids 1 348\n' > /tmp/gpon-guard
+
+# guard <name> <want> <phase-file>...: apply mode, the parameter files in
+# /tmp/mgmt-<name> with mgmt_vlan holding <want>; <want> 0 is the key off.
+guard() {
+	name=$1; want=$2; shift 2
+	pdir=/tmp/mgmt-$name
+	rm -rf "$pdir"; mkdir -p "$pdir"
+	echo "$want" > "$pdir/mgmt_vlan"
+	: > "$pdir/service_vids"
+	log=/tmp/omcid-guard-$name.log
+	: > "$log"
+	$Q respond/build/omcid-drvtrace -a -w 6 -c "$CAPS" -g /tmp/gpon-guard -M "$pdir" > "$log" 2>&1 &
+	pid=$!
+	omcid_up "$log"
+	for f in "$@"; do
+		$Q cli/build/omcli --inject-file "$f" > /dev/null 2>&1
+		settled "$log"
+	done
+	omcid_stop "$pid"
+}
+# listed <log> <n>: the VIDs said by the n-th "service VIDs" line.
+listed() { grep '\] service VIDs: ' "$1" | sed -n "${2}p" | sed 's/.*service VIDs: //'; }
+
+# a. The OLT puts VLAN 100 on the stick's service, then 200, then removes it
+#    (the class 78 session of 8): MGMT_VLAN 100 is suspended at the first
+#    rebuild and back at the second, once each, and the list follows.
+store78 isp2 0 0
+guard live 100 /tmp/s78-a.txt /tmp/s78-b.txt /tmp/s78-c.txt
+check "service_vids: VLAN 100 after the Create" "$(listed /tmp/omcid-guard-live.log 1)" "100"
+check "service_vids: VLAN 200 after the Set" "$(listed /tmp/omcid-guard-live.log 2)" "200"
+check "service_vids: none after the Delete" "$(listed /tmp/omcid-guard-live.log 3)" "none"
+check "the file holds the last list, empty" "$(cat /tmp/mgmt-live/service_vids)" ""
+check "MGMT_VLAN 100 on the OLT's VLAN 100: suspended once, as a warning" \
+	"$(grep '^event=mgmt_vlan ' /tmp/omcid-guard-live.log | head -n 1)" \
+	"event=mgmt_vlan vid=100 action=suspended reason=olt_service_uses_vid"
+check "and resumed once, when the service moves to 200" \
+	"$(grep -c '^event=mgmt_vlan vid=100 action=resumed$' /tmp/omcid-guard-live.log)" "1"
+check "and no other line of it" "$(grep -c '^event=mgmt_vlan ' /tmp/omcid-guard-live.log)" "2"
+
+# b. A VID the OLT does not use, and the key off: no line.
+guard free 50 /tmp/s78-a.txt /tmp/s78-b.txt /tmp/s78-c.txt
+check "MGMT_VLAN 50, no service on it: no line" "$(grep -c '^event=mgmt_vlan ' /tmp/omcid-guard-free.log)" "0"
+guard off 0 /tmp/s78-a.txt
+check "MGMT_VLAN off: no line" "$(grep -c '^event=mgmt_vlan ' /tmp/omcid-guard-off.log)" "0"
+
+# c. The issue: the stick adds the manual VID (10 on ISP2, VLAN_CFG_TYPE 1
+#    with the manual tag on) and MGMT_VLAN is 10, so the service VLAN is the
+#    management VLAN. The VID also comes from the manual store, not only from
+#    class 171 or 78.
+store78 isp2 1 1
+grep -v '^#' "$FIX/omci-session-isp2.txt" > /tmp/s-guard-isp2.txt
+guard manual 10 /tmp/s-guard-isp2.txt
+check "manual tag VID 10 is in the list" "$(listed /tmp/omcid-guard-manual.log 1 | tr ',' '\n' | grep -c '^10$')" "1"
+check "MGMT_VLAN 10 on the manual VID: suspended" \
+	"$(grep -c '^event=mgmt_vlan vid=10 action=suspended ' /tmp/omcid-guard-manual.log)" "1"
+check "the file holds the list" "$(grep -c '^10$\|^10,\|,10,\|,10$' /tmp/mgmt-manual/service_vids)" "1"
+
+# d. Dry run: the list is said, nothing is written anywhere.
+store78 isp2 0 0
+rm -rf /tmp/mgmt-dry; mkdir -p /tmp/mgmt-dry; echo 100 > /tmp/mgmt-dry/mgmt_vlan
+log=/tmp/omcid-guard-dry.log; : > "$log"
+$Q respond/build/omcid -w 6 -c "$CAPS" -M /tmp/mgmt-dry > "$log" 2>&1 &
+pid=$!
+omcid_up "$log"
+$Q cli/build/omcli --inject-file /tmp/s78-a.txt > /dev/null 2>&1
+settled "$log"
+omcid_stop "$pid"
+check "dry run: the list is logged" "$(listed "$log" 1)" "100"
+check "dry run: no file written, no event" "$(ls /tmp/mgmt-dry | tr '\n' ' ')$(grep -c '^event=mgmt_vlan ' "$log")" "mgmt_vlan 0"
+
+# e. omcli vlan says when the driver keeps the management VLAN out.
+rm -rf /tmp/mgmt-cli; mkdir -p /tmp/mgmt-cli; echo 100 > /tmp/mgmt-cli/mgmt_vlan_clash
+log=/tmp/omcid-guard-cli.log; : > "$log"
+$Q respond/build/omcid -w 6 -c "$CAPS" -M /tmp/mgmt-cli > "$log" 2>&1 &
+pid=$!
+omcid_up "$log"
+got=$($Q cli/build/omcli vlan 2>&1 | grep '^mgmt vlan')
+check "omcli vlan: the management VLAN is suspended, and why" "$got" \
+	"mgmt vlan   100 suspended: the OLT uses VLAN 100 for a service (MGMT_VLAN is kept, and applies again when the OLT stops using it)"
+echo 0 > /tmp/mgmt-cli/mgmt_vlan_clash
+check "omcli vlan: nothing about it when no service holds it" "$($Q cli/build/omcli vlan 2>&1 | grep -c '^mgmt vlan')" "0"
+omcid_stop "$pid"
+
+# f. A multicast replace rule: the profile rewrites VLAN 4000 to 100 (ISP2,
+#    type 3, TCI VID 100). The stream reaches the host port on 100, so 100 is
+#    a VLAN of the OLT as much as 4000 is, and MGMT_VLAN 100 is suspended.
+tci_store isp2 1
+tci_session isp2 8005 03a064 4000 > /tmp/s-guard-rep.txt
+guard rep 100 /tmp/s-guard-rep.txt
+check "multicast replace 4000 -> 100: both VIDs are in the list" \
+	"$(listed /tmp/omcid-guard-rep.log 1 | tr ',' '\n' | grep -c '^100$\|^4000$')" "2"
+check "MGMT_VLAN 100 on the VID the replace rule writes: suspended" \
+	"$(grep -c '^event=mgmt_vlan vid=100 action=suspended ' /tmp/omcid-guard-rep.log)" "1"
 
 if [ "$fail" -eq 0 ]; then echo "all ok"; else echo "FAILED ($fail)"; fi
 suite_exit

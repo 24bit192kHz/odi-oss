@@ -20,7 +20,8 @@ index as a compile-time constant lifted from the stock handlers, and an index
 only means something against the table those handlers were built with. A
 table from any other firmware build is not a near miss -- after the first
 inserted row every index lands on the wrong register, with no error.
-test/regmap_test.c pins rows that would move if that ever happened.
+No test pins those rows any more, since diag carries no table: check rows
+1 and 1225 by hand (docs/kb/rtl9602c-register-table-from-stock-binary.md).
 
 NAMES ARE OURS. The binary carries no names we use: a field's name is a bare
 numeric id. Every name printed by this tool, or emitted with --names, comes

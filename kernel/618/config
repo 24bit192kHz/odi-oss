@@ -60,7 +60,7 @@ CONFIG_SYSVIPC=y
 # Without it a dying init leaves only "Attempted to kill init!".
 # panic=10 (mainline): after a panic, restart 10 s later through the
 # watchdog restart handler (odi_wdt.c) instead of waiting for the
-# userland watchdog deadline, about 44 s. 10 s leaves the panic trace time
+# hardware watchdog window, about 42 s. 10 s leaves the panic trace time
 # to reach the ramlog. Without it the default is to wait.
 # sysctl.* (mainline, no code): the hardening sysctls, set by the kernel
 # itself before init runs, on every boot and whatever U-Boot passes, since

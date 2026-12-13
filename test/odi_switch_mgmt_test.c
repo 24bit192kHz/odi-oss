@@ -339,6 +339,90 @@ static void test_boot(void)
 	CHECK(odi_sw_mgmt_boot(0) == 0 && odi_sw_mgmt_vid == 0, "boot with none");
 }
 
+/* ---- a service of the OLT holds the VID ---------------------------------- */
+
+static void svc_clear(void)
+{
+	unsigned long none[ODI_SW_MGMT_SVC_LONGS];
+	unsigned int i;
+
+	for (i = 0; i < ODI_SW_MGMT_SVC_LONGS; i++)
+		none[i] = 0;
+	odi_sw_mgmt_svc_set(none);
+}
+
+static void svc_vids(const unsigned int *v, unsigned int n)
+{
+	unsigned long map[ODI_SW_MGMT_SVC_LONGS];
+	const unsigned int bits = 8U * sizeof(unsigned long);
+	unsigned int i;
+
+	for (i = 0; i < ODI_SW_MGMT_SVC_LONGS; i++)
+		map[i] = 0;
+	for (i = 0; i < n; i++)
+		map[v[i] / bits] |= 1UL << (v[i] % bits);
+	odi_sw_mgmt_svc_set(map);
+}
+
+static void test_clash(void)
+{
+	static const unsigned int a[] = { 2, 100 }, b[] = { 100, 4094 }, c[] = { 2, 4094 };
+	unsigned int e = 99, w;
+	uint32_t before[14];
+
+	/* The service holds VID 2 before the rules are asked for it: the
+	 * rules stay out, nothing is written, the VID is reported. */
+	boot_state();
+	svc_clear();
+	for (w = 0; w < 14; w++)
+		before[w] = reg(0x15008U + 4U * w);
+	svc_vids(a, 2);
+	CHECK(odi_sw_mgmt_apply(2) == 0, "VID 2 held by a service: not an error");
+	CHECK(odi_sw_mgmt_vid == 0 && odi_sw_mgmt_clash == 2, "no rule, the clash says 2");
+	CHECK(ntw == 0, "nothing written");
+	CHECK(decision(&(struct frame){ 0, 2, 0 }, NULL) == -1, "service frames of VID 2 reach the switch as before");
+	for (w = 0; w < 14; w++)
+		CHECK(reg(0x15008U + 4U * w) == before[w], "no template touched");
+
+	/* A free VID goes in as always, and the clash is gone. */
+	CHECK(odi_sw_mgmt_apply(4000) == 0 && odi_sw_mgmt_vid == 4000 && odi_sw_mgmt_clash == 0,
+	      "a VID no service holds is installed");
+
+	/* The service appears under rules that are in: they go out. */
+	svc_vids(c, 2);
+	CHECK(odi_sw_mgmt_apply(100) == 0 && odi_sw_mgmt_vid == 100, "VID 100 installed while the set holds 2 and 4094");
+	CHECK(decision(&(struct frame){ 0, 100, 0 }, &e) == 3 && e == 6, "VID 100 trapped");
+	svc_vids(b, 2);
+	CHECK(odi_sw_mgmt_apply(100) == 0 && odi_sw_mgmt_vid == 0 && odi_sw_mgmt_clash == 100,
+	      "a service takes VID 100 under installed rules: they go out");
+	CHECK(!(pat[6][0] & (1U << 16)) && !(pat[7][0] & (1U << 16)), "both rules invalid");
+	CHECK(decision(&(struct frame){ 0, 100, 0 }, NULL) == -1, "service frames of VID 100 pass");
+	CHECK(reg(0x15008U) == 0x0100c101U, "template 0 as found");
+
+	/* The service goes: the rules come back by themselves. */
+	svc_clear();
+	CHECK(odi_sw_mgmt_apply(100) == 0 && odi_sw_mgmt_vid == 100 && odi_sw_mgmt_clash == 0,
+	      "the clash ends: the rules are back");
+	CHECK(decision(&(struct frame){ 0, 100, 0 }, &e) == 3 && e == 6, "VID 100 trapped again");
+	CHECK(decision(&(struct frame){ 2, 100, 0 }, &e) == 1 && e == 7, "and dropped from the PON");
+
+	/* Off while held: the clash is not remembered. */
+	svc_vids(b, 2);
+	(void)odi_sw_mgmt_apply(100);
+	CHECK(odi_sw_mgmt_apply(0) == 0 && odi_sw_mgmt_clash == 0 && odi_sw_mgmt_vid == 0, "off clears the clash");
+
+	/* The boot with a VID a set already holds. */
+	boot_state();
+	svc_vids(a, 2);
+	CHECK(odi_sw_mgmt_boot(2) == 0 && odi_sw_mgmt_vid == 0 && odi_sw_mgmt_clash == 2,
+	      "boot: held VID stays out");
+	svc_clear();
+	CHECK(odi_sw_mgmt_boot(2) == 0 && odi_sw_mgmt_vid == 2 && odi_sw_mgmt_clash == 0,
+	      "boot: free VID goes in");
+	svc_clear();
+	odi_sw_mgmt_clash = 0;
+}
+
 static void test_frame(void)
 {
 	uint8_t f[64];
@@ -364,6 +448,7 @@ int main(void)
 	test_refusals();
 	test_failure();
 	test_boot();
+	test_clash();
 	test_frame();
 	if (failures) {
 		fprintf(stderr, "odi_switch_mgmt_test: %d failure(s)\n", failures);

@@ -809,7 +809,8 @@ uint32_t cli_services(void)
 	return OMCLI_OK;
 }
 
-/* `bridge <ingressMeId> <gemPort> <dir>` -- build one N:1 all-pass rule.
+/* `bridge <ingressMeId|any> <gemPort> <dir> [vid|transparent]` -- build one
+ * N:1 rule: the manual tag of the store, the VID given, or (transparent) none.
  *
  * Explicit rather than automatic on purpose: the five-way choice of generator
  * needs the MIB tree the vendor maintains, and this is the one branch whose
@@ -922,10 +923,14 @@ uint32_t cli_vlan(void)
 	}
 	{
 		struct cfg_snap live;
+		unsigned clash = mgmt_vlan_clash();
 
 		cfg_snap_take(&live);
 		cfg_load_vlan();
 		cfg_show_vlan();
+		if (clash)
+			out_fmt("mgmt vlan   %d suspended: the OLT uses VLAN %d for a service (MGMT_VLAN is kept, and applies again when the OLT stops using it)\n",
+				(long)clash, (long)clash);
 		show_not_applied(&live, CFGD_VLAN | CFGD_FWDOP | CFGD_EAPOL | CFGD_MCAST_VID);
 		vlanCfg = live.vlan;
 	}
@@ -1143,7 +1148,9 @@ uint32_t cli_check(void)
 uint32_t cli_help(void)
 {
 	out("omcid commands\n"
-	    "  mib [all|classId] [entityId]   the MIB this daemon has been told\n"
+	    "  mib [all|classId|className] [entityId] [--secrets]\n"
+	    "                                 the MIB this daemon has been told;\n"
+	    "                                 credentials masked unless --secrets\n"
 	    "  flows                          the gem flow tables, per direction\n"
 	    "  caps                           the device capability blob, decoded\n"
 	    "  tcont                          entity id to driver index\n"
@@ -1151,17 +1158,20 @@ uint32_t cli_help(void)
 	    "                                 queues, rates, gem flows (read only)\n"
 	    "  conn                           the bridge connections we built\n"
 	    "  services                       installed VLAN rule status (read only)\n"
-	    "  bridge <ingress|any> <gem> <dir>  build one N:1 all-pass rule\n"
+	    "  bridge <ingress|any> <gem> <dir 1|2|3> [vid|transparent]\n"
+	    "                                 build one N:1 rule by hand: the\n"
+	    "                                 manual tag, this VID, or no VLAN op\n"
 	    "  state                          serial, device, onu state\n"
 	    "  provision                      what the OLT provisioned: T-CONTs,\n"
 	    "                                 GEM ports, VLANs, traffic descriptors\n"
 	    "  voip [--secrets|--secrets-list]  the voice lines the OLT provisioned,\n"
 	    "                                 number and login masked, no password\n"
+	    "  vlan [cs]                      the manual VLAN from the config store\n"
 	    "  ident [cs hs [odi]]            identity from the config store\n"
 	    "  cfgset <file> <dir> <key> <v>  write one key into a config store\n"
 	    "  frames [--pcap FILE] [--full]  the last OMCI frames as bytes, or as\n"
 	    "                                 a pcap; secrets and serial masked\n"
-	    "                                 unless --full"
+	    "                                 unless --full\n"
 	    "  help\n");
 	return OMCLI_OK;
 }

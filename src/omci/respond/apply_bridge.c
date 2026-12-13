@@ -1943,6 +1943,10 @@ static int ev_for_port(const struct ev_ing *ev, uint16_t bp, unsigned pmask,
  * rebuild named, which is why the plan is made when the multicast ports'
  * pass begins. */
 static uint8_t uc_vids[MCV_VIDMAP_BYTES];
+/* The VLAN (ANI) of the profile's access control rows of this rebuild, which
+ * svc_vids_publish() also counts as VLANs of the OLT. */
+static uint16_t mc_ani[32];
+static int mc_nani;
 static struct mcv_out mcv, mcv_said;
 static int mcv_said_valid;
 
@@ -1964,9 +1968,10 @@ static int mcv_changed(void)
 
 static void mcast_tag_plan(void)
 {
-	uint16_t ani[32];
+	uint16_t *ani = mc_ani;
 	struct mcv_in in;
 
+	mc_nani = 0;
 	mcv_vid0_strip = 1;          /* no profile: the strip the row always had */
 
 	in.force_strip = (custom_mcast & CUSTOM_MCAST_DS_UNTAGGED) != 0 ||
@@ -1974,6 +1979,7 @@ static void mcast_tag_plan(void)
 	in.ani = ani;
 	in.unicast = uc_vids;
 	if (mcast_ds_tag_input(in.tci, ani, 32, &in.nani)) {
+		mc_nani = in.nani;
 		mcv_vid0_strip = mcv_vid0_strips(in.tci, in.force_strip);
 		mcv_plan(&in, &mcv);
 	} else {
@@ -2119,6 +2125,166 @@ static void serv_commit(void)
 static int plan_ning, plan_added;
 static int bdgconn_plan(void);
 
+/* ------------------------------------- the VLANs of the OLT, for the management VLAN
+ *
+ * Every VID the bridge rules of this rebuild name (uc_vids: the filters, the
+ * tags they add or rewrite to, the tag a rule leaves on the PON side) plus
+ * the multicast VLANs of the profile, as a list written to the odi_switch
+ * parameter service_vids. The driver keeps the management VLAN (MGMT_VLAN)
+ * off the switch while its VID is in the list, so a VLAN the OLT uses for a
+ * service is never trapped to the CPU nor dropped from the PON. The list is
+ * written after every rebuild, empty included, so the rules come back by
+ * themselves when the service goes. A kernel without the parameter refuses
+ * the write: nothing is guarded then, and nothing is said. */
+const char *mgmt_param_dir = "/sys/module/odi_switch/parameters";
+
+#define SVC_LIST_MAX 4000
+
+static int mgmt_param_path(char *p, int max, const char *name)
+{
+	int n = 0;
+
+	for (const char *s = mgmt_param_dir; *s && n < max - 1; s++)
+		p[n++] = *s;
+	if (n && p[n - 1] != '/' && n < max - 1)
+		p[n++] = '/';
+	for (const char *s = name; *s && n < max - 1; s++)
+		p[n++] = *s;
+	p[n] = 0;
+	return n;
+}
+
+static int svc_has(const uint8_t *map, unsigned vid)
+{
+	return vid >= 1 && vid <= 4094 && (map[vid >> 3] >> (vid & 7) & 1u);
+}
+
+/* The VIDs of `map` as "2,100-110"; whole entries only, so a list too long
+ * for `max` ends early and says so (*cut). */
+static int svc_list(const uint8_t *map, char *out, int max, int *cut)
+{
+	int n = 0;
+
+	*cut = 0;
+	for (unsigned v = 1; v <= 4094; v++) {
+		unsigned end;
+		char t[16];
+		int k = 0;
+
+		if (!svc_has(map, v))
+			continue;
+		for (end = v; end < 4094 && svc_has(map, end + 1); end++)
+			;
+		if (n)
+			t[k++] = ',';
+		{
+			char d[6];
+			int i = 0;
+			unsigned x = v;
+
+			do { d[i++] = (char)('0' + x % 10); x /= 10; } while (x);
+			while (i)
+				t[k++] = d[--i];
+			if (end > v) {
+				t[k++] = '-';
+				x = end;
+				do { d[i++] = (char)('0' + x % 10); x /= 10; } while (x);
+				while (i)
+					t[k++] = d[--i];
+			}
+		}
+		if (n + k >= max) {
+			*cut = 1;
+			break;
+		}
+		for (int i = 0; i < k; i++)
+			out[n++] = t[i];
+		v = end;
+	}
+	out[n] = 0;
+	return n;
+}
+
+/* The management VLAN the switch keeps out because a service of the OLT holds
+ * its VID (odi_switch.mgmt_vlan_clash), 0 when none or when the driver has no
+ * such parameter. */
+unsigned mgmt_vlan_clash(void)
+{
+	char path[160], b[16];
+	unsigned v = 0;
+	long fd, r;
+
+	mgmt_param_path(path, sizeof path, "mgmt_vlan_clash");
+	fd = sys_open(path, O_RDONLY);
+	if (fd < 0)
+		return 0;
+	r = sys_read((int)fd, b, sizeof b - 1);
+	sys_close((int)fd);
+	for (int i = 0; i < r && b[i] >= '0' && b[i] <= '9'; i++)
+		v = v * 10 + (unsigned)(b[i] - '0');
+	return v;
+}
+
+static void svc_vids_publish(void)
+{
+	static uint8_t svc[MCV_VIDMAP_BYTES];
+	static char list[SVC_LIST_MAX + 2];
+	char path[160], b[16];
+	int n, cut, want = 0;
+	long fd;
+
+	for (unsigned i = 0; i < sizeof svc; i++)
+		svc[i] = uc_vids[i];
+	/* A multicast rule names the VLAN it matches and, for a replace or an
+	 * add, the one it writes: the stream reaches the host port on that one,
+	 * so mcv_mark() counts both, as for the unicast rules. */
+	for (int k = 0; k < mcv.nrule; k++) {
+		if (mcv.rule[k].vid >= 1 && mcv.rule[k].vid <= 4094)
+			svc[mcv.rule[k].vid >> 3] |= (uint8_t)(1u << (mcv.rule[k].vid & 7));
+		mcv_mark(svc, &mcv.rule[k].vr);
+	}
+	for (int k = 0; k < mcv.nskip; k++)
+		if (mcv.skip[k].vid >= 1 && mcv.skip[k].vid <= 4094)
+			svc[mcv.skip[k].vid >> 3] |= (uint8_t)(1u << (mcv.skip[k].vid & 7));
+	for (int k = 0; k < mc_nani; k++)
+		if (mc_ani[k] >= 1 && mc_ani[k] <= 4094)
+			svc[mc_ani[k] >> 3] |= (uint8_t)(1u << (mc_ani[k] & 7));
+
+	n = svc_list(svc, list, SVC_LIST_MAX, &cut);
+	out_fmt("   [%s] service VIDs: %s%s\n", apply_hw ? "hw" : "dry",
+		n ? list : "none", cut ? " (list cut)" : "");
+	if (!apply_hw)
+		return;
+
+	list[n++] = '\n';
+	mgmt_param_path(path, sizeof path, "service_vids");
+	fd = sys_open(path, O_WRONLY | O_TRUNC);
+	if (fd < 0)
+		return;
+	if (sys_write((int)fd, list, (unsigned long)n) != n) {
+		sys_close((int)fd);
+		return;
+	}
+	if (sys_close((int)fd) < 0)
+		return;
+
+	/* The driver took the list. What it did with the VID asked for is its
+	 * own business; the line below says what the owner should know. */
+	mgmt_param_path(path, sizeof path, "mgmt_vlan");
+	fd = sys_open(path, O_RDONLY);
+	if (fd >= 0) {
+		long r = sys_read((int)fd, b, sizeof b - 1);
+
+		sys_close((int)fd);
+		for (int i = 0; i < r && b[i] >= '0' && b[i] <= '9'; i++)
+			want = want * 10 + (b[i] - '0');
+	}
+	if (want && svc_has(svc, (unsigned)want))
+		ev_mgmt_vlan((unsigned)want, "suspended");
+	else
+		ev_mgmt_vlan((unsigned)want, "resumed");
+}
+
 void bdgconn_rebuild(void)
 {
 	int rc;
@@ -2151,18 +2317,22 @@ void bdgconn_rebuild(void)
 		serv_was[i].in_use = serv_was[i].in_use == 1;
 	}
 	if (!apply_hw) {
-		if (bdgconn_plan() == 0)
+		if (bdgconn_plan() == 0) {
 			out_fmt("   [dry] bridge connections rebuilt: %d ingress x gem = %d\n",
 				(long)plan_ning, (long)plan_added);
+			svc_vids_publish();
+		}
 		return;
 	}
 	serv_plan = 1;
 	rc = bdgconn_plan();
 	serv_plan = 0;
 	serv_commit();
-	if (rc == 0)
+	if (rc == 0) {
 		out_fmt("   [hw] bridge connections rebuilt: %d ingress x gem = %d\n",
 			(long)plan_ning, (long)plan_added);
+		svc_vids_publish();
+	}
 }
 
 /* OMCI_MCAST_VID: the multicast GEM an OLT creates (class 281) and never

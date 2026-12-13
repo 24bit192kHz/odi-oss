@@ -42,6 +42,29 @@
 #define MGMT_FWD_TRAP		3U	/* to the CPU, nowhere else */
 
 volatile uint32_t odi_sw_mgmt_vid;
+uint32_t odi_sw_mgmt_clash;
+
+static unsigned long mgmt_svc[ODI_SW_MGMT_SVC_LONGS];
+
+static int mgmt_svc_has(uint32_t vid)
+{
+	const unsigned int bits = 8U * sizeof(unsigned long);
+
+	return vid < ODI_SW_MGMT_SVC_BITS && ((mgmt_svc[vid / bits] >> (vid % bits)) & 1UL);
+}
+
+void odi_sw_mgmt_svc_set(const unsigned long *map)
+{
+	unsigned int i;
+
+	for (i = 0; i < ODI_SW_MGMT_SVC_LONGS; i++)
+		mgmt_svc[i] = map[i];
+}
+
+const unsigned long *odi_sw_mgmt_svc_map(void)
+{
+	return mgmt_svc;
+}
 
 /* Slot 0 of template 0 the C-tag field. The other slots, and the top four
  * bits of the word, which are not slots, are left as they are: the rules
@@ -172,20 +195,31 @@ static int mgmt_install(uint32_t vid)
 
 int odi_sw_mgmt_apply(uint32_t vid)
 {
-	uint32_t old = odi_sw_mgmt_vid;
+	uint32_t old = odi_sw_mgmt_vid, target = vid, was = odi_sw_mgmt_clash;
 
 	if (vid && (vid < ODI_SW_MGMT_VID_MIN || vid > ODI_SW_MGMT_VID_MAX))
 		return MGMT_EINVAL;
-	if (vid == old)
+	/* A VID a service of the OLT holds is never put on the switch: the
+	 * service wins, and the VID asked for stays with the caller. */
+	odi_sw_mgmt_clash = vid && mgmt_svc_has(vid) ? vid : 0;
+	if (odi_sw_mgmt_clash)
+		target = 0;
+	if (odi_sw_mgmt_clash && odi_sw_mgmt_clash != was)
+		MGMT_LOG("odi_switch: management VLAN %u suspended: the OLT provisions it for a service, its rules are out until that stops\n",
+			 (unsigned int)vid);
+	else if (!odi_sw_mgmt_clash && was && was == vid)
+		MGMT_LOG("odi_switch: management VLAN %u: no service of the OLT holds it any more\n",
+			 (unsigned int)vid);
+	if (target == old)
 		return 0;
 	if (old)
 		mgmt_clear();
-	if (!vid) {
+	if (!target) {
 		mgmt_template_restore();
 		MGMT_LOG("odi_switch: management VLAN %u off, its rules removed\n", (unsigned int)old);
 		return 0;
 	}
-	return mgmt_install(vid);
+	return mgmt_install(target);
 }
 
 int odi_sw_mgmt_boot(uint32_t vid)
@@ -196,9 +230,14 @@ int odi_sw_mgmt_boot(uint32_t vid)
 	/* Nor anything of the template to put back: the boot wrote it again,
 	 * and slot 0 is taken as the boot and the replay left it. */
 	mgmt_tmpl_held = 0;
+	odi_sw_mgmt_clash = 0;
 	if (!vid)
 		return 0;
 	if (vid < ODI_SW_MGMT_VID_MIN || vid > ODI_SW_MGMT_VID_MAX)
 		return MGMT_EINVAL;
+	if (mgmt_svc_has(vid)) {
+		odi_sw_mgmt_clash = vid;
+		return 0;
+	}
 	return mgmt_install(vid);
 }

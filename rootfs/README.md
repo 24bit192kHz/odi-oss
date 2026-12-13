@@ -5,20 +5,27 @@ their `rc0`..`rc63` chain: most of what that starts does not exist in this
 image, and one of the things it does start (`pondetect`) rewrites `PON_MODE`
 and reboots after roughly 24 seconds of light without sync.
 
-    skeleton/etc/inittab          sysinit rcS, the serial login, restart/shutdown
-    skeleton/etc/init.d/rcS       mounts, networking, the SDK and PON steps, omcid
+    skeleton/etc/inittab          sysinit rcS, once rcS.pon, slot-state.sh and
+                                  trial-guard.sh, a respawn entry per daemon,
+                                  the serial login (askfirst), restart/shutdown
+    skeleton/etc/init.d/rcS       mounts, the SDK init verbs, networking, the
+                                  watchdog registration of omcid
+    skeleton/etc/init.d/rcS.pon   the optics and PON steps, the switch init,
+                                  the watchdog confirmation
     skeleton/etc/init.d/rcS.dev   the development aids rcS sources (docs/BOOT.md)
-    skeleton/etc/init.d/services  metricsd, confd and dropbear, backgrounded
-    skeleton/etc/scripts/         network.sh, mount-config.sh, flash, apply.sh,
-                                  fwu_starter.sh
+    skeleton/etc/init.d/services  a hand tool: stop or start one daemon
+    skeleton/etc/scripts/         svc-*.sh (one per daemon), network.sh, flash,
+                                  apply.sh, fwu_starter.sh and the rest
+                                  (docs/TOOLS.md)
 
 ## Two device facts the init chain has to respect
 
-**`sysinit` runs to completion before any `respawn` entry starts.** The
-serial `login` is the one `respawn` entry, and ssh only starts from
-`services`, which `rcS` launches: anything that blocks in `rcS` costs every
-way back into the device at once. `rcS` backgrounds `services` and every
-slow step for exactly this reason. There is no telnet.
+**`sysinit` runs to completion before any `once`, `respawn` or `askfirst`
+entry starts.** dropbear (`svc-dropbear.sh`), the serial `login` and every
+other daemon wait for `rcS` to return: anything that blocks in `rcS` costs
+every way back into the device at once. The PON steps run in `rcS.pon`, a
+`once` entry, and `rcS` backgrounds every slow step for exactly this
+reason. There is no telnet.
 
 **An ssh session needs a pty.** dropbear opens `/dev/ptmx` on the devpts
 rcS mounts on `/dev/pts`, and can fall back to the legacy BSD pairs
@@ -35,12 +42,13 @@ rcS mounts on `/dev/pts`, and can fall back to the legacy BSD pairs
   `devices.pseudo` (applied by `mksquashfs -pf`, so the build needs no
   root) puts the static nodes into the squashfs itself; devtmpfs covers
   them from the first instruction of init.
-- `/var` is ramfs, and `/etc/config` is a link to `/var/config`, where
-  `mount-config.sh` mounts the jffs2 `config` partition.
-- `omcid` is started by `rcS` itself, from `omci_start()` between
-  `gpondev` and `gponsn`, after the odi_switch platform init and
-  module-load replay. It drives GPON provisioning over the netlink
-  transport our own in-kernel switch/GPON drivers provide
-  (`odi_switch`/`odi_omci`, built straight into the kernel — see
-  `docs/KERNEL.md`); there is no loadable module.
-  `/etc/config/modules.off` skips that whole step.
+- `/var` is a tmpfs (6 MB, `/var/tmp` its own 8 MB one), and `/etc/config`
+  is a link to `/var/config`, where `mount -a` mounts the jffs2 `config`
+  partition by name (`etc/fstab`); `mount-config.sh` checks the link.
+- `omcid` is the `respawn` entry `svc-omcid.sh`. `rcS.pon` runs the
+  odi_switch platform init and module-load replay (`omci_start()`, between
+  `gpondev` and `gponsn`), and `gponact` waits, bounded, for omcid to
+  register. omcid drives GPON provisioning over the netlink transport our
+  own in-kernel switch/GPON drivers provide (`odi_switch`/`odi_omci`, built
+  straight into the kernel — see `docs/KERNEL.md`); there is no loadable
+  module. `/etc/config/modules.off` skips the switch init and omcid.

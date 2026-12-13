@@ -4,8 +4,10 @@
 #include "table.h"
 #include "hw.h"
 
-/* The order here is the order `?` lists them in. The first five transceiver
- * rows, onu-state, alarm-status and the MIB dump are what the Prometheus
+/* The order here is the order `?` lists them in. The transceiver rows
+ * bias-current, rx-power, tx-power, temperature, voltage, alarm-status,
+ * limits and monitoring-type, gpon onu-state and alarm-status and the MIB
+ * dump are what the Prometheus
  * exporter sends; their syntax and output are a contract (README.md). */
 const struct cmd_def cmd_table[] = {
 	{ "pon get transceiver vendor-name",

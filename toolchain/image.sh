@@ -92,8 +92,9 @@ if [ "$pulled" = 0 ]; then
 
 toolchain/image.sh: could not pull $ref ($tries attempts)
 
-If the package is still private, log in to ghcr.io first with a GitHub
-token that has read:packages (once it is public no login is needed):
+The pinned packages are public and need no login. For a private image
+of your own, log in to ghcr.io first with a GitHub token that has
+read:packages:
 
     echo "\$TOKEN" | docker login ghcr.io -u <github user> --password-stdin
 

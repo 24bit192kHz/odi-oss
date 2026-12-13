@@ -21,7 +21,8 @@ default credential, not a locked door.
 A **release image is keys-only**: `ROOT_PW=locked` (`docs/BUILDING.md`)
 leaves root with no password at all (the `/etc/passwd` field is `!`, and
 dropbear runs with `-s`, refusing password logins outright — ssh does not
-even prompt for one). First access is through the web UI below, whose
+even prompt for one; a safe-mode boot a power cycle led into is the one
+exception, `docs/SETTINGS.md`). First access is through the web UI below, whose
 System, Access page adds a key for root once a password of your own is set
 there.
 
@@ -117,9 +118,10 @@ older way still works too and needs nothing on the stick:
     ssh root@<stick> 'cat > /tmp/x.tar' < <version>.tar
     ssh root@<stick> 'cat /var/log/omcid.log' > omcid.log
 
-**Watch the memory.** `/tmp` is ramfs (a link into `/var`), and RAM is all
-there is: about 15 MB is available on a running stick (`MemAvailable` in
-`/proc/meminfo`), and nothing written to ramfs is ever evicted. A 2.6 MB
+**Watch the memory.** `/tmp` is a tmpfs in RAM capped at 8 MB (a link to
+`/var/tmp`), and RAM is all there is: about 15 MB is available on a running
+stick (`MemAvailable` in `/proc/meminfo`), and nothing written to it is ever
+evicted (there is no swap). A 2.6 MB
 image tarball fits, but do not leave copies behind. `echo 3 > /proc/sys/vm/drop_caches`
 first if it is tight, and unpack only what you need (`fwu.sh` streams the
 rest).

@@ -20,6 +20,9 @@
 #include <linux/ratelimit.h>
 #include <linux/iopoll.h>
 #include <linux/sysfs.h>
+#include <linux/bitmap.h>
+#include <linux/slab.h>
+#include <linux/string.h>
 
 #include "odi_switch_hw.h"
 #include "odi_switch_reg.h"
@@ -315,6 +318,61 @@ static const struct kernel_param_ops odi_switch_mgmt_vlan_param_ops = {
 };
 module_param_cb(mgmt_vlan, &odi_switch_mgmt_vlan_param_ops, &odi_sw_mgmt_want, 0644);
 MODULE_PARM_DESC(mgmt_vlan, "VID of the management VLAN of the host link: its tagged frames from the host port go to the CPU alone, from the PON are dropped (default: 0, none)");
+
+/* odi_switch.service_vids: the VLANs the OLT provisions for a service, a list
+ * of VIDs and ranges ("2,100-110", empty for none) as omcid writes it at the
+ * end of every rebuild of the bridge connections. Read back in the same form.
+ * The management VLAN never takes one of them: the rules are taken out while
+ * its VID is in the list and put back when it leaves, the VID asked for
+ * kept (odi_switch_mgmt.h). A list that does not parse changes nothing.
+ */
+static int odi_switch_service_vids_param_set(const char *val, const struct kernel_param *kp)
+{
+	DECLARE_BITMAP(map, ODI_SW_MGMT_SVC_BITS);
+	char *buf, *list;
+	int rc;
+
+	buf = kstrdup(val, GFP_KERNEL);
+	if (!buf)
+		return -ENOMEM;
+	list = strim(buf);
+	bitmap_zero(map, ODI_SW_MGMT_SVC_BITS);
+	rc = *list ? bitmap_parselist(list, map, ODI_SW_MGMT_SVC_BITS) : 0;
+	kfree(buf);
+	if (rc)
+		return rc;
+	mutex_lock(&odi_switch_lock);
+	odi_sw_mgmt_svc_set(map);
+	if (odi_switch_platform_done) {
+		rc = odi_sw_mgmt_apply(odi_sw_mgmt_want);
+		if (rc)
+			odi_sw_mgmt_want = odi_sw_mgmt_vid;
+	}
+	mutex_unlock(&odi_switch_lock);
+	return rc;
+}
+
+static int odi_switch_service_vids_param_get(char *buf, const struct kernel_param *kp)
+{
+	/* Without the switch lock: a reader must never wait on a table write,
+	 * and a list read while it is being replaced is one of the two. */
+	return scnprintf(buf, PAGE_SIZE, "%*pbl\n", (int)ODI_SW_MGMT_SVC_BITS, odi_sw_mgmt_svc_map());
+}
+
+static const struct kernel_param_ops odi_switch_service_vids_param_ops = {
+	.set = odi_switch_service_vids_param_set,
+	.get = odi_switch_service_vids_param_get,
+};
+module_param_cb(service_vids, &odi_switch_service_vids_param_ops, NULL, 0644);
+MODULE_PARM_DESC(service_vids, "VLANs the OLT provisions for a service, as a list (2,100-110); the management VLAN never takes one of them");
+
+/* odi_switch.mgmt_vlan_clash: the management VLAN asked for while a service
+ * of the OLT holds that VID, which keeps the rules out; 0 when none. */
+static const struct kernel_param_ops odi_switch_mgmt_vlan_clash_param_ops = {
+	.get = param_get_uint,
+};
+module_param_cb(mgmt_vlan_clash, &odi_switch_mgmt_vlan_clash_param_ops, &odi_sw_mgmt_clash, 0444);
+MODULE_PARM_DESC(mgmt_vlan_clash, "the management VLAN asked for, while a service of the OLT holds that VID and the rules are out (0: none)");
 
 /* odi_switch.ds_sched: whether cmd 23 schedules the UNI's downstream queues
  * (docs/SWITCH.md#downstream-queues): strict or weighted, and the weight,

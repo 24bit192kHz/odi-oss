@@ -43,8 +43,8 @@
 #                          - nothing changed: says so, touches nothing;
 #                          - only the VLAN keys (VLAN_CFG_TYPE, VLAN_MANU_MODE,
 #                            VLAN_MANU_TAG_VID, VLAN_MANU_TAG_PRI,
-#                            OMCI_CUSTOM_MCAST, RTK_DEVINFO_SPECVER,
-#                            VLAN_EAPOL_UNTAGGED, OMCI_MCAST_VID): rebuilds
+#                            VLAN_EAPOL_UNTAGGED, OMCI_CUSTOM_MCAST bit 1,
+#                            RTK_DEVINFO_SPECVER, OMCI_MCAST_VID): rebuilds
 #                            the bridge connections in place from the MIB it
 #                            holds. LIVE: the fibre stays in O5, nothing is
 #                            re-ranged;
@@ -52,7 +52,8 @@
 #                            PLOAM password, the LOID keys, the identity keys
 #                            and switch, OMCI_UNKNOWN_ME_OK, OMCI_FIXED_ME,
 #                            OMCI_PRIVATE_ME, OMCI_VEIP, OMCI_VEIP_SLOT_ID,
-#                            OMCI_POTS_PORTS, OMCI_POTS_SLOT_ID): omcid
+#                            OMCI_POTS_PORTS, OMCI_POTS_SLOT_ID, bit 64 of
+#                            OMCI_CUSTOM_ME): omcid
 #                            deactivates the ONU, clears its MIB, hands the
 #                            driver the new serial number and password and
 #                            activates again, and the OLT provisions it from
