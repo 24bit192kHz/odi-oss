@@ -283,8 +283,8 @@ still needs a stick. A pull request `dependency-bump.yml` opens does not
 start it, nor `ci.yml` (a pull request created with `GITHUB_TOKEN` triggers no
 workflow), so that job starts `ci.yml` on the bump branch itself, and
 `kernel.yml` too when the kernel pin or the toolchain image pin moved
-(`gh workflow run`, which the same token may do: a `workflow_dispatch` is the
-one event it can start). `make image-all`
+(`gh workflow run`, which the same token may do: a `workflow_dispatch` is an
+exception to that rule). `make image-all`
 from a clean checkout measured about five and a half minutes on a hosted
 runner (2026-11-15), the kernel being a part of that.
 
