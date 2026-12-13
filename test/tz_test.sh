@@ -175,6 +175,10 @@ leftover() {
 	printf '%s' "$left"
 }
 for how in open write rename; do
+	if [ "$how" = open ] && [ "$(id -u)" = 0 ]; then
+		ok "open failure: skipped, root opens a file in a read-only directory"
+		continue
+	fi
 	for verb in apply boot; do
 		fresh; setkey "ICT-7"; sh "$S" apply > /dev/null
 		setkey "CET-1"

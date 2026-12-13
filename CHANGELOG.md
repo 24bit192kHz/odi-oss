@@ -5,6 +5,10 @@ listed here.
 
 ## Unreleased
 
+- Tests: tz_test skips the open-failure case when it runs as root, as dns_test
+  does: root opens a file in a read-only directory, so the case measured
+  nothing (the suite had failed that case on the root-run build host).
+
 - Docs: QUALIFICATION.md gives the version of the RTL9302C switch report on
   pull request #556 (v1.20.0) and what its diagnostics bundle shows: the lane
   in sync at 11 s of uptime in `2500basex`, 1 s after the boot watch started,
