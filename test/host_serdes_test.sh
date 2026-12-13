@@ -383,10 +383,13 @@ echo f1g > "$T/model"
 # without it this watch never ran there (the phase stayed in "watch").
 WATCH_S=6 RESYNC_S=2 sh "$S" watch > /dev/null 2>&1 &
 wp=$!
-( /bin/sleep 60; kill "$wp" 2> /dev/null ) > /dev/null 2>&1 &
+# The watchdog traps TERM so that stopping it also stops its sleep: a plain
+# kill of the subshell left "sleep 60" running for up to a minute.
+( trap 'kill "$sp" 2> /dev/null; exit 0' TERM; /bin/sleep 60 & sp=$!; wait "$sp"; kill "$wp" 2> /dev/null ) > /dev/null 2>&1 &
 wd=$!
 wait "$wp" 2> /dev/null
 kill "$wd" 2> /dev/null
+wait "$wd" 2> /dev/null
 t "watch, Fiber 1G host, re-latching in the phase: still falls back to Fiber 1G" "^fallback 1 fiber1g steady$" "$(st event) $(st fallback) $(st running) $(st phase)"
 
 # A 2.5G host that comes up late: Fiber 1G, then 2500BASE-X again.
