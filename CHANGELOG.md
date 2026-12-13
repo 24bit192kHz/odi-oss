@@ -10,7 +10,10 @@ listed here.
   it does not: `no_light` only exists at the dark cap (600 s after
   `gponact`) and the watcher gives `apply.sh omci` 170 s, so on a dark line
   the revert is refused while omcid is still applying and the trial ends as
-  `revert_failed`. Both now say that. The watcher is not changed.
+  `revert_failed`. Both now say that, and the header says a revert asked for
+  during the first apply waits for `apply.sh omci` (at most 170 s), not for
+  the 150 s O5 wait of omcid, which a dark line stretches to the 600 s cap.
+  The watcher is not changed.
 - Docs: the `diag` command list of `docs/TOOLS.md` names
   `pon get transceiver monitoring-type` and `limits`, which `diag` has and
   `src/diag/README.md` describes. The comment of `gpon_proc_parse_state()`

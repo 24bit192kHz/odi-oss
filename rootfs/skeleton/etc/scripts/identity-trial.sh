@@ -60,10 +60,13 @@
 # the services, the MIB resets from the OLT and whether they were a loop,
 # and after it the reload result and the deactivations omcid counted.
 #
-# A revert asked for while omcid is still re-registering waits for that
-# re-registration to end (omcid finishes one before the next, at most its
-# 150 s O5 wait). Every wait is bounded; every state change is one rename
-# of the state file, under a mkdir lock.
+# A revert asked for during the first apply is handed to the watcher, which
+# takes it once apply.sh omci has returned (at most APPLY_S). A reload still
+# running then, on a dark line up to the 600 s dark cap of omcid, refuses
+# the revert: apply.sh omci does not signal omcid while it applies, so the
+# trial ends as revert_failed and identity-trial.sh revert is run again.
+# Every wait is bounded; every state change is one rename of the state file,
+# under a mkdir lock.
 set -u
 
 # confd starts its children with no environment; export a PATH so that
