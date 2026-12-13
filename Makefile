@@ -455,7 +455,9 @@ lint:
 	@# (sed to a temporary file, then mv) as test/identity_test.sh does, or
 	@# sed -i.bak and delete the backup. test/qemu and rootfs_chroot_inner.sh
 	@# run on Linux or busybox only and are not checked.
-	@if git grep -n -E "sed -i ['\"]" -- 'test/*.sh' ':!test/rootfs_chroot_inner.sh' ':!test/qemu' tools; then \
+	@# The pattern takes any -i with no suffix glued to it (-i EXPR, -i -e, -i -E,
+	@# -ri), on a line that is not a comment.
+	@if git grep -n -E '^[^#]*sed( +-[A-Za-z]+)* +-[A-Za-z]*i +' -- 'test/*.sh' ':!test/rootfs_chroot_inner.sh' ':!test/qemu' tools; then \
 		echo "lint: a bare sed -i above is not portable to BSD sed -- use sedi (see test/identity_test.sh)" >&2; \
 		exit 1; \
 	fi
