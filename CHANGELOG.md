@@ -5,6 +5,41 @@ listed here.
 
 ## Unreleased
 
+- Docs and comments of the management VLAN guard corrected: the list in
+  `odi_switch.service_vids` is not emptied when omcid restarts (it stays as
+  omcid last wrote it until the new omcid has rebuilt), and the VID the switch
+  already keeps out is not refused by `network.sh` (nor by the web UI). Refs #457.
+- The VIDs omcid publishes in `odi_switch.service_vids` now include the VLAN a
+  multicast replace rule writes, not only the one it matches. A profile that
+  rewrites VLAN 4000 to 100 puts the stream on the host port on 100, but only
+  4000 was listed, so `MGMT_VLAN=100` was accepted and its rules would have
+  trapped that stream. The multicast rules now go through `mcv_mark()` like the
+  unicast ones. Test: `vlan-test.sh` (omcid). Refs #457.
+- `network.sh` no longer turns off a management VLAN the switch driver has
+  suspended. Any later `network.sh addr` or `vlan` (so `apply.sh network`, the
+  management address trial and its revert) saw the held VID in
+  `service_vids`, refused it and wrote 0 to `odi_switch.mgmt_vlan`, which
+  dropped the VID the driver was keeping for when the OLT lets go, and made
+  `vlan-status` say off instead of suspended. A VID the parameter already holds
+  is now left alone (the address of the device still follows `MGMT_VLAN_ADDR`);
+  a VID the parameter does not hold is refused as before. Test:
+  `network_vlan_test.sh`. Refs #457.
+- The management VLAN (`MGMT_VLAN`) can no longer take a VLAN the OLT uses
+  for a service. A stick lost its internet service when `MGMT_VLAN=2` was set
+  on a line whose OLT adds VLAN 2 to the untagged frames: the management
+  rules trap that VID from the host port and drop it from the PON. omcid now
+  writes the VIDs its bridge rules name (filters, tags added or rewritten to,
+  the tag left on the PON side, the multicast VLANs) to the new switch
+  parameter `odi_switch.service_vids` after every rebuild; `network.sh` and
+  the web UI (odi-ui) refuse a `MGMT_VLAN` in that list; and the driver keeps
+  the rules out while the VID asked for is in it, whatever set the VLAN
+  (`odi_sw_mgmt_apply()`), putting them back when the service goes, with the
+  key untouched. `odi_switch.mgmt_vlan_clash` reads the VID held out,
+  `network.sh vlan-status` and `omcli vlan` say so, and omcid logs
+  `event=mgmt_vlan` once per change (docs/TOOLS.md). Host tests:
+  `odi_switch_mgmt_test` (the driver), `network_vlan_test.sh`, `vlan-test.sh`
+  (omcid); **the driver and omcid parts have not run on a stick yet**.
+  Refs #457.
 - `omcli vlan` and the omcid start-up line say which VLAN handling is in
   force. With `VLAN_CFG_TYPE` other than 1 the OLT's rules are in charge, but
   the `handling` line said `transparent` and the `vlan mode` line said
@@ -15,7 +50,6 @@ listed here.
   as the builder treats it. The line points to `omcli services` for the rules
   the OLT provisioned. `src/omci/vlan-test.sh` covers type 0, 1 and 2 with
   mode 0 and 1, type 1 with mode 2, and type 1 mode 1 without a priority. Refs #526.
-
 - Releases: confd v1.22.0. The web UI gains the time zone setting
   (`POSIX_TZ_STRING`, Config > Services) beside the NTP server, applied at once
   through `apply.sh tz`. The asset hashes in src/release-sha256.txt are the

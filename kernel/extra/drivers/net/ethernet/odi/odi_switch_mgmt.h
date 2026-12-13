@@ -52,11 +52,31 @@
  * always recognised by the RX hooks, which read it without the lock. */
 extern volatile uint32_t odi_sw_mgmt_vid;
 
+/* The VLANs the OLT provisions for a service, as omcid last said
+ * (odi_switch.service_vids), one bit per VID. The management VLAN never
+ * takes one of them: its rules would trap the service frames of that VID
+ * from the host port and drop them from the PON (docs/SWITCH.md, "The
+ * management VLAN"). */
+#define ODI_SW_MGMT_SVC_BITS	4096U
+#define ODI_SW_MGMT_SVC_LONGS	(ODI_SW_MGMT_SVC_BITS / (8U * sizeof(unsigned long)))
+
+/* The VID asked for while a service of the OLT holds it, 0 when the rules
+ * hold what was asked for (or nothing was). The asked-for VID is kept by
+ * the caller, so the rules come back by themselves when the service goes. */
+extern uint32_t odi_sw_mgmt_clash;
+
+/* Remember the set of service VIDs (ODI_SW_MGMT_SVC_LONGS words, bit n the
+ * VID n); no write, call odi_sw_mgmt_apply() with the VID asked for after. */
+void odi_sw_mgmt_svc_set(const unsigned long *map);
+const unsigned long *odi_sw_mgmt_svc_map(void);
+
 /* Put the rules on `vid`, or take them out with 0: the old rules go first,
  * valid bit first. 0 or a negative errno: -EINVAL for a VID outside 2 to
  * 4094, the table engine error when a write timed out (both rules are then
  * left invalid and odi_sw_mgmt_vid is 0). Applying the VID already in
- * writes nothing. */
+ * writes nothing. A `vid` that a service holds is not installed (the rules
+ * stay out or go out, 0 is returned and odi_sw_mgmt_clash is `vid`); it goes
+ * in when the set changes and the next call finds it free. */
 int odi_sw_mgmt_apply(uint32_t vid);
 
 /* After the boot clean of the ACL tables (odi_switch_boot_init()): the

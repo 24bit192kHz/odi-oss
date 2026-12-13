@@ -2432,10 +2432,53 @@ and the ONU in O5. That trial found the template write too wide: template 0
 word 0 read 0x0100c101 before and 0x00000009 with the VLAN on, and stayed
 so after it went off. It now writes slot 0 alone and puts its code back.
 
+### A VLAN the OLT uses
+
+The rules trap the C-tagged frames of the VID from the host port and drop
+the ones from the PON, so a VID that the OLT provisions for a service would
+cut that service: the host side of it never reaches the fibre. This was
+how a stick was lost (the OLT added VLAN 2 to the untagged frames of the
+internet service, and `MGMT_VLAN=2` was set). Three layers keep the VID
+away from the services, the last one independent of the other two:
+
+- omcid writes the VIDs its bridge rules name to `odi_switch.service_vids`
+  at the end of every rebuild of the bridge connections (a list with ranges,
+  `2,100-110`; empty for none): the filters, the tags the rules add or
+  rewrite to, the tag a rule leaves on the PON side, and the VLANs of the
+  multicast profile, both the one a multicast rule matches and the one a
+  replace rule writes. `[hw] service VIDs: ...` in its log says what it wrote.
+- `network.sh` (and so `apply.sh mgmt-vlan`) and the web UI refuse a
+  `MGMT_VLAN` in that list ("VLAN 2 is used by the OLT for a service"),
+  except the VID the switch already holds out (`mgmt_vlan_clash`): that is the
+  saved setting, and it is left alone. The list is only what omcid last said:
+  empty at boot, before omcid has provisioned anything, and after that the
+  last one written, which stays in the driver when omcid restarts until the
+  new omcid has rebuilt.
+- The driver keeps the rules out while the VID asked for is in the list
+  (`odi_sw_mgmt_apply()`): if it is on when a service takes the VID the rules
+  go out (valid bit first, as always), and if the VID is in the list when it
+  is asked for they are not written. The VID asked for stays in
+  `odi_switch.mgmt_vlan`, and `odi_switch.mgmt_vlan_clash` reads that VID
+  while a service holds it (0 otherwise); when the service goes, the next
+  list omcid writes brings the rules back. The kernel logs `management VLAN
+  N suspended` and `... no service of the OLT holds it any more`, omcid
+  `event=mgmt_vlan` (docs/TOOLS.md). The `mgmt` device is left as it is: the
+  driver cannot remove it, and what a frame of the held VID does on the
+  device with the rules out is not measured (the PON isolation and the NIC
+  drop of PON frames are unchanged either way).
+
+Why the driver, not omcid or `network.sh`, makes the decision: it holds the
+VID asked for and the rules in one place under one lock, so the change is one
+step that cannot leave the rules half in; omcid does not run programs, and a
+script it signalled would be one more polling or signalling mechanism. `network.sh vlan-status` says on, off or suspended.
+
 ### Checking it on a stick
 
 - `cat /sys/module/odi_switch/parameters/mgmt_vlan`: the VID, 0 when off;
   the kernel log has one `odi_switch: management VLAN` line a change.
+  `service_vids` lists the VLANs of the OLT, `mgmt_vlan_clash` is the VID
+  held out by one of them (0 for none), and `network.sh vlan-status` says it
+  in words.
 - `ip -d link show mgmt` and `ip -4 addr show dev mgmt`: the device, its
   VID and address.
 - From the router, on the VLAN: ping, ssh and the web UI answer; from the

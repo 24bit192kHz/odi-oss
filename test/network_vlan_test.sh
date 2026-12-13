@@ -14,7 +14,10 @@
 # the device and out after it; a rerun changes nothing; the dry run changes
 # nothing; a new address or VID moves only what changed; every refusal turns
 # the VLAN off and says why; a safe-mode boot applies none; a kernel without
-# the parameter, and a parameter that refuses the VID, leave no device.
+# the parameter, and a parameter that refuses the VID, leave no device; a VID
+# the OLT provisions for a service (the driver list service_vids, a plain file
+# here) is refused, a VID outside every entry of it is not; vlan-status says
+# on, off and suspended (mgmt_vlan_clash).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 N=$PWD/rootfs/skeleton/etc/scripts/network.sh
@@ -97,6 +100,7 @@ run() {
 	env IFSTATE="$T/if" IFCONFIG="$T/ifconfig" SYSNET="$T/sys" CONF="$T/cs.xml" \
 	    HSCONF="$T/hs.xml" OVERRIDE="$T/lan-ip" SAFE_FLAG="$T/safe-mode" \
 	    IPROUTE="$T/ip" TIMEOUT="$T/timeout" ODI_CONF="$T/odi.conf" TRIAL="$T/trial" \
+	    VLAN_SVC="$T/svc" VLAN_CLASH="$T/clash" \
 	    VLAN_PARAM="${PARAM_PATH:-$T/param}" PARAM="${PARAM_PATH:-$T/param}" IPLOG="$T/iplog" \
 	    PARAM_FAIL="${PARAM_FAIL:-0}" \
 	    sh "$N" "$@" 2>&1
@@ -219,6 +223,94 @@ t "addr: its line is the last" "network: mgmt VLAN 4000 192.168.40.2/30 (managem
   "$(echo "$out" | tail -n 1)"
 out=$(run addr -n)
 t "addr -n: the VLAN kept" "network: mgmt keeps VLAN 4000 192.168.40.2/30" "$(echo "$out" | tail -n 1)"
+
+
+# 13. A VID the OLT provisions for a service is refused, from a list of VIDs
+#     and ranges as the driver prints it; any other VID passes.
+: > "$T/svc"; : > "$T/clash"
+keys - -
+run vlan > /dev/null
+echo "2,100-110,4000" > "$T/svc"
+refuse "a service VID, the first entry" 2 192.168.40.2/30 "MGMT_VLAN=2: VLAN 2 is used by the OLT for a service"
+refuse "inside a service range" 105 192.168.40.2/30 "MGMT_VLAN=105: VLAN 105 is used by the OLT for a service"
+refuse "the first of a range" 100 192.168.40.2/30 "MGMT_VLAN=100: VLAN 100 is used by the OLT for a service"
+refuse "the last of a range" 110 192.168.40.2/30 "MGMT_VLAN=110: VLAN 110 is used by the OLT for a service"
+refuse "the last entry" 4000 192.168.40.2/30 "MGMT_VLAN=4000: VLAN 4000 is used by the OLT for a service"
+echo "2,100-110,4001" > "$T/svc"
+keys 111 192.168.40.2/30
+run vlan > /dev/null
+t "just past a range: allowed" "111 192.168.40.2/30" "$(dev)"
+keys 4000 192.168.40.2/30
+run vlan > /dev/null
+t "an entry that is not the VID: allowed" "4000 192.168.40.2/30" "$(dev)"
+echo "20" > "$T/svc"
+keys 2 192.168.40.2/30
+run vlan > /dev/null
+t "2 is not 20: allowed" "2 192.168.40.2/30" "$(dev)"
+: > "$T/svc"
+echo "2" > "$T/svc"
+echo 0 > "$T/param"
+keys 2 192.168.40.2/30
+out=$(run vlan -n)
+t "dry run says the same" "1" "$(echo "$out" | grep -c 'MGMT_VLAN off: MGMT_VLAN=2: VLAN 2 is used by the OLT')"
+echo "garbage,,x-y" > "$T/svc"
+keys 4000 192.168.40.2/30
+run vlan > /dev/null
+t "a list it cannot read: no refusal" "4000 192.168.40.2/30" "$(dev)"
+rm -f "$T/svc"
+run vlan > /dev/null
+t "no list (an old kernel, nothing said yet): no refusal" "4000 192.168.40.2/30" "$(dev)"
+
+# 14. vlan-status.
+: > "$T/svc"; : > "$T/clash"
+keys - -
+echo 0 > "$T/param"
+rm -f "$T/sys/mgmt" 2>/dev/null; rm -rf "$T/sys/mgmt"
+t "status, off" "network: management VLAN off" "$(run vlan-status)"
+keys 4000 192.168.40.2/30
+echo 0 > "$T/param"
+t "status, key set but not applied" "network: management VLAN off, though MGMT_VLAN=4000 is set: see the network lines of the services log" "$(run vlan-status)"
+run vlan > /dev/null
+t "status, on" "network: management VLAN 4000 on (mgmt 4000 192.168.40.2/30)" "$(run vlan-status)"
+echo 4000 > "$T/clash"
+t "status, suspended" "network: management VLAN 4000 suspended: VLAN 4000 is used by the OLT for a service; MGMT_VLAN stays set and the VLAN comes back when the OLT stops using it" "$(run vlan-status)"
+t "status changes nothing" "0" "$(changes)"
+: > "$T/clash"
+
+# 15. A suspended VLAN survives the scripts that run network.sh again (addr,
+#     vlan, the management address trial and its revert): the VID is in
+#     service_vids and in the parameter, so the parameter stays, the VLAN
+#     comes back when the OLT lets go, and vlan-status says suspended.
+: > "$T/svc"; : > "$T/clash"
+rm -rf "$T/sys/mgmt"
+keys 4000 192.168.40.2/30
+echo 0 > "$T/param"
+run vlan > /dev/null
+echo 4000 > "$T/svc"; echo 4000 > "$T/clash"
+for m in vlan addr; do
+	out=$(run $m)
+	t "suspended, $m: the parameter keeps the VID" "4000" "$(param)"
+	t "suspended, $m: the device stays" "4000 192.168.40.2/30" "$(dev)"
+	t "suspended, $m: no refusal line" "0" "$(echo "$out" | grep -c 'MGMT_VLAN off')"
+	t "suspended, $m: never wrote the parameter" "0" "$(grep -c 'switch 0' "$T/iplog")"
+	t "suspended, $m: status says suspended" "1" "$(run vlan-status | grep -c 'management VLAN 4000 suspended')"
+done
+# A new address while suspended still reaches the device.
+keys 4000 192.168.41.2/30
+run vlan > /dev/null
+t "suspended, new address: the device takes it" "4000 192.168.41.2/30" "$(dev)"
+t "suspended, new address: the parameter keeps the VID" "4000" "$(param)"
+# Another VID in the list while the parameter holds a different one is still refused.
+keys 4001 192.168.41.2/30
+echo "4001" > "$T/svc"
+run vlan > /dev/null
+t "a different VID in the list: refused as before" "none 0" "$(dev) $(param)"
+# The OLT lets go: the next run with the list empty is a plain on.
+: > "$T/svc"; : > "$T/clash"
+keys 4000 192.168.40.2/30
+run vlan > /dev/null
+t "released: on again" "4000 192.168.40.2/30 4000" "$(dev) $(param)"
+: > "$T/clash"
 
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

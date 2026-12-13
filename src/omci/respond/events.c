@@ -1243,6 +1243,38 @@ void ev_uni_lock(uint16_t inst, int port, const char *action)
 	ev_emit(&e, action[0] == 'a' ? EV_SEV_WARNING : EV_SEV_NOTICE);
 }
 
+/* The management VLAN (MGMT_VLAN) and the VLANs of the OLT services
+ * (apply_bridge.c, svc_vids_publish): the switch driver keeps the rules out
+ * while a service holds the VID, so the line says it, once per change. action
+ * is suspended (a warning: the owner asked for a VLAN the OLT uses, the
+ * service wins and the management VLAN is not reachable) or resumed (no
+ * service holds the VID any more and the rules are back). */
+void ev_mgmt_vlan(unsigned vid, const char *action)
+{
+	static unsigned held;
+	struct evline e;
+
+	if (action[0] == 's') {
+		if (held == vid)
+			return;
+		held = vid;
+	} else {
+		unsigned was = held;
+
+		/* vid is the VID asked for now: 0, or another one, means the
+		 * owner changed it meanwhile, and nothing is resumed. */
+		held = 0;
+		if (!was || was != vid)
+			return;
+	}
+	ev_begin(&e, "mgmt_vlan");
+	ev_num(&e, "vid", vid);
+	ev_str(&e, "action", action);
+	if (action[0] == 's')
+		ev_str(&e, "reason", "olt_service_uses_vid");
+	ev_emit(&e, action[0] == 's' ? EV_SEV_WARNING : EV_SEV_NOTICE);
+}
+
 /* A driver command the kernel refuses as not implemented, for a request the
  * OLT made (a Set of the DSCP map, the rate limiter, the UNI frame size or
  * loopback, the ToD info, the GEM block length). The OLT is answered success

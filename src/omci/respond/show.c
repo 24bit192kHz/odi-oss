@@ -922,10 +922,14 @@ uint32_t cli_vlan(void)
 	}
 	{
 		struct cfg_snap live;
+		unsigned clash = mgmt_vlan_clash();
 
 		cfg_snap_take(&live);
 		cfg_load_vlan();
 		cfg_show_vlan();
+		if (clash)
+			out_fmt("mgmt vlan   %d suspended: the OLT uses VLAN %d for a service (MGMT_VLAN is kept, and applies again when the OLT stops using it)\n",
+				(long)clash, (long)clash);
 		show_not_applied(&live, CFGD_VLAN | CFGD_FWDOP | CFGD_EAPOL);
 		vlanCfg = live.vlan;
 	}

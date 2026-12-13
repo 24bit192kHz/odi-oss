@@ -94,6 +94,8 @@ static void usage(void)
 	    "              instead of /proc/odi_gpon/status (test only)\n"
 	    "  -l file     read the UNI link bit from this file instead of\n"
 	    "              the odi_switch host_link parameter (test only)\n"
+	    "  -M dir      the odi_switch parameter directory: service_vids is\n"
+	    "              written and mgmt_vlan read there (test only)\n"
 	    "  -m file     read the bridge MAC address of class 46 from this\n"
 	    "              file instead of the sysfs one of eth0 (test only)\n"
 	    "  -n file     read the FEC counters from this file instead of\n"
@@ -209,6 +211,11 @@ int main(int argc, char **argv)
 		/* -l file: the UNI link bit (0 or 1), for the same reason. */
 		else if (str_eq(argv[i], "-l") && i + 1 < argc) {
 			uni_link_path = argv[++i];
+		}
+		/* -M dir: where the odi_switch parameters service_vids and
+		 * mgmt_vlan are, for the same reason. */
+		else if (str_eq(argv[i], "-M") && i + 1 < argc) {
+			mgmt_param_dir = argv[++i];
 		}
 		/* -m file: the stick MAC address, "aa:bb:cc:dd:ee:ff", for class
 		 * 46 instead of /sys/class/net/eth0/address; under qemu the
