@@ -5,6 +5,12 @@ listed here.
 
 ## Unreleased
 
+- docs/TOOLS.md: how to give the stick NTP when the router serves NTP only on
+  its LAN segments and reaches the stick through an address on its WAN port: a
+  host route to one public NTP server, and source NAT plus one firewall rule
+  on the router (worked out by a reporter on a Keenetic). It says that the OLT
+  time only aligns the PM intervals and never sets the clock, and that a
+  `LAN_ROUTES` change is a 90 s trial that replaces the whole list. Refs #562
 - Docs and comments of the management VLAN guard corrected: the list in
   `odi_switch.service_vids` is not emptied when omcid restarts (it stays as
   omcid last wrote it until the new omcid has rebuilt), and the VID the switch

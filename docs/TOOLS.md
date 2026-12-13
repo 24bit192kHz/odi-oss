@@ -539,6 +539,36 @@ line; `last_sync` is the epoch time of the last event that was not
 `svc-ntpd.sh` removes the file on every start, so a new server or a
 disabled NTP never shows an old sync.
 
+**When the router cannot be the NTP server.** The stick has no battery-backed
+clock, so without NTP it starts at 1970 on every boot, and the OLT cannot
+fix that: the OMCI Synchronize time message only places the 15-minute
+performance-monitoring intervals (`omcid` passes the hour, minute and second
+to `pm_sync_time()`), and nothing on the stick sets the system clock from
+it, whatever time the OLT sends. NTP is the only source. Most
+routers (MikroTik, OpenWrt, pfSense) can serve NTP to the stick's subnet
+directly. A router that reaches the stick through an address on its WAN port
+and serves NTP only on its LAN segments (a Keenetic, for one) can still let the
+stick reach one public NTP server:
+
+- on the stick: a host route to that server through the router
+  (`LAN_ROUTES="162.159.200.1/32 via <router address>"`, Config > Network >
+  Static routes) and `NTP_SERVER=162.159.200.1`. The new `LAN_ROUTES` value
+  replaces the whole list, so add this entry to the routes already there
+  instead of typing it alone. A change of `LAN_ROUTES` is a trial: it
+  reverts by itself after 90 s unless you confirm it (Keep in the web UI, or
+  `mgmt-addr.sh confirm`);
+- on the router: source NAT for the stick's address only, and a firewall rule
+  that lets that address reach that one server on UDP 123. On a Keenetic:
+  `ip nat <stick address> 255.255.255.255`, then
+  `access-list _WEBADMIN_ISP permit udp <stick address> 255.255.255.255
+  162.159.200.1 255.255.255.255 port eq 123` and
+  `interface ISP ip access-group _WEBADMIN_ISP in`. Without the NAT the
+  request leaves with the stick's private address and no reply comes back.
+
+`ntpd -q -n -p <server>` on the stick prints `setting time to ...` once the
+path works. Nothing else is opened: the route is one host, not a default
+route.
+
 ### `igmpd` -- IGMP snooping (opt-in)
 
     igmpd [-w] [-d] [-6] [-f] [-n COUNT]
