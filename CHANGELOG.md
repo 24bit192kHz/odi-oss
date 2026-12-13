@@ -31,7 +31,7 @@ listed here.
 - OMCI: `OMCI_MCAST_VID` reads leading zeros as the other numeric keys of
   omcid do: `0210` is 210 and `02104` is 2104, where `0210` was accepted and
   `02104` refused for its length. A value past 4094, with a sign or a space, or
-  longer than the buffer is still ignored whole. Refs #596.
+  of more than 7 characters (zeros included) is still ignored whole. Refs #596.
 
 - Docs and tests: with `SVLAN_TPID_8100=1`, a class 171 default row that passes
   its frames builds no rule, as without the setting, and is not refused as an
