@@ -1030,6 +1030,60 @@ int main(void)
 		ok(accepted == 0, "count 224: no S-tag rule is placed on a pattern 1 row");
 	}
 
+	puts("priority from the DSCP (issue 526, treatment priority 15):");
+	odi_mock_reset();
+	odi_switch_cmd_reset_state();
+	/* Untagged frames get VID 100 and the priority the DSCP map gives. The
+	 * action word 1 is worked out from the field list: C-tag priority
+	 * source (bits 23..21) 5 = the DSCP map, C-tag VID source (20..18) 1,
+	 * the priority value 0, VID 100 at bit 3, C-tag action 1 (add). */
+	build(e, 15, 4096, 0,  15, 4096, 0, 0,   0, 15, 4096, 0,  EVTOCD_T_PRI_FROM_DSCP, 100, 4);
+	ok(add_entry(e, 0x8100, 0x8100, 0, &why) == 0, "untagged -> C-tag VID 100, priority from the DSCP");
+	r = row_of(upstream_id, 0);
+	care = CARE_US_BASE;
+	ok_row("upstream: no tags from port 0; add VID 100, priority source the DSCP map",
+	       RULE(UNI0), MASK(care, UNI0),
+	       (5U << 21) | (1U << 18) | (100U << 3) | (1U << 1), US_FLOW | S_TRANSP, r);
+	r = row_of(downstream_id, 1);
+	d = W1_DS | W1_CT | W1_VID(100);
+	care = CARE_DS_BASE | VIDM;
+	ok_row("downstream: C-tag VID 100 at any priority -> remove it",
+	       RULE(d), MASK(care, d), (2U << 1) | DS_FWD_A1, DS_FWD_A2 | S_TRANSP, r);
+	ok(!wrote(0x1c0d4U) && !wrote(0x1c0f4U),
+	   "a rule alone writes neither the DSCP map nor the priority weights");
+	drop_entry();
+
+	/* The same on a single tag: VID 100 rewritten to 200, priority from the DSCP. */
+	build(e, 15, 4096, 0,  8, 100, 0, 0,   1, 15, 4096, 0,  EVTOCD_T_PRI_FROM_DSCP, 200, 4);
+	ok(add_entry(e, 0x8100, 0x8100, 0, &why) == 0, "C-VID 100 -> 200, priority from the DSCP");
+	r = row_of(upstream_id, 0);
+	d = W1_CT | W1_VID(100) | UNI0;
+	care = CARE_US_BASE | VIDM;
+	ok_row("upstream: VID 100 from port 0 -> assign 200, priority from the DSCP map",
+	       RULE(d), MASK(care, d), (5U << 21) | (1U << 18) | (200U << 3) | (1U << 1),
+	       US_FLOW | S_TRANSP, r);
+	drop_entry();
+
+	/* The S-tag is not known to take it: the descriptor is refused whole. */
+	{
+		struct evtocd_plan p;
+		struct omci_vlan_oper vr;
+		struct omci_bdgconn b;
+		struct evtocd_entry t;
+
+		build(e, 15, 4096, 0,  15, 4096, 0, 0,   0, 15, 4096, 0,  3, 300, EVTOCD_T_TPID_OUTPUT_DEI_0);
+		evtocd_decode(e, &t);
+		ok(evtocd_plan(&t, 0x8100, 0x88a8, &p) == 0, "untagged -> S-VID 300 is a plan");
+		evtocd_plan_oper(&p, &vr);
+		ok(odi_switch_cmd(51, (bdg_conn(&b, next_id, OMCI_DIR_US, 5, 4, 5, &vr), &b), sizeof b) == 0,
+		   "the same rule with a literal priority is accepted");
+		release(next_id);
+		vr.outer_act.pri_op = OMCI_PRIOP_FROM_DSCP;
+		bdg_conn(&b, next_id, OMCI_DIR_US, 5, 4, 5, &vr);
+		ok(odi_switch_cmd(51, &b, sizeof b) != 0, "an S-tag priority from the DSCP is refused by cmd 51");
+		release(next_id);
+	}
+
 	puts("registers a line with no rule of this kind sees:");
 	{
 		unsigned int i, w = 0;

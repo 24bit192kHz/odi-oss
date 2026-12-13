@@ -75,7 +75,7 @@ t "an empty key is recorded empty"          "cs LOID_OLD=" "$(grep ' LOID_OLD=' 
 t "an odi-only key from odi.conf"           "odi ONU_HW_VERSION=HW1" "$(grep ' ONU_HW_VERSION=' "$SNAP")"
 t "a key in no store is recorded absent"    "- GPON_PLOAM_FORMAT" "$(grep 'GPON_PLOAM_FORMAT' "$SNAP")"
 t "ELAN_MAC_ADDR2 does not match the MAC"   "hs ELAN_MAC_ADDR=020000000001" "$(grep ' ELAN_MAC_ADDR=' "$SNAP")"
-t "twelve key lines"                        "12" "$(grep -c -E '^(cs|hs|odi|-) ' "$SNAP")"
+t "thirteen key lines"                      "13" "$(grep -c -E '^(cs|hs|odi|-) ' "$SNAP")"
 t "no temp file left"                       "0" "$(find "$T/c" -name '*.tmp.*' | wc -l | tr -d ' ')"
 
 # Never overwritten by a later boot.
@@ -167,6 +167,27 @@ fresh
 id snapshot >/dev/null
 sedi 's/^cs LOID=.*/cs LOID=a"b/' "$SNAP"
 t "a quote in a value is refused"           "1" "$(id restore >/dev/null 2>&1; echo $?)"
+# A snapshot taken by an image before ONU_VENDOR_ID has no line for it: it
+# is read, the key shows as absent, and restore keeps the current value.
+fresh
+id snapshot >/dev/null
+sedi '/ONU_VENDOR_ID/d' "$SNAP"
+out=$(id show 2>&1); rc=$?
+t "an older snapshot is read"               "0" "$rc"
+t "its missing later key shows absent"      "ONU_VENDOR_ID: (absent) same" "$(printf '%s\n' "$out" | grep '^ONU_VENDOR_ID:')"
+fl set ONU_VENDOR_ID HWTC >/dev/null
+fl set GPON_SN TEST00000099 >/dev/null
+out=$(id show 2>&1)
+t "and differs once it is set"              "ONU_VENDOR_ID: (absent) differs (now in odi)" "$(printf '%s\n' "$out" | grep '^ONU_VENDOR_ID:')"
+out=$(id restore 2>&1); rc=$?
+t "restore from it succeeds"                "0" "$rc"
+t "and puts the serial back"                "GPON_SN=TEST00000001" "$(get GPON_SN)"
+t "and keeps the later key as it is"        "ONU_VENDOR_ID=HWTC" "$(get ONU_VENDOR_ID)"
+t "and says it kept it"                     "1" "$(printf '%s\n' "$out" | grep -c 'ONU_VENDOR_ID: kept')"
+fresh
+id snapshot >/dev/null
+printf 'odi ONU_VENDOR_ID=HWTC\n' >> "$SNAP"
+t "a later key twice is still refused"      "1" "$(id restore >/dev/null 2>&1; echo $?)"
 fresh
 t "no snapshot: show fails"                 "1" "$(id show >/dev/null 2>&1; echo $?)"
 

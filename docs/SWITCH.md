@@ -36,7 +36,7 @@ in `odi_replay.h`):
 | board init | `odi_board_data.c`, compiled in | write | SoC |
 | sdkinit, one verb at a time | `sdkinit.bin` | read, then write | SoC, table rows, table fills |
 | module load | `modload.bin` | read, then write | table rows, table fills |
-| GPON boot init | `gpon_init.bin` | write, serial-number words substituted | table rows |
+| GPON boot init | `gpon_init.bin` | write, serial-number words substituted | none: the GPON table cleans are code ([GPON boot init](#gpon-boot-init)) |
 
 The read before a register write is the full-mask read-modify-write the
 capture shows (`reg = (reg & 0) | value`). It is kept as a real read: it
@@ -401,18 +401,20 @@ garbage and this one does not.
 ## Command leaves
 
 `odi_switch_dal.h` declares one leaf per group of switch-core writes an
-OMCI driver command makes; `odi_switch_cmd.c` calls them. Each leaf is the
-register sequence of the stock image for that command, captured on ISP1
-during provisioning (`test/fixtures/isp1-260922-boot5.txt`), with the
-fields that vary between instances as parameters.
-`test/odi_switch_dal_test.sh` replays each leaf into a bracket and
-compares it with the matching `test/fixtures/dal-cmd*.txt`, whose header
-names the capture lines it came from. The stock driver names of the
+OMCI driver command makes; `odi_switch_cmd.c` calls them. The leaves of
+commands 10, 23, 25, 30, 32, 51, 62 and 64 are the register sequence of the
+stock image for that command, captured on ISP1 during provisioning
+(`test/fixtures/isp1-260922-boot5.txt`), with the fields that vary between
+instances as parameters. `test/odi_switch_dal_test.sh` replays each of
+them into a bracket and compares it with the matching
+`test/fixtures/dal-cmd*.txt`, whose header names the capture lines it came
+from. The capture has no write of commands 11, 24, 53 or 67; where their
+registers come from is in their own sections. The stock driver names of the
 commands, from the command table of the shipped binary:
 
 | cmd | stock name | leaf | file |
 |---|---|---|---|
-| 10 | getTransceiverStatus | `odi_ddm_get` | `odi_ddm.c` |
+| 10 | getTransceiverStatus | `odi_ddm_get_stock` | `odi_ddm.c` |
 | 23 | setPriQueue | `odi_sw_ponmac_queue_add` (downstream), `odi_sw_ponq_queue_add` (upstream) | `odi_switch_qos.c` |
 | 24 | clearPriQueue | `odi_sw_ponq_queue_del` | `odi_switch_qos.c` |
 | 25 | cfgGemFlow | `odi_sw_gpon_usflow_set` (downstream), `odi_sw_ponq_us_gem_set`, `_sidvalid_set`, `_glb_th_set`, `_sid2qid_set` (upstream) | `odi_switch_ds_gem.c`, `odi_switch_qos.c` |
@@ -425,8 +427,9 @@ commands, from the command table of the shipped binary:
 | 67 | setUniPortRate | `odi_sw_uni_police_set`, `odi_sw_uni_shape_set` | `odi_switch_port.c` |
 | 64 | setFloodingPortMask | `odi_sw_l2_flood_mask_set` | `odi_switch_port.c` |
 
-- **cmd 62**: one write of `L2_LOOKUP_SETUP`, AGE_TICKS 3000 and
-  AGE_ON_LINK_DOWN 1. The leaf is a read-modify-write, because the
+- **cmd 62**: one write of `L2_LOOKUP_SETUP`, AGE_TICKS the value omcid
+  sends (the OLT ageing time in tenths of a second, 3000 for the 300 s
+  default; 3000 as well for a 0, as captured) and AGE_ON_LINK_DOWN 1. The leaf is a read-modify-write, because the
   register also holds CAM_FULL_ACTION, ARP_AS_KNOWN, the two multicast
   hash-mode bits and CAM_OFF; the capture shows one write because the
   register reads 0 at that point.
@@ -493,8 +496,9 @@ commands, from the command table of the shipped binary:
   sends `{type, data[32]}` with the type (2 temperature, 3 supply voltage,
   4 bias current, 5 Tx power, 6 Rx power, the `odi_ddm.h` selectors) as a
   big-endian word at bytes 0-3, and reads the A2h word back, big-endian,
-  at `data[0..1]`. The command is a DDM read through `odi_ddm_get()`,
-  both bytes under `odi_i2c_lock`. Its writes are the capture's: the
+  at `data[0..1]`. The command is a DDM read through `odi_ddm_get_stock()`
+  (each byte read once, as the capture has it), both bytes under
+  `odi_i2c_lock`. Its writes are the capture's: the
   A2h device select (0x234413a in `I2C_MASTER_SETUP`, port 1), the byte
   address in `I2C_BYTE_ADDR` (0xbc) and START in `I2C_CMD` (0xc4), once
   per byte; the five captured instances are A2h 98, 104, 102, 100 and 96,
@@ -570,15 +574,115 @@ chip:
 - **cmd 40** with a pause time of 0 (flow control off) succeeds, the host
   port already never sends PAUSE; anything else is refused, that is the
   operator's switch (`odi_switch.host_pause`), not the OLT's.
+- **cmd 52** (the DSCP map of class 171 attribute 8 and class 130) writes
+  the switch-wide DSCP-to-priority table, [DSCP to
+  priority](#dscp-to-priority); a priority above 7 or a short buffer is
+  refused and writes nothing; a MIB reset puts the table back to 0, and
+  only when a map was written.
 - **Still refused**, each with its reason in the log line of the command:
   34 (max frame size: the switch has two frame-length profiles, profile 1
   is the PON port's at 2031 bytes and the host, UNI 1 and the CPU port
-  share profile 0 at 16368, so a per-UNI limit would move the CPU's), 52
-  (DSCP remap; the path from the priority to the P-bit of an upstream frame
-  is not understood), 54 and 55 (MAC filters, ACL rules; omcid does not send
-  them), 56 (S-VLAN TPID, not sent), 59 and 60 (the dot1 rate limiters, an
-  ACL rule and a meter per GEM port, not built; omcid sends them for class
-  298) and 71 (UNI QoS, not sent).
+  share profile 0 at 16368, so a per-UNI limit would move the CPU's), 54 and
+  55 (MAC filters, ACL rules; omcid does not send them), 56 (S-VLAN TPID, not
+  sent) and 71 (UNI QoS, not sent).
+
+### Storm control
+
+Commands 59 and 60 are ME 298, the Dot1 rate limiter: three upstream rates a
+bridge (unknown-unicast flood, broadcast, multicast), each the CIR of a
+traffic descriptor. The chip has a storm control block per ingress port, so
+no ACL rule is involved: each class has an enable word (one bit a port) and a
+meter-select word (four bits a port), and one of sixteen shared meters does
+the policing. The registers are another open implementation's measurements of
+the same chip; the broadcast class on the UNI port was then measured on a
+stick of this tree (below, `tools/storm-control/storm-probe.sh`), the rest was
+not:
+
+| what | register | out of reset |
+|---|---|---|
+| unknown unicast, enable / meter select | `0x017040` / `0x017050` | 0 |
+| multicast, enable / meter select | `0x017044` / `0x017054` | 0 |
+| broadcast, enable / meter select | `0x017048` / `0x017058` | 0 |
+| meter m, high word, bits 18..0 the rate | `0x025004 + 8m` | `0x7ffff`, no limit |
+| meter m, low word, bits 16..1 the bucket, bit 17 the unit (1: packets) | `0x025008 + 8m` | bucket `0x3fff`, bytes |
+| meter exceeded latches, one bit a meter, write one to clear | `0x025084` | 0 |
+
+- **Unit.** G.988 gives the CIR in bytes a second; the meters measured to
+  drop a storm class count packets (a byte-mode meter bound to a class set
+  its latch with no drop seen). The driver divides the CIR by 64, the
+  smallest frame, which is a choice and not a measurement: a limit never
+  starves small broadcasts such as ARP, and larger frames pass at more bytes
+  a second than the CIR. The CBS is not used: every meter has the default
+  bucket.
+- **Which port.** The ME's ingress is the frames entering the UNI port (port
+  0, the host). The PON and CPU ports are refused. The other implementation
+  saw broadcasts that the switch hands to the CPU held back by neither storm
+  control nor its CPU limit, so the stick's own ARP and management are not
+  affected by a limit.
+- **Measured on the ISP2 test stick, 2026-12-12** (`storm-probe.sh`, meter 14 at 5 packets/s,
+  20 s windows, every register put back at the end):
+  - **UNI port (port 0), broadcast class: drops.** The host (the home router)
+    sent about 100 UDP broadcasts a second with a 40-byte payload. Without a
+    limit 1965 entered port 0 and 1965 left the PON port; with the meter bound
+    (enable word 0x1, select word 0xe, rate 5, unit bit 17 read back) 1968
+    entered and 107 left (100 expected), and the latch set. A packet-mode
+    meter bound to the broadcast class of port 0 holds the host broadcasts to
+    its rate.
+  - **CPU port (port 3), broadcast class: not policed.** The meter latched
+    but 400 of 400 broadcasts the stick sent still left, as without a limit.
+    The frames carry a CPU tag naming their destination ports, which may be
+    why: inferred.
+  - No global enable or action register is involved: the stock rate module
+    writes only the per-port enable, the selector and the meter.
+  - Not measured: the unknown-unicast and multicast classes on a stick of
+    this tree, the multicast class policing its own frames, and the
+    conversion from the CIR (below).
+- **Which classes.** Kind 0 (unicast flood) is the unknown-unicast class,
+  kind 1 broadcast, kind 2 (multicast payload) the multicast class. That the
+  multicast class polices its own frames is inferred, not measured (the
+  other implementation configured it and read it back, never offering
+  traffic, and it was not offered any here either); the unknown-multicast class is not used.
+- **Meters.** Fifteen of the sixteen are the pool: `odi_sw_meter_alloc()`
+  hands out the lowest free of meters 0 to 14 and `odi_sw_meter_free()` puts
+  one back at no limit, so the high ones stay free for a later user. Meter 15
+  is not the pool: module load sets it to rate 5000 in packet mode (low word
+  `0x00027fff`, `tools/regtrace/tables/modload.txt`), the meter the CPU port
+  queues are limited against. The driver never hands it out, resets or writes
+  it, a MIB reset included. Nothing else in the driver takes a meter today.
+- **Refused, changing nothing:** a CIR below 640 bytes a second (10 packets a
+  second: a malformed descriptor, not a plan, and it would cut the host off;
+  a refusal fails open), a kind past 2, a slot past 16, a mask with the PON or
+  CPU port, a second slot of the same kind on a port already limited (a class
+  has one selector a port), and no free meter among 0 to 14 (-12). A CIR of 0 or at or past
+  what the meter holds is "no limit": the slot is released. A delete of a slot
+  that is not held answers 15, as the stock driver does.
+- A MIB reset releases every slot, the classes and the meters back at reset.
+
+#### OLT requests the hardware path does not carry out
+
+Four things an OLT can provision reach the driver as a command the kernel
+refuses. omcid answers the OLT success, as it always did, stores the value,
+and changes nothing in the switch or the PON block. No capture shows an OLT
+reacting to a different answer, so the answer was left alone. What omcid
+writes is one line per class and command, for the life of the process, not
+one per Set (`event=unsupported`, docs/TOOLS.md); the kernel logs the same
+command once per boot. A field log that carries the line says the OLT asked
+for the thing in the second column.
+
+| ME (class) | driver command | what the OLT asked | what it means for you |
+|---|---|---|---|
+| 11 | 34 | a maximum frame size for the UNI (`what=uni_max_frame_size`) | the UNI keeps the limit the switch gives it (two frame-length profiles, see the list above), whatever the OLT sets |
+| 11 | 36 | a loopback on the UNI (`what=uni_loopback`) | no loopback is made; a loopback test from the OLT sees none |
+| 131 | 70 | the time of day (`what=tod_info`) | the ONU takes no time from the OLT |
+| 263 | 18 | the GEM block length (`what=gem_block_length`) | the PON block keeps its own block length |
+
+The other refused commands of the list above (54, 55, 56, 71) are never sent
+by omcid and have no line. Two more lines can appear though their command is
+carried out: `what=rate_limiter` (class 298, command 59 or 60) when the OLT
+asks for a limit the switch cannot give: on the PON or CPU port or on no
+port, in a slot past the last or of a kind past 2
+([Storm control](#storm-control)); `what=dscp_pbit_map` (command 52) only
+under a kernel without the DSCP map, never this one.
 
 ### Downstream queues
 
@@ -914,7 +1018,7 @@ The action, 67 bits over three words (word 0 is bits 95..64):
 |---|---|
 | 66..61, 60 | DSCP value, DSCP remark enable (0 so far) |
 | 59..57, 56 | CF priority, its enable: the internal priority the frame takes, which picks its queue on the egress port. 0 in the captures; a downstream row takes the priority of its flow's queue ([Downstream queues](#downstream-queues)) |
-| 55..53, 52..50 | C-tag priority source, C-tag VID source (1: the values below, the only value used) |
+| 55..53, 52..50 | C-tag priority source, C-tag VID source (1: the values below, the value used for both; the priority source is 5, the DSCP map, for a treatment priority of 15, [DSCP to priority](#dscp-to-priority)) |
 | 49..47, 46..35 | C-tag priority, C-tag VID |
 | 34..33 | C-tag action: 0 none, 1 add, 2 delete, 3 transparent |
 | 32..31 | upstream: drop/trap (0 forward); downstream: UNI action (3 forward to the port mask, every service row; 1 the row-255 force forward) |
@@ -1031,7 +1135,8 @@ read has measured.
 | EtherType filter on untagged frames, downstream (only the EAPOL rule of `VLAN_EAPOL_UNTAGGED`) | done: the same row in the second layout with the direction bit set, forwarded to the UNI, no tag change; the bottom-region REST rule stays upstream only. Like every downstream row it matches the frames of every GEM port. **Not run on this image**: another implementation measured a downstream EtherType row on its own driver (the slot, above); this driver's row has not been run on a stick | the measured EtherType slot, above, with the direction bit |
 | EtherType filter on tagged frames | refused | the EtherType behind a tag is not known |
 | VID copied from a tag whose VID the filter does not name (any-VID priority remap) | refused | whether C-tag action 1 with no VID source keeps the VID is not known |
-| priority copied between the two tags, or from the DSCP | refused unless the source is named in the filter, then done with its value | the source codes other than keep and assign are not known; DSCP needs a DSCP match |
+| priority copied between the two tags | refused unless the source is named in the filter, then done with its value | the source codes other than keep and assign are not known |
+| priority from the DSCP (treatment priority 15 of an added or replaced C-tag) | done: the row's C-tag priority source is the DSCP map written by cmd 52; the way back matches the VID at any priority. Refused for an S-tag, on the host lane, and on a mapper that splits the priorities over several GEM ports (the GEM port would have to follow a priority nobody knows yet). **The register path read back on a stick**; a rule provisioned by an OLT and the P-bit on the wire are not run, [DSCP to priority](#dscp-to-priority) | the register facts below; what the chip does with a non-IP frame is not known |
 | entry that discards the C-tagged frames of one VID (RemoveTags 3, not a default rule), the priority named or not | done, one ACL row on the UNI ports (a row for each priority when the table has an entry of that VID naming some: those priorities are left out, since the ACL decides first); nothing downstream | the ACL drop above |
 | discard of untagged frames, of every VID, of S-tagged or double-tagged frames, one that names an EtherType, or in a table that acts on S-tags, or with a rule of the same filter or of a priority only beside it | refused | VID 0 reads like no tag; the C-tag field behind an S-tag is not known; nothing orders two rules of one filter |
 | default rules: single-tag discard | done: tagged frames the table does not name are not passed | no row matches them, so they have no stream and are dropped |
@@ -1112,12 +1217,56 @@ through an OLT by anyone yet; only the drop on a C-tag has.
   and upstream only; a downstream discard of DsMode 5 to 8 is not carried out);
 - the EtherType of a frame behind a tag, and what the ACL's C-tag field holds
   for the C-tag behind an S-tag;
-- the VID and priority source codes other than "keep" and "assign" (so no
-  priority copied between tags, and none from the DSCP);
+- the VID and priority source codes other than "keep", "assign" and, for the
+  C-tag priority, the DSCP map (so no priority copied between tags);
 - whether a C-tag action 1 with no VID source keeps the VID (so a priority
   remap whose filter does not name the VID is refused);
 - what `SVLAN_POLICY` does to an S-tagged frame whose S-VID has no VLAN row
   (rows for the VIDs a rule matches are made, tagged on both ports).
+
+### DSCP to priority
+
+An extended VLAN treatment priority of 15 ("derive from the DSCP") puts the
+priority on a frame from the 64-entry map of class 171 attribute 8 (class
+130 has the same map). Two pieces of the switch carry it, and omcid and the
+driver join them:
+
+| piece | where | facts |
+|---|---|---|
+| the map | the DSCP-to-priority table, seven words from `0x01c0d4` | 64 entries of 3 bits, ten to a word, entry n at bits 3(n mod 10)+2..3(n mod 10) of word n/10; the last word holds entries 60 to 63; bits 31:30 unused; one table for the whole switch; all 0 at reset (the module-load and platform-init replays write 0 to every word) |
+| the action | upstream `CLS_US_ACTION` bits 55..53, `CPRI_ACT` | 5 takes the priority from the DSCP map; 1 is the value in bits 49..47 |
+
+Cmd 52 (`odi_switch_cmd.c`, `cmd_dscp_remap()`) writes the table from the 64
+bytes omcid unpacks off the 24-byte attribute, three bits a code point, most
+significant first (`apply_uni.c`); a rule with `pri_op` `OMCI_PRIOP_FROM_DSCP`
+writes `CPRI_ACT` 5 (`gen_plane()` in `odi_switch_bdgconn.c`). The planner
+(`extvlan.c`) marks the plane (`pri_dscp`), the rule leaves with an unknown
+priority (the ignore sentinel in its out-style), and the downstream rule that
+undoes a pushed tag matches the VID at any priority. The rule log says
+`ext-vlan pri-from-dscp`, and `omcli dump conn` prints `priority: from the
+DSCP`.
+
+What the table does not do on its own: it sets the priority of a frame only
+where the DSCP weight of the priority-selection word (`0x01c0f4`, bits 8:6 of
+the table in force) is non-zero, and nothing here sets that weight, so the map
+changes no queue. That the CF action reads this table, and not only the
+internal priority a weight would derive from it, is what the register map's
+action list says; it has not been measured here. `tools/dscp-probe/dscp-probe.sh`
+is the experiment for the stick: it writes a known map and reads it back,
+writes the action row at a free index and reads it back, and puts both back.
+**Measured on the ISP2 test stick** (PR #611, the probe, everything put back):
+the map written through the registers read back word for word, the port
+priority and the weights were unchanged, and an action row with C-tag priority
+source 5 was stored and read back with its rule row invalid. What a
+frame's P-bit is on the wire needs a tagged capture past the PON port (a
+tester on the line) and is not measured.
+
+Where the facts came from: the register addresses and the action codes are
+from the field lists of the chip's register map (the source the other names
+in this file use) and agree with another open implementation's measurements
+of the same table (word layout, 64 entries, all 0 at reset, the DSCP weight
+at bits 8:6). Set by a second class 171 instance with another map, the table
+is replaced: one map serves every rule.
 
 ### MIB counters
 
@@ -1142,6 +1291,16 @@ oversize counts, the frame-size buckets, TxFragments, TxJabbers,
 TxCRCAlignErrors, RxUndersizeDropPkts), and the counters no register row
 names at all (dot1dPortDelayExceedDiscards, dot1dTpHcPortInDiscards,
 dot3StatsAlignmentErrors, dot3StatsFrameTooLongs, dot3OutPauseOnFrames).
+
+`/proc/odi_sw_mib` (odi_reg.c) lists the 33 counters of port 0, the UNI, that
+omcid builds the Ethernet PM classes from (`odi_sw_uni_mib[]` in
+`odi_switch_mib.c`; `docs/TOOLS.md`, "Performance monitoring history data"), as
+`ctr <name> <value>` lines like `/proc/odi_gpon/counters`: the raw hardware
+values, 32-bit ones wrapping, never cleared by the driver. The receive
+counters are what the UNI took in from the host (upstream), the transmit
+counters what the switch sent to it (downstream). On the ISP2 test stick
+every one of the 33 equalled what `diag mib dump counter port 0` showed, and
+over 10 s the frames by size added up to the frames by kind, both ways.
 
 ## Downstream AES
 
@@ -1678,7 +1837,7 @@ chip apply the profile's treatment on the ACL VLANs too.
 | 3 | C-tag rewritten with the TCI's VID and priority |
 | 4 | C-tag VID rewritten, its own priority (and DEI) kept |
 | 2 | the C-tag kept and an S-tag (TPID 0x88a8) with the TCI pushed in front: the classifier replaces a C-tag, it does not stack a second one |
-| 5, 6, 7 | none, logged: the service package table does not select by VID here (`docs/TOOLS.md`) |
+| 5, 6, 7 | none, logged: these use the service package VID, and the service package table does not select a profile by VID here (`docs/TOOLS.md`) |
 
 Left out, each logged once: VLAN (ANI) 0 (untagged groups) and 4097 (any
 tagged frame), since a rule on them would take unicast frames too, and
@@ -1688,6 +1847,18 @@ rule; a TCI with DEI 1 for types 2 and 3 (no DEI field in the classifier),
 and VID 4095. `OMCI_CUSTOM_MCAST` bit 1 reads the type as 1 whatever the
 OLT set, as its stock plugin (`cf_force_ds_mcast_untagged`) does by writing
 1 over the first byte; omcid keeps the attribute as the OLT set it.
+
+The profile is the ME 309 the subscriber (ME 310) points at, or the ME 65531
+(the extended, CTC multicast operations profile) when no 309 has that
+instance; with a service package table the profile is the first row's and the
+VLANs are those of every named profile's lists (`docs/TOOLS.md`, "Which
+profile is used"). The private multicast tag ME 65282, attribute 1
+`TagStrip`, reads as the same override as `OMCI_CUSTOM_MCAST` bit 1: a row
+of 1 strips the downstream multicast tag on the VLANs the profile names (and
+the VID 0 row of the manual mode), a row of 0 says nothing, and a Delete of
+the row takes the strip away. That reading is inferred from the name of the
+class and the stock firmware's string for it; no OLT on file sends one, and
+the dry-run descriptors of the test are the ones the override makes.
 
 The rules go in front of the port's own rules, which stay: the manual tag's
 removal (`manual-remove`, the stock rule: C-tag VID 0 priority 0, both tags
@@ -1870,8 +2041,9 @@ signal, the holder of the probes ending) leaves the switch as found;
 #### What is not known
 
 The copy rule follows another implementation's decoded layout and the one
-rule the stock replay writes; it has not been run here, and neither has a
-frame been matched against a static multicast row (the row layout was
+rule the stock replay writes; the probe run below copied the host IGMP to
+the CPU with it, but no frame has been matched against a static multicast
+row yet (the row layout was
 checked by reading it back, `docs/KERNEL.md`). Whether the lookup is keyed
 on the MAC or on the group address follows `L2_LOOKUP_SETUP` bit 23, which
 reads 0 here (MAC); another implementation measured the MAC-keyed row
@@ -1984,8 +2156,10 @@ its alarm 0 and the bandwidth of ME 311 (`docs/TOOLS.md`, `igmpd`).
 | the count | 32 bits in the switch, folded into 64 by the kernel on every read (a byte counter wraps in 13.8 s at the full downstream rate; igmpd reads each second) |
 | hold | the open file of `/dev/odi_sw` that installed the first: its close removes them all; the probes and these exclude each other |
 
-The ACL map, then: entry 1 and template 3 the module-load replay, entry 8
-and template 6 the snooping copy, entries 16 to 47 and template 5 the
+The ACL map, then: entry 1 and template 3 the module-load replay, entries 6
+and 7 and template 0 the management VLAN ([The management
+VLAN](#the-management-vlan)), entry 8 and template 6 the snooping copy
+(entries 9 to 11 and template 2 its MLD rules), entries 16 to 47 and template 5 the
 extended VLAN discards, entries 48 to 63 and template 1 these counters,
 entries 88 to 95 and template 4 the probes; log counters 0 to 15 these, 16
 to 31 the probes. `test/odi_switch_mc_count_test.c` checks each rule by what
@@ -2227,3 +2401,171 @@ stick (an OMCI frame and host frames), and checks the port mask and
 `test/odi_switch_l2_test.c` checks the static row against the row the
 stick learned for its own MAC and against the static bit as igmpd's row
 showed it, and pins, moves and unpins MACs through its model of the table.
+
+
+## The management VLAN
+
+An opt-in way into the stick on a VLAN of the host link, tagged, beside the
+untagged management of `br0`: the router reaches the web UI, ssh and the
+exporter on that VLAN, and no frame of it goes up the fibre. Two odi-only
+keys turn it on (`MGMT_VLAN`, `MGMT_VLAN_ADDR`, docs/SETTINGS.md); off by
+default. It lives in fixed rules of its own, never in the rules omcid builds
+from the OLT's provisioning, and changes neither layer of [PON port
+isolation](#pon-port-isolation).
+
+### The rules
+
+`odi_switch_mgmt.c`, driven by `odi_switch.mgmt_vlan` (the VID, 0 none):
+
+| entry | ingress | match | action |
+|---|---|---|---|
+| 6 | UNI (port 0) | C-tag VID X, any priority | trap: forwarding decision 3, empty mask: to the CPU and nowhere else |
+| 7 | PON (port 2) | C-tag VID X, any priority | drop: forwarding decision 1, empty mask |
+
+Both on template 0, slot 0 the C-tag field (code 0x09, VID in bits 11:0, 0
+for an untagged frame); the rules compare no other slot. Only slot 0 is
+written, the other slots and the top bits of the word left as they are
+(the boot writes field codes into the template, and no other rule names
+it), and the code slot 0 held is put back when the VLAN goes off; a change
+of VID keeps it. The code kept is the one the boot left: the boot applies
+the parameter after the platform step and the replay. Each class word is 0x10, the forwarding decision
+alone. Both rules go in with the valid bit last and out valid bit first,
+the UNI rule last in and first out, and the ACL lookup and the permit for
+unmatched frames are turned on for their ports, never off (the boot already
+has both on for the UNI and the PON). A change of VID takes the old rules
+out first.
+
+Why these entries: the lowest matching entry decides, so they sit below the
+snooping copy (8 to 11, a mirror: the copy of a management VLAN IGMP frame
+would still go up the fibre) and the extended VLAN discards (16 to 47); the
+replayed rule (entry 1) applies no forwarding decision. Nothing the OLT's
+provisioning drives writes entries 0 to 7 or template 0: cmd 51 writes the
+classifier rows, VLAN rows 2 to 4094, the egress tag modes and the discards
+(16 to 47, template 5); snooping writes 8 to 11 and templates 6 and 2, the
+group counters 48 to 63 and template 1, the probes 88 to 95 and template 4.
+The boot empties the ACL tables (the platform step) and replays entry 1;
+`odi_switch_boot_init()` then writes the management rules again from the
+parameter, which `network.sh` set before, so they are in before omcid
+starts.
+
+**Entry 7 is not measured.** Whether an ACL rule on the PON ingress matches
+at all is open here (the probe run in [ACL probes](#acl-probes) saw two PON
+rules count nothing while the port received multicast, most likely not
+IPv4), and no line here sends a frame of the management VID from the OLT.
+It rests on another open implementation's measurements, which had an ACL
+drop act on each of the two ports and their own rule keep their management
+VLAN off the PON both ways. If it does not match, a frame of the VID from
+the fibre reaches the router as it would without the rule; the stick
+itself is cut from the fibre by the two isolation layers either way.
+
+### The CPU side
+
+A frame entry 6 takes arrives at the CPU with source port 0 and receive
+reason 134 (128 plus the entry), its tag still in the frame, so it reaches
+`eth0.2`, and a Linux 802.1Q device on `eth0.2` (`mgmt`, made by
+`network.sh`) takes it before the bridge `br0` does. What the stick sends on
+`mgmt` is tagged by the kernel in the frame and leaves through `eth0.2`'s
+transmit, port mask 0x1 and no VLAN operation in the descriptor ([Frames the
+stick sends](#frames-the-stick-sends)): no change to the NIC driver either
+way. The igmpd hook (`odi_omci.c`) leaves a frame of the management VLAN to
+the net device: igmpd would otherwise take a report the router sends on it
+and send it on toward the fibre. The web UI, ssh and the exporter listen on
+every address, so they answer on the VLAN address with no change.
+
+### Measured on a stick
+
+ISP2, 2026-12-09, `tools/mgmt-vlan/vlan-probe.sh` on an image without these
+rules (the probe writes the same rule by hand), the router on a VLAN device
+of its host port with `192.168.40.1/30`, the stick `192.168.40.2/30`, VID
+4000, the ONU provisioned (O5):
+
+- The rule (entry 6, template 0 slot 0 the C-tag, UNI ingress, VID 4000)
+  matched the router's frames: 321 in the first window, 376 in the second.
+- Counting only (forwarding as without the rule), 312 of the 321 already
+  reached the VLAN device on `eth0.2`, tag kept.
+- As a trap (class word 0x18 with the count, decision 3), 376 of 376
+  reached the VLAN device. The RX descriptor said reason 134 and source
+  port 0, its C-tag flag 0, and the frame bytes 12 to 15 were 0x8100 and
+  the TCI: the tag stays in the frame.
+- The stick reached the router on the VLAN: 20 of 20 pings, neighbour
+  REACHABLE, with VLAN row 4000 at 0 and every egress tag mode 0 as the
+  provisioning leaves them. No VLAN row is needed, and none is written.
+- Port 2 sent out 6 broadcast and multicast frames in the first window and
+  9 in the second: on this line the frames of VID 4000 did not go up
+  without the trap either, so that the trap keeps them off the PON is not
+  shown by contrast here. `rx_pon_dropped` stayed 0 and the ONU in O5.
+- The zeros plane of an ACL entry reads back with the valid bit of its
+  ones plane in word 0. Nothing in the kernel reads a rule back to compare
+  it (the boot clean reads only the ones plane for the valid bit, and
+  counts any non-zero word as a row in use, which a cleared entry has
+  none of).
+
+Not measured: entry 7 (above).
+
+The image with these rules, trialled on ISP2 the same day: the VLAN on
+(4000), moved to 4001 and off, live; from the router on the VLAN, ping 10
+of 10, the web UI, the exporter and ssh answered; `rx_pon_dropped` stayed 0
+and the ONU in O5. That trial found the template write too wide: template 0
+word 0 read 0x0100c101 before and 0x00000009 with the VLAN on, and stayed
+so after it went off. It now writes slot 0 alone and puts its code back.
+
+### A VLAN the OLT uses
+
+The rules trap the C-tagged frames of the VID from the host port and drop
+the ones from the PON, so a VID that the OLT provisions for a service would
+cut that service: the host side of it never reaches the fibre. This was
+how a stick was lost (the OLT added VLAN 2 to the untagged frames of the
+internet service, and `MGMT_VLAN=2` was set). Three layers keep the VID
+away from the services, the last one independent of the other two:
+
+- omcid writes the VIDs its bridge rules name to `odi_switch.service_vids`
+  at the end of every rebuild of the bridge connections (a list with ranges,
+  `2,100-110`; empty for none): the filters, the tags the rules add or
+  rewrite to, the tag a rule leaves on the PON side, and the VLANs of the
+  multicast profile, both the one a multicast rule matches and the one a
+  replace rule writes. `[hw] service VIDs: ...` in its log says what it wrote.
+- `network.sh` (and so `apply.sh mgmt-vlan`) and the web UI refuse a
+  `MGMT_VLAN` in that list ("VLAN 2 is used by the OLT for a service"),
+  except the VID the switch already holds out (`mgmt_vlan_clash`): that is the
+  saved setting, and it is left alone. The list is only what omcid last said:
+  empty at boot, before omcid has provisioned anything, and after that the
+  last one written, which stays in the driver when omcid restarts until the
+  new omcid has rebuilt.
+- The driver keeps the rules out while the VID asked for is in the list
+  (`odi_sw_mgmt_apply()`): if it is on when a service takes the VID the rules
+  go out (valid bit first, as always), and if the VID is in the list when it
+  is asked for they are not written. The VID asked for stays in
+  `odi_switch.mgmt_vlan`, and `odi_switch.mgmt_vlan_clash` reads that VID
+  while a service holds it (0 otherwise); when the service goes, the next
+  list omcid writes brings the rules back. The kernel logs `management VLAN
+  N suspended` and `... no service of the OLT holds it any more`, omcid
+  `event=mgmt_vlan` (docs/TOOLS.md). The `mgmt` device is left as it is: the
+  driver cannot remove it, and what a frame of the held VID does on the
+  device with the rules out is not measured (the PON isolation and the NIC
+  drop of PON frames are unchanged either way).
+
+Why the driver, not omcid or `network.sh`, makes the decision: it holds the
+VID asked for and the rules in one place under one lock, so the change is one
+step that cannot leave the rules half in; omcid does not run programs, and a
+script it signalled would be one more polling or signalling mechanism. `network.sh vlan-status` says on, off or suspended.
+
+### Checking it on a stick
+
+- `cat /sys/module/odi_switch/parameters/mgmt_vlan`: the VID, 0 when off;
+  the kernel log has one `odi_switch: management VLAN` line a change.
+  `service_vids` lists the VLANs of the OLT, `mgmt_vlan_clash` is the VID
+  held out by one of them (0 for none), and `network.sh vlan-status` says it
+  in words.
+- `ip -d link show mgmt` and `ip -4 addr show dev mgmt`: the device, its
+  VID and address.
+- From the router, on the VLAN: ping, ssh and the web UI answer; from the
+  untagged side as before.
+- `/proc/odi_nic`: `rx_pon_dropped` 0 as always.
+
+`test/odi_switch_mgmt_test.c` checks each rule by what it matches (the
+management VID from each port, other VIDs, untagged, the CPU), its action
+by bit, the order of the writes, a change of VID, the refusals, every
+failed write and the frame test of the hook; `test/network_vlan_test.sh`
+the keys, the order of the switch rule and the device, and every refusal.
+`tools/mgmt-vlan/vlan-probe.sh` stays: it measures the same on any image,
+and `test/vlan_probe_test.sh` runs it against a stub switch.

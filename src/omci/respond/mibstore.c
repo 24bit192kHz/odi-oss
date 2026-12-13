@@ -35,6 +35,10 @@ uint8_t serial[9];      /* 4 ASCII vendor id + 4 binary */
  *        own; the rest are pointers. The SIP credentials themselves are an
  *        authentication method (148) and the number a large string (157),
  *        both above
+ *   249  a private WAN connection in detail (WANConfigCataDeti): the
+ *        static address, mask, gateway and DNS servers, and the PPP user
+ *        name and password (attributes 4 to 12); the address mode, the
+ *        protocol and the status stay readable
  *
  * `last` is the last attribute masked; 0xff is every one from `first` on.
  * `log` keeps the contents of a Create, Set or Delete out of the log.
@@ -48,6 +52,7 @@ static const struct { uint16_t cls; uint8_t first, last, log; } secret_me[] = {
 	{ OMCI_ME_CTC_LOID_AUTH, 2, 3, 1 },
 	{ OMCI_ME_ONU_G, 10, 11, 0 },
 	{ OMCI_ME_SIP_USER_DATA, 3, 3, 1 },
+	{ OMCI_ME_PRIVATE_WAN_DETAIL, 4, 12, 1 },
 };
 
 int me_is_secret(uint16_t cls)
@@ -72,9 +77,10 @@ static int serial_src;
 
 /* The serial number, and why it is not simply read once at startup.
  *
- * rcS starts omcid at the "omcimods" pon step and programs the serial at the
- * "gponsn" step right after it, so the one read omcid used to make at startup
- * raced the step that sets it and, when it lost, answered 00000000 for the rest
+ * init starts omcid (the respawn entry svc-omcid.sh) while rcS.pon, at the same
+ * time, programs the serial at its "gponsn" step, so the one read omcid used
+ * to make at startup raced the step that sets it and, when it lost, answered
+ * 00000000 for the rest
  * of the run: ONU-G serial, `omcicli get sn`, `omcli state`, every MIB dump.
  *
  * So this is asked again until the kernel has a real one, from the places that
@@ -490,6 +496,8 @@ uint16_t set_reject_mask(const struct omci_class *c, uint16_t mask)
  *                part bits count only when the reported OMCC version is 0xA1
  *                or later: before that G.988 had one-part rows and the bits
  *                were reserved. (AclTableEntryOper.)
+ *                65531's rows carry the part in bits 13-12, so bit 11 is always
+ *                clear there; a (part, key) pair is told apart all the same.
  *   TBL_MCADDR   281/9 (12 bytes) and /10 (24): keyed by the GEM port and the
  *                secondary key, bytes 0..3; a row whose address bytes (the
  *                rest) are all zero deletes, anything else adds or replaces.
@@ -525,16 +533,12 @@ uint16_t set_reject_mask(const struct omci_class *c, uint16_t mask)
 #define TBL_INDEX16   7
 #define TBL_DIALPLAN  8
 
-/* The extended multicast operations profile, 65531 once the model has its
- * true class id. */
-#define OMCI_ME_EXT_MCAST_OPER_PROFILE 65531
-
 static const struct { uint16_t cls; uint8_t attr, kind; } tbl_defs[] = {
 	{ OMCI_ME_EXT_VLAN_TAGGING_OP_CFG_DATA, 6, TBL_EVTOCD },
 	{ 309, 7, TBL_CTRL_PART },               /* dynamic access control list */
 	{ 309, 8, TBL_CTRL_PART },               /* static access control list */
-	{ OMCI_ME_EXT_MCAST_OPER_PROFILE, 7, TBL_CTRL_PART },
-	{ OMCI_ME_EXT_MCAST_OPER_PROFILE, 8, TBL_CTRL_PART },
+	{ CLS_EXT_MCAST_OPER_PROFILE, 7, TBL_CTRL_PART },
+	{ CLS_EXT_MCAST_OPER_PROFILE, 8, TBL_CTRL_PART },
 	{ 310, 6, TBL_CTRL },                    /* multicast service package */
 	{ 310, 7, TBL_CTRL_PART },               /* allowed preview groups */
 	{ OMCI_ME_MCAST_GEM_IW_TP, 9, TBL_MCADDR },  /* IPv4 address table */
@@ -598,6 +602,43 @@ int attr_is_big(const struct omci_class *c, unsigned k)
 	return c->attrs[k].type == OMCI_OCTETS || attr_width(c, k) >= 26;
 }
 
+/* Whether the ME type table lists a class: the classes a MIB upload can
+ * report an entity of, so with the same gates as the upload. The VoIP classes
+ * count only while OMCI_POTS_PORTS is on (as handle() treats them), the
+ * private classes 350, 370 and 373 only while OMCI_PRIVATE_ME is on, and the
+ * ONU capability class only with its custom ME bit. Classes the upload leaves
+ * out because they are private or not uploaded (class 287 itself) are listed:
+ * the table is the list of classes the ONU supports, not of those it uploads. */
+static int me_type_listed(const struct omci_class *c)
+{
+	if (!pots_ports && voip_class(c->classId))
+		return 0;
+	if (!private_me && private_class(c->classId))
+		return 0;
+	if (c->classId == OMCI_ME_ONU_CAPABILITY &&
+	    !(custom_me & CUSTOM_ME_ONU_CAPABILITY))
+		return 0;
+	return 1;
+}
+
+/* The class ids of the model, two bytes each, big endian, in the order of
+ * omci_classes[] (the find_class walk). Stops at max rather than cut a
+ * class in half. */
+static uint16_t me_type_table(uint8_t *out, uint16_t max)
+{
+	uint16_t n = 0;
+
+	for (unsigned i = 0; i < omci_class_count; i++) {
+		if (!me_type_listed(&omci_classes[i]))
+			continue;
+		if (n + 2 > max)
+			break;
+		nl_put16(out + n, omci_classes[i].classId);
+		n = (uint16_t)(n + 2);
+	}
+	return n;
+}
+
 /* The whole of a big attribute, laid out as the OLT will read it back.
  *
  * For a table that is every row of it, head to tail -- newest first, which is
@@ -613,6 +654,11 @@ uint16_t tbl_serialise(const struct omci_class *c, uint16_t inst, unsigned k,
 	uint16_t w = attr_width(c, k);
 	uint16_t n = 0;
 
+	/* The ME type table of the OMCI entity (G.988 9.12.8, attribute 1) has
+	 * no row to read: it is the model, so it is answered before the row
+	 * test. */
+	if (c->classId == CLS_OMCI && k == 1 && w)
+		return me_type_table(out, max);
 	if (!r || !w)
 		return 0;
 	/* The bridge table of a port is the switch's, not the store's. */
@@ -1405,8 +1451,9 @@ uint16_t attr_value(const struct omci_class *c, uint16_t inst,
 		}
 	}
 	if (c->classId == OMCI_ME_CIRCUIT_PACK) { /* circuit pack */
-		/* The ONU identity and software, not a capture: the serial and
-		 * its vendor id are the configured serial, the version is the
+		/* The ONU identity and software, not a capture: the serial is
+		 * the configured serial, the vendor id the serial prefix or
+		 * ONU_VENDOR_ID (cfgstore.c: report), the version is the
 		 * active software image's. The operational state (7) is the
 		 * administrative state (6) the OLT set, as the stock
 		 * circuit_pack_check_cb copies it; the AVC follows (alarm.c). */
@@ -1416,7 +1463,7 @@ uint16_t attr_value(const struct omci_class *c, uint16_t inst,
 			out[0] = r->data[attr_offset(c, 6)];
 		if (k == 3) for (int i = 0; i < 8 && i < n; i++) out[i] = serial[i];
 		else if (k == 4) put_str(out, n, report_sw_ver(sw_active_inst()));
-		else if (k == 5) for (int i = 0; i < 4 && i < n; i++) out[i] = serial[i];
+		else if (k == 5 && n >= 4) report_vid(out);
 		/* The phone ports' pack: type POTS, the ports; no T-CONT
 		 * buffer, queue or scheduler of its own (the zeros). */
 		else if (pots_card(inst) && k == 1) out[0] = CARD_TYPE_POTS;
@@ -1428,8 +1475,7 @@ uint16_t attr_value(const struct omci_class *c, uint16_t inst,
 		else if (k == 3) out[0] = (uint8_t)pots_ports;
 	} else if (c->classId == OMCI_ME_ONU_G) { /* ONU-G */
 		serial_refresh(0);
-		if (k == 1) { out[0] = serial[0]; out[1] = serial[1];
-			      out[2] = serial[2]; out[3] = serial[3]; }
+		if (k == 1) report_vid(out);
 		else if (k == 2) put_str(out, n, report_hw_ver());
 		else if (k == 3) for (int i = 0; i < 8; i++) out[i] = serial[i];
 		/* Attribute 14, the ONT PON state: the O-state number. */

@@ -352,6 +352,7 @@ static const char *filter_tag(uint8_t pri, uint16_t vid, struct evtag *t)
 static void plane_zero(struct evtocd_plane *pl)
 {
 	pl->in = pl->out = pl->op = 0;
+	pl->pri_dscp = 0;
 	pl->f_vid = -1;
 	pl->f_pri = -1;
 	pl->vid = -1;
@@ -519,7 +520,13 @@ const char *evtocd_plan(const struct evtocd_entry *e, uint16_t input_tpid,
 			add[j].pri = (int8_t)t->pri;
 			break;
 		case EVTOCD_PRI_DSCP:
-			return "a priority taken from the DSCP";
+			/* The S-tag priority source of the classifier has not
+			 * been seen to take the DSCP; only the C-tag is built. */
+			if (add[j].kind != KIND_C)
+				return "a priority taken from the DSCP on an S-tag";
+			add[j].pri = -1;
+			add[j].pri_dscp = 1;
+			break;
 		case EVTOCD_PRI_IMPOSSIBLE:
 			return "a priority copied from a tag the frame has not got";
 		default: {
@@ -577,7 +584,8 @@ const char *evtocd_plan(const struct evtocd_entry *e, uint16_t input_tpid,
 			 * means something when that very tag is being replaced. */
 			q->vid = add[added].vid;
 			q->pri = add[added].pri;
-			if (q->pri < 0) {
+			q->pri_dscp = add[added].pri_dscp;
+			if (q->pri < 0 && !q->pri_dscp) {
 				if (k == EVTOCD_CMP_S || q->op != EVTOCD_OP_REWRITE ||
 				    add[added].src_pri->kind != k + 1)
 					return "an added priority copied from a tag whose priority the filter does not name";
@@ -599,7 +607,9 @@ const char *evtocd_plan(const struct evtocd_entry *e, uint16_t input_tpid,
 			p->out_pri = q->f_pri;
 		} else {
 			p->out_vid = q->vid;
-			p->out_pri = q->pri >= 0 ? q->pri : q->f_pri;
+			/* A priority from the DSCP is not the one the filter names: the
+			 * frames leave with any. */
+			p->out_pri = q->pri >= 0 ? q->pri : (q->pri_dscp ? -1 : q->f_pri);
 		}
 	}
 	return 0;
@@ -714,7 +724,9 @@ static void plane_ds(const struct evtocd_plane *u, struct evtocd_plane *d,
 			d->f_pri = u->f_pri;
 		} else {
 			d->f_vid = u->vid;
-			d->f_pri = u->pri >= 0 ? u->pri : u->f_pri;
+			/* A priority the DSCP gave is whatever the OLT sends
+			 * back: the downstream row matches the VID alone. */
+			d->f_pri = u->pri >= 0 ? u->pri : (u->pri_dscp ? -1 : u->f_pri);
 		}
 	}
 	switch (u->op) {
@@ -807,6 +819,10 @@ int evtocd_plan_ds(const struct evtocd_plan *u, uint8_t ds_mode,
 		*why = "downstream matches on a field the rule does not set";
 		return 0;
 	}
+	/* Modes 2 and 5 undo on the VID and the priority; the priority the DSCP
+	 * gave is not known, so only the VID is compared. */
+	if ((u->c.pri_dscp || u->s.pri_dscp) && ds_mode == EVTOCD_DSMODE_VID_PRI)
+		wider = 1;
 	d->ds_wider = (uint8_t)wider;
 	d->out_tags = (uint8_t)(u->s.in + u->c.in);
 	return 1;
@@ -824,6 +840,8 @@ const char *evtocd_plan_lane(struct evtocd_plan *p, uint8_t *ds_mode)
 			return "a rule on tagged frames of any VID, which on the host lane are every service's";
 		return 0;
 	}
+	if (p->c.pri_dscp || p->s.pri_dscp)
+		return "a priority taken from the DSCP, which the host lane does not carry";
 	if (!p->out_tags)
 		return "a rule that leaves the frames untagged, which on the host lane are every service's";
 	if (p->out_tags != 1 || !q->out || q->op != EVTOCD_OP_PUSH)
@@ -876,8 +894,11 @@ static void oper_plane(const struct evtocd_plane *q, struct omci_vlan *f,
 	}
 	act->tag_op = tag_op_of(q->op);
 	act->vid_op = OMCI_VIDOP_SET;
-	act->pri_op = q->pri < 0 && (q->op == EVTOCD_OP_REWRITE) ?
-		      OMCI_PRIOP_PASS : OMCI_PRIOP_SET;
+	if (q->pri_dscp)
+		act->pri_op = OMCI_PRIOP_FROM_DSCP;
+	else
+		act->pri_op = q->pri < 0 && (q->op == EVTOCD_OP_REWRITE) ?
+			      OMCI_PRIOP_PASS : OMCI_PRIOP_SET;
 	act->set_tag.pri = q->pri >= 0 ? (uint32_t)q->pri : 0;
 	act->set_tag.vid = q->vid >= 0 ? (uint32_t)q->vid : 0;
 	act->set_tag.tpid = OMCI_TREAT_TPID_COPY_INNER;

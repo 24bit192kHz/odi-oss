@@ -63,7 +63,7 @@ FLASH_LOCK=${FLASH_LOCK:-$TMPDIR_/flash-writer.lock}
 # on a stick, so 3 s leaves room for the write itself.
 LOCK_S=${LOCK_S:-3}
 REREG_HOLD=${REREG_HOLD:-/var/run/omcid-reregister.hold}
-ODI_KEYS="SYSLOG_SERVER NTP_SERVER ONU_HW_VERSION OMCI_UNKNOWN_ME_OK OMCI_FIXED_ME OMCI_PRIVATE_ME OMCI_VEIP OMCI_POTS_PORTS OMCI_POTS_SLOT_ID OMCI_VOIP_LINE_REPORT OLT_SW_DOWNLOAD OMCI_ACCEPT_REBOOT OMCI_UNI_LOCK VLAN_EAPOL_UNTAGGED OMCI_TCONT_ALLOC_UNSET OMCI_GEM_US_RATE ODI_LASER_UNVERIFIED HOST_AUTONEG HOST_SERDES IGMP_SNOOPING IGMP_PON_DROP GPON_DYING_GASP GPON_KEEP_DISABLE GPON_MCAST_DROP MLD_SNOOPING SFP_HOST_DDM HOST_PAUSE SVLAN_TPID_8100 LAN_ROUTES ODI_DEVICE_NAME DNS_SERVERS"
+ODI_KEYS="SYSLOG_SERVER NTP_SERVER ONU_HW_VERSION ONU_VENDOR_ID OMCI_UNKNOWN_ME_OK OMCI_FIXED_ME OMCI_PRIVATE_ME OMCI_VEIP OMCI_POTS_PORTS OMCI_POTS_SLOT_ID OMCI_VOIP_LINE_REPORT OLT_SW_DOWNLOAD OMCI_ACCEPT_REBOOT OMCI_UNI_LOCK VLAN_EAPOL_UNTAGGED OMCI_TCONT_ALLOC_UNSET OMCI_GEM_US_RATE ODI_LASER_UNVERIFIED HOST_AUTONEG HOST_SERDES IGMP_SNOOPING IGMP_PON_DROP GPON_DYING_GASP GPON_KEEP_DISABLE GPON_MCAST_DROP MLD_SNOOPING SFP_HOST_DDM HOST_PAUSE SVLAN_TPID_8100 LAN_ROUTES MGMT_VLAN MGMT_VLAN_ADDR ODI_DEVICE_NAME DNS_SERVERS"
 
 # The keys omcid presents to the OLT. While omcid holds a changed identity back
 # after refusals (REREG_HOLD is there, see "Re-registrations are counted" in
@@ -196,6 +196,7 @@ held() {
 	_n=$(sed -n 's/^streak \([0-9][0-9]*\)$/\1/p' "$REREG_HOLD" 2>/dev/null | head -n 1)
 	echo "flash: $1 not stored: the OLT refused the last ${_n:-few} identity changes in a row." >&2
 	echo "flash: try it with identity-trial.sh try --confirm $1=..., which stores it once the OLT accepts it." >&2
+	echo "flash: the hold also ends by itself 24 h after the last refusal (2 boots when the clock is not set); rm /etc/config/odi-reregister and a reboot clears it at once, losing only the history." >&2
 	return 0
 }
 

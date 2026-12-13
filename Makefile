@@ -26,7 +26,7 @@ help:
 	@echo "  test-omci-respond  omcid unit tests (class 171 decode), test-igmp  igmpd unit tests"
 	@echo "  fuzz-omci       omcid on the host under libFuzzer, ASan and UBSan, FUZZ_SECONDS (60) per target (needs clang)"
 	@echo "  fuzz-omci-replay  the fuzz seeds and every input that once broke omcid (part of test-host)"
-	@echo "  lint            shellcheck every script here, the repo rules, REUSE compliance"
+	@echo "  lint            shellcheck every script here, the repo rules, doc links, REUSE compliance"
 	@echo "  check-applets   every command the on-device scripts run is in the image (part of lint)"
 	@echo "  cppcheck        static analysis of every C file here (about a minute on 8 cores; not part of test)"
 	@echo "  test-rcs        the rcS action trace against its goldens (needs out/busybox, docker)"
@@ -167,6 +167,7 @@ test-host:
 	bash test/config_backup_test.sh
 	bash test/bump_deps_test.sh
 	bash test/check_applets_test.sh
+	bash test/check_doc_links_test.sh
 	bash test/fetch_releases_test.sh
 	bash test/flash_test.sh
 	bash test/identity_test.sh
@@ -182,6 +183,7 @@ test-host:
 	bash test/igmp_rows_test.sh
 	bash test/fwu_starter_test.sh
 	bash test/network_addr_test.sh
+	bash test/network_vlan_test.sh
 	bash test/apply_test.sh
 	bash test/host_autoneg_test.sh
 	bash test/host_serdes_test.sh
@@ -189,6 +191,7 @@ test-host:
 	bash test/host_pause_test.sh
 	bash test/svlan_tpid_test.sh
 	bash test/dns_test.sh
+	bash test/tz_test.sh
 	bash test/mcast_drop_test.sh
 	bash test/mgmt_addr_test.sh
 	bash test/identity_trial_test.sh
@@ -215,9 +218,12 @@ test-host:
 	bash test/odi_switch_test.sh
 	bash test/odi_switch_mcast_test.sh
 	bash test/odi_switch_acl_probe_test.sh
+	bash test/odi_switch_mgmt_test.sh
 	bash test/odi_switch_mc_count_test.sh
 	bash test/mcast_probe_test.sh
 	bash test/count_proof_test.sh
+	bash test/vlan_probe_test.sh
+	bash test/dscp_probe_test.sh
 	bash test/odi_igmp_rx_test.sh
 	bash test/odi_switch_mmio_bounds_test.sh
 	bash test/odi_switch_tbl_desc_test.sh
@@ -227,6 +233,7 @@ test-host:
 	bash test/odi_switch_cmd_test.sh
 	bash test/odi_switch_flood_test.sh
 	bash test/odi_switch_uni_limits_test.sh
+	bash test/odi_switch_storm_test.sh
 	bash test/odi_switch_dsq_test.sh
 	bash test/odi_switch_dssteer_test.sh
 	bash test/odi_switch_cmd10_test.sh
@@ -360,7 +367,8 @@ fuzz-omci-replay:
 	$(MAKE) -s -C src/omci/fuzz replay
 
 # The rcS action trace: what rcS executes and writes under /proc, for
-# three flag sets, against test/fixtures/rcs-trace-*.txt. Not part of `test`:
+# four flag sets (none, breadcrumbs, confirm-arp, confirm-arp-empty), against
+# test/fixtures/rcs-trace-*.txt. Not part of `test`:
 # it needs a built busybox and a container allowed to ptrace.
 test-rcs:
 	bash test/rcs_trace_test.sh
@@ -384,6 +392,8 @@ test-qemu:
 DEVICE_SCRIPTS = rootfs/skeleton/etc/init.d/* rootfs/skeleton/etc/scripts/*.sh \
 	rootfs/skeleton/etc/scripts/flash tools/regdump/dump.sh \
 	tools/mcast-probe/mcast-probe.sh tools/mcast-probe/count-proof.sh \
+	tools/mgmt-vlan/vlan-probe.sh \
+	tools/storm-control/storm-probe.sh \
 	test/qemu/diag-stub.sh test/qemu/memhog.sh
 
 # busybox is built from packages/busybox/applets.txt, and an applet missing
@@ -422,7 +432,7 @@ lint:
 	@# because busybox ash is what interprets them -- not bash. These were
 	@# outside the lint entirely until 2026-09-14, which is backwards: they
 	@# are the only ones whose failure costs a stick rather than a build.
-	@# tools/regdump/dump.sh and tools/mcast-probe/*.sh join them
+	@# tools/regdump/dump.sh, tools/mcast-probe/*.sh and tools/mgmt-vlan/*.sh join them
 	@# here for the same reason: each is pushed to and run on the stick,
 	@# against a minimal busybox, not built or run on the host. test/qemu/diag-stub.sh and memhog.sh are
 	@# the same shape one step removed: they run under busybox ash INSIDE
@@ -465,8 +475,9 @@ lint:
 	@# Internal plan/task IDs (R1.1, D3, M9, U1, G-trace, T2, "batch A"):
 	@# a goldens name is described by what it is, not by its gate name; a
 	@# milestone by what it does, not by a trial image name. CHANGELOG.md
-	@# is the one place a release name belongs.
-	@if git grep -n -I -E '(^|[^A-Za-z0-9_.])R[1-4]\.[0-9]+([^A-Za-z0-9_]|$$)|(^|[^A-Za-z0-9_.])D[1-9]([^A-Za-z0-9_]|$$)|(^|[^A-Za-z0-9_.])M(1[0-3]|[1-9])([^A-Za-z0-9_]|$$)|(^|[^A-Za-z0-9_.])U1([^A-Za-z0-9_]|$$)|G-(trace|drv|rcs|host|ident|size|hw)|(^|[^A-Za-z0-9_.])T[1-4]([^A-Za-z0-9_]|$$)|\bbatch [AB]\b|since (the )?(step )?(R[1-4]\.[0-9]+|D[1-9]|M[1-9][0-3]?|U1|T[1-4])\b' \
+	@# is the one place a release name belongs. An M after a comma is the month
+	@# rule of a POSIX TZ string (CET-1CEST,M3.5.0,M10.5.0/3), not a milestone.
+	@if git grep -n -I -E '(^|[^A-Za-z0-9_.])R[1-4]\.[0-9]+([^A-Za-z0-9_]|$$)|(^|[^A-Za-z0-9_.])D[1-9]([^A-Za-z0-9_]|$$)|(^|[^A-Za-z0-9_.,])M(1[0-3]|[1-9])([^A-Za-z0-9_]|$$)|(^|[^A-Za-z0-9_.])U1([^A-Za-z0-9_]|$$)|G-(trace|drv|rcs|host|ident|size|hw)|(^|[^A-Za-z0-9_.])T[1-4]([^A-Za-z0-9_]|$$)|\bbatch [AB]\b|since (the )?(step )?(R[1-4]\.[0-9]+|D[1-9]|M[1-9][0-3]?|U1|T[1-4])\b' \
 		-- kernel/extra rootfs/skeleton src tools test docs '*.md' \
 		':!Makefile' ':!CHANGELOG.md' ':!src/omci/test' ':!src/omci/generated' \
 		':!*.golden' ':!*fixtures*'; then \
@@ -514,6 +525,11 @@ lint:
 		exit 1; \
 	fi
 	@echo "workflow actions pinned to commit SHAs: clean"
+	@# A documentation reference that points at nothing: a markdown link or
+	@# file.md#anchor to a heading that is gone, a file.md, "Title" whose
+	@# title was renamed (tools/check-doc-links.py says what it reads).
+	@python3 -I tools/check-doc-links.py
+	@echo "documentation links and anchors resolve: clean"
 	@./tools/check-doc-pins.sh
 	@echo "documented version pins match the code: clean"
 	@# REUSE: every file has a copyright and a license, in its header or in

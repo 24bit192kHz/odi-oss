@@ -478,10 +478,17 @@ static int gen_plane(const struct omci_vlan_act *a, int s, uint32_t *w)
 		vid_act = ODI_SW_CF_TAG_SRC_ASSIGN;
 		/* The C-tag keeps its own priority when none is assigned. The
 		 * S-tag is not known to, so it is always given one. */
-		if (a->pri_op != OMCI_PRIOP_PASS)
+		if (a->pri_op == OMCI_PRIOP_FROM_DSCP) {
+			/* The DSCP map of cmd 52, on the C-tag. The S-tag source
+			 * is not known to take it. */
+			if (s)
+				return -1;
+			pri_act = ODI_SW_CF_TAG_SRC_DSCP;
+		} else if (a->pri_op != OMCI_PRIOP_PASS) {
 			pri_act = ODI_SW_CF_TAG_SRC_ASSIGN;
-		else if (s)
+		} else if (s) {
 			return -1;
+		}
 		break;
 	case OMCI_TAGOP_POP:
 		act = s ? ODI_SW_CF_CSACT_DEL : ODI_SW_CF_CACT_DEL;
@@ -502,7 +509,7 @@ static int gen_plane(const struct omci_vlan_act *a, int s, uint32_t *w)
 	else
 		*w = (pri_act << ODI_SW_CF_A1_CPRI_ACT_SHIFT) |
 		     (vid_act << ODI_SW_CF_A1_CVID_ACT_SHIFT) |
-		     ((pri_act ? a->set_tag.pri & 7U : 0) << ODI_SW_CF_A1_C_PRI_SHIFT) |
+		     ((pri_act == ODI_SW_CF_TAG_SRC_ASSIGN ? a->set_tag.pri & 7U : 0) << ODI_SW_CF_A1_C_PRI_SHIFT) |
 		     ((vid_act ? a->set_tag.vid & 0xfffU : 0) << ODI_SW_CF_A1_C_VID_SHIFT) |
 		     ((act & 3U) << ODI_SW_CF_A1_CACT_SHIFT);
 	return 0;

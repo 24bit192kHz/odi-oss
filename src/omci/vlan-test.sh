@@ -293,6 +293,57 @@ check "omcli vlan: the manual tag is stick tags" "$got" \
 got=$($Q cli/build/omcli vlan /tmp/store-transparent.xml 2>&1 | sed -n '6p')
 check "omcli vlan: mode 0 is transparent" "$got" \
       "handling    transparent: no tag added or removed, the router tags"
+# Every combination of type and mode (odi-oss #526: type 0 with mode 1 used to
+# say "manual tagging on" and "transparent" while the OLT rules were built).
+vstore() { # <name> <type> <mode> [drop-pri]
+	sed -e "s/\"VLAN_CFG_TYPE\" Value=\"1\"/\"VLAN_CFG_TYPE\" Value=\"$2\"/" \
+	    -e "s/\"VLAN_MANU_MODE\" Value=\"1\"/\"VLAN_MANU_MODE\" Value=\"$3\"/" \
+	    "$FIX/omci-store-isp2.xml" > "/tmp/store-vlan-$1.xml"
+	[ -z "${4:-}" ] || sed -i '/VLAN_MANU_TAG_PRI/d' "/tmp/store-vlan-$1.xml"
+}
+OLTH="handling    OLT rules: the tagging the OLT provisions (class 171, or class 78) applies; none provisioned is transparent (omcli services)"
+vstore t0m1 0 1
+check "omcli vlan, type 0 mode 1: the mode is not used" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t0m1.xml 2>&1 | sed -n '1p')" \
+      "vlan mode   1 (not used: VLAN_CFG_TYPE is not 1)"
+check "omcli vlan, type 0 mode 1: no manual tag applied" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t0m1.xml 2>&1 | sed -n '5p' | cut -c1-23)" \
+      "manual tag  not applied"
+check "omcli vlan, type 0 mode 1: the OLT rules are in charge" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t0m1.xml 2>&1 | sed -n '6p')" "$OLTH"
+vstore t0m0 0 0
+check "omcli vlan, type 0 mode 0: the OLT rules are in charge" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t0m0.xml 2>&1 | sed -n '6p')" "$OLTH"
+vstore t2m1 2 1
+check "omcli vlan, type 2 mode 1: the OLT rules are in charge" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t2m1.xml 2>&1 | sed -n '6p')" "$OLTH"
+vstore t2m0 2 0
+check "omcli vlan, type 2 mode 0: the OLT rules are in charge" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t2m0.xml 2>&1 | sed -n '6p')" "$OLTH"
+check "omcli vlan, type 2 mode 0: the mode is not used" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t2m0.xml 2>&1 | sed -n '1p')" \
+      "vlan mode   0 (not used: VLAN_CFG_TYPE is not 1)"
+# A mode other than 0 and 1 is no manual tag: the mode line and the handling
+# line must agree (mode 2 used to read "manual tagging on" beside "transparent").
+vstore t1m2 1 2
+check "omcli vlan, type 1 mode 2: the mode line says off" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t1m2.xml 2>&1 | sed -n '1p')" \
+      "vlan mode   2 (manual tagging off)"
+check "omcli vlan, type 1 mode 2: transparent" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t1m2.xml 2>&1 | sed -n '6p')" \
+      "handling    transparent: no tag added or removed, the router tags"
+vstore t1m1 1 1
+check "omcli vlan, type 1 mode 1: the mode line says on" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t1m1.xml 2>&1 | sed -n '1p')" \
+      "vlan mode   1 (manual tagging on)"
+vstore t1m1np 1 1 drop
+check "omcli vlan, type 1 mode 1 without a pri: transparent, and says what is missing" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t1m1np.xml 2>&1 | sed -n '6p')" \
+      "handling    transparent: mode 1 needs a vid and a pri to tag; no tag added or removed, the OLT rules are not read with type 1"
+vstore t1m0 1 0
+check "omcli vlan, type 1 mode 0: the mode line says off" \
+      "$($Q cli/build/omcli vlan /tmp/store-vlan-t1m0.xml 2>&1 | sed -n '1p')" \
+      "vlan mode   0 (manual tagging off)"
 omcid_stop "$pid"
 
 # ---- the whole table: one rule per entry, whatever the shape ----------------
@@ -462,6 +513,29 @@ check "IPoE, PPPoE and ARP of untagged frames each to a VLAN, and the rest to VI
 got=$(grep -c 'OLT rule not applied' /tmp/omcid-171-ev-et.log)
 check "and nothing is said about a rule not applied" "$got" "0"
 
+# ---- the priority from the DSCP (issue #526) --------------------------------
+#
+# The table an OLT of issue #526 provisions on the Ethernet UNI (DsMode 0):
+#   0  single tag, VID 0, any priority   replace with VID 2, priority kept
+#   1  double-tag default                discard
+#   2  single-tag default                discard
+#   3  untagged                          add VID 2, priority 0
+#   4  untagged, IPoE                    add VID 2, priority from the DSCP
+# Entry 4 used to refuse the whole table ("a priority taken from the DSCP").
+VID0TO2=f800000080000000400f800000080014
+ADD2=f8000000f8000000000f800000000014
+ADD2DSCP=f8000000f8000001000f8000000a0014
+sessionx 8100 8100 "$VID0TO2" "$DEF2" "$DEF1" "$ADD2" "$ADD2DSCP" > /tmp/s171-dscp.txt
+run171 ev-dscp /tmp/s171-dscp.txt
+got=$(rebuild /tmp/omcid-171-ev-dscp.log 0)
+check "the #526 table: every entry with a rule is applied, the DSCP one too" "$got" \
+"47/0ffe gem 4094 rule forward-all vid -1 pri -1
+47/1002 gem 657 rule ext-vlan ethertype pri-from-dscp vid -1 pri -1
+47/1002 gem 657 rule ext-vlan vid -1 pri -1
+47/1002 gem 657 rule ext-vlan vid 0 pri -1"
+got=$(grep -c 'OLT rule not applied' /tmp/omcid-171-ev-dscp.log)
+check "and nothing is said about a rule not applied" "$got" "0"
+
 # ---- an entry that discards ---------------------------------------------------
 #
 # A discard of VID 20 and a translation of VID 20 priority 5: the ACL decides
@@ -595,9 +669,12 @@ else
 	fail=$((fail + 1))
 fi
 
-# dryblock <log>: the descriptors of the last rebuild, as the dry run prints them
+# dryblock <log>: the descriptors of the last rebuild, as the dry run prints
+# them. The offset is spelled out as three classes: the mawk of the test
+# image (1.3.4 20200120) does not match a {3} interval, so with it only
+# the header lines were compared.
 dryblock() {
-	awk '/\[dry\] (serv|47\/)|^   [0-9a-f]{3}  / { cur = cur $0 "\n" }
+	awk '/\[dry\] (serv|47\/)|^   [0-9a-f][0-9a-f][0-9a-f]  / { cur = cur $0 "\n" }
 	     /bridge connections rebuilt/ { last = cur; cur = "" }
 	     END { printf "%s", last }' "$1"
 }
@@ -1047,7 +1124,7 @@ check "ISP1 01 00 00, no ACL row: the rules are the manual ones" \
 check "ISP1 01 00 00: every descriptor as without the attribute" \
 	"$(dryblock /tmp/omcid-171-tci-isp1.log)" "$(dryblock /tmp/omcid-171-tci-isp1-none.log)"
 check "and it says once why nothing was applied" \
-	"$(grep -c 'downstream tag control 1 (309 attribute 16) not applied: no access control list row' \
+	"$(grep -c 'downstream tag control 1 (309 or 65531 attribute 16) not applied: no access control list row' \
 		/tmp/omcid-171-tci-isp1.log)" "1"
 tci_store isp2 1
 grep -v '^#' "$FIX/omci-session-isp2.txt" > /tmp/s-tci-none.txt
@@ -1130,7 +1207,7 @@ run171 tci-isp2-pkg /tmp/s-tci.txt
 check "ISP2 05 00 64 (service package VID): no rule" \
 	"$(rebuild /tmp/omcid-171-tci-isp2-pkg.log 0)" "$ISP2_STRIP"
 check "and it says why" \
-	"$(grep -c 'downstream tag control 5 (309 attribute 16) not applied: types 5 to 7' \
+	"$(grep -c 'downstream tag control 5 (309 or 65531 attribute 16) not applied: types 5 to 7' \
 		/tmp/omcid-171-tci-isp2-pkg.log)" "1"
 
 # 8. The VID 0 multicast row of the manual mode follows the profile of the
@@ -1156,6 +1233,81 @@ tci_session isp2 8005 000000 > /tmp/s-tci.txt
 run171 tci-isp2-t0force /tmp/s-tci.txt
 check "ISP2 00 00 00 under OMCI_CUSTOM_MCAST=1: the VID 0 row strips" \
 	"$(rebuild /tmp/omcid-171-tci-isp2-t0force.log 0)" "$ISP2_STRIP"
+
+# 9. The private multicast tag ME (65282, 0xff02), attribute 1 TagStrip. A row
+#    of 1 strips the downstream tag as OMCI_CUSTOM_MCAST bit 1 does; a row of 0
+#    says nothing; the row going away, or going back to 0, takes the strip
+#    away. No OLT on file sends the class: what TagStrip means is inferred.
+tci_store isp2 1
+{ tci_session isp2 8005 000000 4000; frame 44 ff02 0001 "01"; } > /tmp/s-tci.txt
+run171 tci-isp2-tagstrip /tmp/s-tci.txt
+check "ISP2 00 00 00, VLAN 4000, a 65282 row of TagStrip 1: stripped on 4000" \
+	"$(rebuild /tmp/omcid-171-tci-isp2-tagstrip.log 0)" "47/0ffe gem 4094 rule manual-remove vid 10 pri 0
+47/0ffe gem 4094 rule mcast-strip vid 4000 pri -1
+47/1002 gem 657 rule manual-add vid 10 pri 0"
+check "and it is the same descriptors as the OMCI_CUSTOM_MCAST override makes" \
+	"$(dryblock /tmp/omcid-171-tci-isp2-tagstrip.log)" "$(dryblock /tmp/omcid-171-tci-isp2-force.log)"
+{ tci_session isp2 8005 000000 4000; frame 44 ff02 0001 "00"; } > /tmp/s-tci.txt
+run171 tci-isp2-tagstrip0 /tmp/s-tci.txt
+check "TagStrip 0: no strip, the manual rules" \
+	"$(rebuild /tmp/omcid-171-tci-isp2-tagstrip0.log 0)" "$ISP2_MANUAL"
+{ tci_session isp2 8005 000000 4000; frame 44 ff02 0001 "00"; frame 48 ff02 0001 "800001"; } > /tmp/s-tci.txt
+run171 tci-isp2-tagstrip-set /tmp/s-tci.txt
+check "a Set of TagStrip to 1 alone rebuilds with the strip" \
+	"$(rebuild /tmp/omcid-171-tci-isp2-tagstrip-set.log 0 | grep -c mcast-strip)" "1"
+{ tci_session isp2 8005 000000 4000; frame 44 ff02 0001 "01"; frame 46 ff02 0001 ""; } > /tmp/s-tci.txt
+run171 tci-isp2-tagstrip-del /tmp/s-tci.txt
+check "a Delete of the 65282 row rebuilds without it" \
+	"$(rebuild /tmp/omcid-171-tci-isp2-tagstrip-del.log 0)" "$ISP2_MANUAL"
+{ tci_session isp2 8005 000000; frame 44 ff02 0001 "01"; } > /tmp/s-tci.txt
+run171 tci-isp2-tagstrip-v0 /tmp/s-tci.txt
+check "TagStrip 1 with no VLAN named: the VID 0 row strips, as under the override" \
+	"$(rebuild /tmp/omcid-171-tci-isp2-tagstrip-v0.log 0)" "$ISP2_STRIP"
+
+# 10. ME 310 pointing at a 65531 profile (the extended multicast operations
+#     profile) when no 309 has that instance. the subscriber of ISP2 is 310/0005,
+#     pointing at 309/8005, which names no VLAN here. Instance 9001 of 65531:
+#     strip (01 00 00) and one dynamic row on VLAN 4000 (30-byte rows, row part
+#     in bits 13-12 of the control word: part 0 the GEM port and VLAN, part 1
+#     the start of the range, part 2 its end).
+X12=000000000000000000000000
+# r30 <hex> [bytes]: the row padded with zeros to 30 bytes, or to [bytes].
+r30() { printf '%s' "$1"; n=${#1}; while [ "$n" -lt $((${2:-30} * 2)) ]; do printf 0; n=$((n + 1)); done; }
+ext_session() {
+	tci_session isp2 8005 000000
+	frame 44 fffb 9001 "020001"
+	frame 48 fffb 9001 "0001010000"
+	frame 48 fffb 9001 "0200$(r30 40010fff0fa0)"
+	frame 48 fffb 9001 "0200$(r30 5001${X12}e1010000)"
+	frame 48 fffb 9001 "0200$(r30 6001${X12}e101ffff)"
+}
+# An OLT that sends row parts reports OMCC 0xB0: with an older version the part
+# bits of the table control do not count and the three parts of a row are one.
+omcc_b0() {
+	: > /var/config/omci-identity.on
+	sed -i "s|</Dir>|\t\t<Value Name=\"OMCC_VER\" Value=\"176\"/>\n\t</Dir>|" /var/config/lastgood.xml
+}
+tci_store isp2 1
+omcc_b0
+{ ext_session; } > /tmp/s-tci.txt
+run171 tci-isp2-ext-nopointer /tmp/s-tci.txt
+check "a 65531 profile nobody points at: the manual rules" \
+	"$(rebuild /tmp/omcid-171-tci-isp2-ext-nopointer.log 0)" "$ISP2_MANUAL"
+{ ext_session; frame 48 0136 0005 "40009001"; } > /tmp/s-tci.txt
+run171 tci-isp2-ext /tmp/s-tci.txt
+check "310 pointing at 65531: its strip on the VLAN of its row" \
+	"$(rebuild /tmp/omcid-171-tci-isp2-ext.log 0)" "47/0ffe gem 4094 rule manual-remove vid 10 pri 0
+47/0ffe gem 4094 rule mcast-strip vid 4000 pri -1
+47/1002 gem 657 rule manual-add vid 10 pri 0"
+check "and it is the descriptors a 309 profile with the same strip and VLAN makes" \
+	"$(dryblock /tmp/omcid-171-tci-isp2-ext.log)" "$(dryblock /tmp/omcid-171-tci-isp2-force.log)"
+# The service package table (attribute 6) names the profile instead: a row
+# for 9001, and the pointer left at 309/8005.
+{ ext_session; frame 48 0136 0005 "0400$(r30 400100000000000000009001 20)"; } > /tmp/s-tci.txt
+run171 tci-isp2-ext-svc /tmp/s-tci.txt
+check "a service package row naming 65531: the same rules" \
+	"$(rebuild /tmp/omcid-171-tci-isp2-ext-svc.log 0)" "$(rebuild /tmp/omcid-171-tci-isp2-ext.log 0)"
+rm -f /var/config/omci-identity.on
 
 # ---- VLAN_EAPOL_UNTAGGED (odi.conf) -------------------------------------------
 # With the manual tag on and the key 1, 802.1X EAPOL crosses untagged: three
@@ -1411,6 +1563,254 @@ check "VLAN from the OLT: the downstream half keeps priority 5" \
 	"gem 657 dir 3 gen 5 out vid 100 pri 5"
 check "VLAN from the OLT: nothing said about the manual tag" \
 	"$(grep -c "$SAID" /tmp/omcid-171-anypri-olt.log)" "0"
+
+# ---- the OLT's class 78 drives the tagging (issue #530) --------------------
+#
+# An OLT that sends no class 171 on the UNI can name the tag in class 78 (VLAN
+# tagging operation configuration data): UsTagOpMode 0x0f (not a G.988 value)
+# or 1 with DsTagOpMode 1, UsTagTci the tag, association type 0 (Ethernet
+# UNI). It is applied as the manual tag is, so the descriptors must be the
+# ones VLAN_MANU_TAG_VID builds. The values here are made up.
+#
+# The body of a class 78 Create: UsTagOpMode, UsTagTci, DsTagOpMode, type,
+# pointer.
+rm -f /var/config/odi.conf
+
+# session78 <isp> <class 78 frame body>...: the session of <isp> without its
+# class 171 frames, then each class 78 instance given as "<inst> <body>".
+session78() {
+	isp=$1; shift
+	grep -v '^#' "$FIX/omci-session-$isp.txt" |
+		awk 'substr($0, 7, 6) == "0a00ab" { next } { print }'
+	while [ $# -gt 0 ]; do
+		frame 44 004e "$1" "$2"
+		shift 2
+	done
+}
+# store78 <isp> <type> <mode>: the store of <isp> with VLAN_CFG_TYPE <type>
+store78() {
+	sed -e "s/\"VLAN_CFG_TYPE\" Value=\"1\"/\"VLAN_CFG_TYPE\" Value=\"$2\"/" \
+	    -e "s/\"VLAN_MANU_MODE\" Value=\"1\"/\"VLAN_MANU_MODE\" Value=\"$3\"/" \
+	    "$FIX/omci-store-$1.xml" > /var/config/lastgood.xml
+}
+SAID78='vlan tag 78'
+UNI78=0101
+HOST78=0000
+
+# 1. Mode 0x0f on the UNI, VID 100 priority 0: the add-tag rule, the rule
+#    downstream, and the log says where the tag came from.
+store78 isp2 0 0
+session78 isp2 $UNI78 "0f006400000101" > /tmp/s78-0f.txt
+run171 m78-0f /tmp/s78-0f.txt
+got=$(rebuild /tmp/omcid-171-m78-0f.log 0)
+check "class 78 mode 0x0f on the UNI: VLAN 100 is the add-tag rule" "$got" \
+"47/0ffe gem 4094 rule manual-pass vid 100 pri 0
+47/1002 gem 657 rule manual-add vid 100 pri 0"
+got=$(grep -c 'untagged frames get VLAN 100 pri 0 from the OLT' /tmp/omcid-171-m78-0f.log)
+check "and the log says where the tag came from" "$got" "1"
+
+# 2. Its priority is the TCI's (5 << 13 | 100).
+session78 isp2 $UNI78 "0fa06400000101" > /tmp/s78-p5.txt
+run171 m78-p5 /tmp/s78-p5.txt
+got=$(rebuild /tmp/omcid-171-m78-p5.log 0 | sed -n 2p)
+check "class 78 TCI priority 5 is kept" "$got" "47/1002 gem 657 rule manual-add vid 100 pri 5"
+
+# 3. G.988 mode 1 with DsTagOpMode 1: the same rule.
+session78 isp2 $UNI78 "01006401000101" > /tmp/s78-m1.txt
+run171 m78-m1 /tmp/s78-m1.txt
+got=$(rebuild /tmp/omcid-171-m78-m1.log 0)
+check "class 78 mode 1, downstream strip: VLAN 100 is the add-tag rule" "$got" \
+"47/0ffe gem 4094 rule manual-pass vid 100 pri 0
+47/1002 gem 657 rule manual-add vid 100 pri 0"
+
+# 3b. Mode 1 with a downstream mode that keeps the tag is not a rule this
+#     builds: transparent, said once.
+session78 isp2 $UNI78 "01006400000101" > /tmp/s78-m1d0.txt
+run171 m78-m1d0 /tmp/s78-m1d0.txt
+check "class 78 mode 1, DsTagOpMode 0: transparent" "$(rebuild /tmp/omcid-171-m78-m1d0.log 0)" "$TRANSPARENT"
+check "and said once" \
+	"$(grep -c "$SAID78: OLT tag not applied (a downstream mode that does not strip the tag)" /tmp/omcid-171-m78-m1d0.log)" "1"
+
+# 3c. Mode 0 (no tagging), mode 2 (not modelled), and a VID that is not a
+#     concrete one: transparent.
+for shape in "00006400000101" "02006400000101" "0f000000000101" "0f106400000101"; do
+	session78 isp2 $UNI78 "$shape" > /tmp/s78-bad.txt
+	run171 m78-bad /tmp/s78-bad.txt
+	check "class 78 body $shape: transparent" "$(rebuild /tmp/omcid-171-m78-bad.log 0)" "$TRANSPARENT"
+done
+
+# 4. The descriptors are the manual tag's: the manual store (VLAN_MANU_TAG_VID
+#    10) against the same session with class 78 naming VLAN 10, on both line
+#    shapes (ISP1 has class 84 lists, one of them naming the manual VID).
+eapol_run isp2 1 m78-man-isp2
+store78 isp2 0 0
+session78 isp2 $UNI78 "0f000a00000101" > /tmp/s78-eq2.txt
+run171 m78-eq-isp2 /tmp/s78-eq2.txt
+check "ISP2: the class 78 tag has the descriptors of the manual tag" \
+	"$(dryblock /tmp/omcid-171-m78-eq-isp2.log)" "$(dryblock /tmp/omcid-171-m78-man-isp2.log)"
+check "ISP2: and those are not empty" \
+	"$(dryblock /tmp/omcid-171-m78-eq-isp2.log | grep -c 'manual-add')" "1"
+eapol_run isp1 1 m78-man-isp1
+store78 isp1 0 0
+session78 isp1 $UNI78 "0f000b00000101" > /tmp/s78-eq1.txt
+run171 m78-eq-isp1 /tmp/s78-eq1.txt
+check "ISP1: the class 78 tag has the descriptors of the manual tag" \
+	"$(dryblock /tmp/omcid-171-m78-eq-isp1.log)" "$(dryblock /tmp/omcid-171-m78-man-isp1.log)"
+check "ISP1: and the rules are the manual ones" \
+	"$(rebuild /tmp/omcid-171-m78-eq-isp1.log 0)" "$(rebuild /tmp/omcid-171-m78-man-isp1.log 0)"
+
+# 5. Class 171 on the UNI wins: its VLAN 100 stays with a class 78 naming 200.
+store 0 0
+{ session "$ADD100" "$DEF1" "$DEF2"; frame 44 004e $UNI78 "0f00c800000101"; } > /tmp/s78-171.txt
+run171 m78-171 /tmp/s78-171.txt
+got=$(rebuild /tmp/omcid-171-m78-171.log 0)
+check "class 171 and class 78 on the UNI: the class 171 tag" "$got" \
+"47/0ffe gem 4094 rule manual-pass vid 100 pri 0
+47/1002 gem 657 rule manual-add vid 100 pri 0"
+check "and class 78 is not said" "$(grep -c "$SAID78" /tmp/omcid-171-m78-171.log)" "0"
+# A class 171 on the UNI that is not applied is still the class 171: transparent.
+{ session "$COPYVID" "$DEF1" "$DEF2"; frame 44 004e $UNI78 "0f00c800000101"; } > /tmp/s78-171b.txt
+run171 m78-171b /tmp/s78-171b.txt
+check "class 171 on the UNI not applied, class 78 present: still transparent" \
+	"$(rebuild /tmp/omcid-171-m78-171b.log 0)" "$TRANSPARENT"
+
+# 6. A class 78 on the IP host (association type 1) is the management path:
+#    nothing is built from it, nothing is said.
+session78 isp2 $HOST78 "0f006400010000" > /tmp/s78-host.txt
+run171 m78-host /tmp/s78-host.txt
+check "class 78 on an IP host only: transparent" "$(rebuild /tmp/omcid-171-m78-host.log 0)" "$TRANSPARENT"
+check "and nothing is said about it" "$(grep -c "$SAID78" /tmp/omcid-171-m78-host.log)" "0"
+# Beside the UNI's, the host's instance changes nothing: the UNI's tag is applied.
+session78 isp2 $HOST78 "0f00c800010000" $UNI78 "0f006400000101" > /tmp/s78-both.txt
+run171 m78-both /tmp/s78-both.txt
+check "class 78 on the IP host and the UNI: the UNI tag" "$(rebuild /tmp/omcid-171-m78-both.log 0 | sed -n 2p)" \
+	"47/1002 gem 657 rule manual-add vid 100 pri 0"
+
+# 7. The manual tag wins, and transparent mode reads no class 78 either.
+store78 isp2 1 1
+session78 isp2 $UNI78 "0f00c800000101" > /tmp/s78-man.txt
+run171 m78-man /tmp/s78-man.txt
+check "manual tag on: VLAN_MANU_TAG_VID 10 wins over class 78" "$(rebuild /tmp/omcid-171-m78-man.log 0 | sed -n 2p)" \
+	"47/1002 gem 657 rule manual-add vid 10 pri 0"
+store78 isp2 1 0
+run171 m78-trans /tmp/s78-man.txt
+check "transparent (type 1, mode 0): class 78 is not applied either" "$(rebuild /tmp/omcid-171-m78-trans.log 0)" "$TRANSPARENT"
+
+# 8. The OLT changes it under a running omcid: a Set of the TCI follows, a
+#    Delete goes back to transparent.
+store78 isp2 0 0
+session78 isp2 $UNI78 "0f006400000101" > /tmp/s78-a.txt
+frame 48 004e $UNI78 "400000c8" > /tmp/s78-b.txt
+frame 46 004e $UNI78 "" > /tmp/s78-c.txt
+run171 m78-live /tmp/s78-a.txt /tmp/s78-b.txt /tmp/s78-c.txt
+check "class 78 Create: VLAN 100" "$(rebuild /tmp/omcid-171-m78-live.log 1 | sed -n 2p)" \
+	"47/1002 gem 657 rule manual-add vid 100 pri 0"
+check "Set of the TCI: the rule follows to VLAN 200" "$(rebuild /tmp/omcid-171-m78-live.log 2 | sed -n 2p)" \
+	"47/1002 gem 657 rule manual-add vid 200 pri 0"
+check "Delete of the instance: back to transparent" "$(rebuild /tmp/omcid-171-m78-live.log 0 | sed -n 2p)" \
+	"47/1002 gem 657 rule forward-all vid -1 pri -1"
+
+# 9. The management VLAN against the VLANs of the OLT (MGMT_VLAN, docs/SWITCH.md).
+#    omcid writes the VIDs its rules name to the odi_switch parameter
+#    service_vids after every rebuild, and says once, with an event line, when
+#    the VID asked for in mgmt_vlan is one of them (the driver keeps the rules
+#    out then, host test odi_switch_mgmt_test). The parameters are two files
+#    here (omcid -M), and the run is in apply mode, with the driver calls only
+#    logged (omcid-drvtrace), as drv-test.sh runs it.
+printf 'state 5 (O5)\nonu_id 26\nsn 4f44495400000001\neqd multiframe 0 inframe 0\nploam ds_rx 0 us_tx 0\nalloc_ids 1 348\n' > /tmp/gpon-guard
+
+# guard <name> <want> <phase-file>...: apply mode, the parameter files in
+# /tmp/mgmt-<name> with mgmt_vlan holding <want>; <want> 0 is the key off.
+guard() {
+	name=$1; want=$2; shift 2
+	pdir=/tmp/mgmt-$name
+	rm -rf "$pdir"; mkdir -p "$pdir"
+	echo "$want" > "$pdir/mgmt_vlan"
+	: > "$pdir/service_vids"
+	log=/tmp/omcid-guard-$name.log
+	: > "$log"
+	$Q respond/build/omcid-drvtrace -a -w 6 -c "$CAPS" -g /tmp/gpon-guard -M "$pdir" > "$log" 2>&1 &
+	pid=$!
+	omcid_up "$log"
+	for f in "$@"; do
+		$Q cli/build/omcli --inject-file "$f" > /dev/null 2>&1
+		settled "$log"
+	done
+	omcid_stop "$pid"
+}
+# listed <log> <n>: the VIDs said by the n-th "service VIDs" line.
+listed() { grep '\] service VIDs: ' "$1" | sed -n "${2}p" | sed 's/.*service VIDs: //'; }
+
+# a. The OLT puts VLAN 100 on the stick's service, then 200, then removes it
+#    (the class 78 session of 8): MGMT_VLAN 100 is suspended at the first
+#    rebuild and back at the second, once each, and the list follows.
+store78 isp2 0 0
+guard live 100 /tmp/s78-a.txt /tmp/s78-b.txt /tmp/s78-c.txt
+check "service_vids: VLAN 100 after the Create" "$(listed /tmp/omcid-guard-live.log 1)" "100"
+check "service_vids: VLAN 200 after the Set" "$(listed /tmp/omcid-guard-live.log 2)" "200"
+check "service_vids: none after the Delete" "$(listed /tmp/omcid-guard-live.log 3)" "none"
+check "the file holds the last list, empty" "$(cat /tmp/mgmt-live/service_vids)" ""
+check "MGMT_VLAN 100 on the OLT's VLAN 100: suspended once, as a warning" \
+	"$(grep '^event=mgmt_vlan ' /tmp/omcid-guard-live.log | head -n 1)" \
+	"event=mgmt_vlan vid=100 action=suspended reason=olt_service_uses_vid"
+check "and resumed once, when the service moves to 200" \
+	"$(grep -c '^event=mgmt_vlan vid=100 action=resumed$' /tmp/omcid-guard-live.log)" "1"
+check "and no other line of it" "$(grep -c '^event=mgmt_vlan ' /tmp/omcid-guard-live.log)" "2"
+
+# b. A VID the OLT does not use, and the key off: no line.
+guard free 50 /tmp/s78-a.txt /tmp/s78-b.txt /tmp/s78-c.txt
+check "MGMT_VLAN 50, no service on it: no line" "$(grep -c '^event=mgmt_vlan ' /tmp/omcid-guard-free.log)" "0"
+guard off 0 /tmp/s78-a.txt
+check "MGMT_VLAN off: no line" "$(grep -c '^event=mgmt_vlan ' /tmp/omcid-guard-off.log)" "0"
+
+# c. The issue: the stick adds the manual VID (10 on ISP2, VLAN_CFG_TYPE 1
+#    with the manual tag on) and MGMT_VLAN is 10, so the service VLAN is the
+#    management VLAN. The VID also comes from the manual store, not only from
+#    class 171 or 78.
+store78 isp2 1 1
+grep -v '^#' "$FIX/omci-session-isp2.txt" > /tmp/s-guard-isp2.txt
+guard manual 10 /tmp/s-guard-isp2.txt
+check "manual tag VID 10 is in the list" "$(listed /tmp/omcid-guard-manual.log 1 | tr ',' '\n' | grep -c '^10$')" "1"
+check "MGMT_VLAN 10 on the manual VID: suspended" \
+	"$(grep -c '^event=mgmt_vlan vid=10 action=suspended ' /tmp/omcid-guard-manual.log)" "1"
+check "the file holds the list" "$(grep -c '^10$\|^10,\|,10,\|,10$' /tmp/mgmt-manual/service_vids)" "1"
+
+# d. Dry run: the list is said, nothing is written anywhere.
+store78 isp2 0 0
+rm -rf /tmp/mgmt-dry; mkdir -p /tmp/mgmt-dry; echo 100 > /tmp/mgmt-dry/mgmt_vlan
+log=/tmp/omcid-guard-dry.log; : > "$log"
+$Q respond/build/omcid -w 6 -c "$CAPS" -M /tmp/mgmt-dry > "$log" 2>&1 &
+pid=$!
+omcid_up "$log"
+$Q cli/build/omcli --inject-file /tmp/s78-a.txt > /dev/null 2>&1
+settled "$log"
+omcid_stop "$pid"
+check "dry run: the list is logged" "$(listed "$log" 1)" "100"
+check "dry run: no file written, no event" "$(ls /tmp/mgmt-dry | tr '\n' ' ')$(grep -c '^event=mgmt_vlan ' "$log")" "mgmt_vlan 0"
+
+# e. omcli vlan says when the driver keeps the management VLAN out.
+rm -rf /tmp/mgmt-cli; mkdir -p /tmp/mgmt-cli; echo 100 > /tmp/mgmt-cli/mgmt_vlan_clash
+log=/tmp/omcid-guard-cli.log; : > "$log"
+$Q respond/build/omcid -w 6 -c "$CAPS" -M /tmp/mgmt-cli > "$log" 2>&1 &
+pid=$!
+omcid_up "$log"
+got=$($Q cli/build/omcli vlan 2>&1 | grep '^mgmt vlan')
+check "omcli vlan: the management VLAN is suspended, and why" "$got" \
+	"mgmt vlan   100 suspended: the OLT uses VLAN 100 for a service (MGMT_VLAN is kept, and applies again when the OLT stops using it)"
+echo 0 > /tmp/mgmt-cli/mgmt_vlan_clash
+check "omcli vlan: nothing about it when no service holds it" "$($Q cli/build/omcli vlan 2>&1 | grep -c '^mgmt vlan')" "0"
+omcid_stop "$pid"
+
+# f. A multicast replace rule: the profile rewrites VLAN 4000 to 100 (ISP2,
+#    type 3, TCI VID 100). The stream reaches the host port on 100, so 100 is
+#    a VLAN of the OLT as much as 4000 is, and MGMT_VLAN 100 is suspended.
+tci_store isp2 1
+tci_session isp2 8005 03a064 4000 > /tmp/s-guard-rep.txt
+guard rep 100 /tmp/s-guard-rep.txt
+check "multicast replace 4000 -> 100: both VIDs are in the list" \
+	"$(listed /tmp/omcid-guard-rep.log 1 | tr ',' '\n' | grep -c '^100$\|^4000$')" "2"
+check "MGMT_VLAN 100 on the VID the replace rule writes: suspended" \
+	"$(grep -c '^event=mgmt_vlan vid=100 action=suspended ' /tmp/omcid-guard-rep.log)" "1"
 
 if [ "$fail" -eq 0 ]; then echo "all ok"; else echo "FAILED ($fail)"; fi
 suite_exit

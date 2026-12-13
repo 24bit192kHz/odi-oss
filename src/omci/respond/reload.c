@@ -49,6 +49,12 @@ const char *odi_init_path = ODI_INIT_PATH;
  * the wait for the test. */
 #define RL_DEACT_HOLD_S 3
 #define RL_O5_WAIT_S    150
+/* The wait does not run while the fibre is dark (the downstream LOS set): the
+ * deadline moves out by every second the LOS bit reads set, so it covers only
+ * time in which the OLT could answer. The overall cap is this many times the
+ * wait (600 s from gponact by default); a ONU still dark then ends the wait
+ * as no_light, which rereg.c counts as neither refused nor accepted. */
+#define RL_DARK_CAP_X   4
 long reload_o5_wait_s = RL_O5_WAIT_S;
 
 enum { RL_IDLE, RL_HOLD, RL_WAIT_O5 };
@@ -72,6 +78,8 @@ static struct {
 	int retry;                       /* this reload re-registers for that alone */
 	int confirm;                     /* rereg_take_confirm() of this reload */
 	long deact_base;                 /* Deactivate_ONU-IDs before gponact, -1 unknown */
+	int los_known;                   /* the driver LOS line was readable at gponact */
+	long cap_s;                      /* the dark wait gives up here (RL_DARK_CAP_X) */
 	unsigned refusals;               /* and since */
 	struct cfg_snap base;            /* what the running daemon holds */
 } rl;
@@ -387,6 +395,32 @@ int onu_state_now(void)
 	return n > 0 ? pp_gpon_state(buf, (unsigned)n) : -1;
 }
 
+/* The driver downstream LOS line (last_los_ms): 0 and *edge_ms, *on filled,
+ * -1 when it cannot be read. */
+static int los_now(unsigned long *edge_ms, int *on)
+{
+	char buf[2048];
+	long fd = sys_open(gpon_proc_path, O_RDONLY), n;
+
+	if (fd < 0)
+		return -1;
+	n = sys_read((int)fd, buf, sizeof buf);
+	sys_close((int)fd);
+	if (n <= 0)
+		return -1;
+	return pp_gpon_los(buf, (unsigned)n, edge_ms, on);
+}
+
+/* The downstream LOS is set now, and the ONU is in O1: dark. */
+static int dark_now(void)
+{
+	unsigned long edge;
+	int on;
+
+	return rl.los_known && los_now(&edge, &on) == 0 && on &&
+	       onu_state_now() == 1;
+}
+
 /* 1 when the downstream path decrypts GEM port `port`: it is on the status
  * file's enc_ports line, which lists what the OLT asked to have decrypted
  * (the Encrypted_Port-ID PLOAM) as the driver applied it. 0 for a port that
@@ -460,6 +494,7 @@ static void do_reregister(const struct cfg_snap *old)
 	rl.pw_failed = 0;
 	rl.refusals = 0;
 	rl.deact_base = -1;
+	rl.los_known = 0;
 
 	if (apply_hw) {
 		long rc = odi_verb("gpondeact", 0);
@@ -556,6 +591,12 @@ static void activate(void)
 		/* The count the refusals are measured from: whatever the
 		 * OLT sends after the activation is its answer to it. */
 		rl.deact_base = rereg_deacts();
+		{
+			unsigned long edge;
+			int on;
+
+			rl.los_known = los_now(&edge, &on) == 0;
+		}
 		rc = odi_verb("gponact", 0);
 		ev_reload_step("gponact", rc);
 		if (rc) {
@@ -570,6 +611,7 @@ static void activate(void)
 	}
 	now_ms(&rl.act_s, &rl.act_ms);
 	rl.deadline_s = rl.act_s + reload_o5_wait_s;
+	rl.cap_s = rl.act_s + reload_o5_wait_s * RL_DARK_CAP_X;
 	rl.last_check_s = 0;
 	rl.phase = RL_WAIT_O5;
 	status_write(0, "activated", -1);
@@ -715,6 +757,19 @@ void reload_poll(void)
 	/* RL_WAIT_O5, looked at once a second: the state and the services. */
 	if (s == rl.last_check_s)
 		return;
+	{
+		long delta = rl.last_check_s ? s - rl.last_check_s : 1;
+		unsigned long edge;
+		int on;
+
+		/* A LOS line that cannot be read changes nothing: the wait
+		 * is as it was before the line existed. */
+		if (rl.los_known && los_now(&edge, &on) == 0 && on) {
+			rl.deadline_s += delta;
+			if (rl.deadline_s > rl.cap_s)
+				rl.deadline_s = rl.cap_s;
+		}
+	}
 	rl.last_check_s = s;
 	st = onu_state_now();
 	if (rl.deact_base >= 0) {
@@ -737,7 +792,12 @@ void reload_poll(void)
 		return;
 	}
 	if (s >= rl.deadline_s) {
-		finish(onu_state_now() == 5 ? "no_services" : "timeout", -1);
+		/* Still dark at the cap: no_light, neither accepted nor
+		 * refused (rereg.c), the OLT was never reached. Light at the
+		 * deadline or the cap: the OLT had its time, and answered
+		 * nothing. */
+		finish(onu_state_now() == 5 ? "no_services" :
+		       (s >= rl.cap_s && dark_now()) ? "no_light" : "timeout", -1);
 		return;
 	}
 	if (s % 5 == 0)

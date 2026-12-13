@@ -11,6 +11,7 @@
  */
 #include "omcid.h"
 
+#define OMCI_DRV_EOPNOTSUPP (-95)   /* the kernel has no handler for a command */
 #define NL_POLL_US     2000    /* see nl_open: this paces the CLI too */
 
 /* The command socket is its own, not the one main.c holds for OMCI frames
@@ -235,14 +236,79 @@ int omci_drv_call_quiet(uint32_t cmd, void *buf, uint32_t len)
 #endif
 }
 
+/* Whether the last call was answered "no handler" (-EOPNOTSUPP) by the
+ * driver: the transport is up and the command is one the kernel refuses. The
+ * callers that know which OLT request a command carries read it, through
+ * drv_note_refused() (events.c), to say once that the request does nothing. */
+static int omci_drv_refused;
+
+int omci_drv_last_refused(void)
+{
+	return omci_drv_refused;
+}
+
+#ifdef OMCI_DRV_TRACE
+/* The driver-call trace answers every command with success. A test that
+ * needs the kernel's refusal of a command writes its number (decimal, space
+ * separated) in ODI_REFUSE_STUB_PATH: that command is then answered as the
+ * kernel answers one it has no handler for. Read only for the commands
+ * omcid sends that the kernel refuses. */
+#define ODI_REFUSE_STUB_PATH "/tmp/omcid-refuse"
+
+static int trace_refused(uint32_t cmd)
+{
+	char b[64];
+	long fd, n;
+	uint32_t v = 0;
+	int in = 0, hit = 0;
+
+	switch (cmd) {
+	case 18: case 34: case 36: case 52: case 59: case 60: case 70:
+		break;
+	default:
+		return 0;
+	}
+	fd = sys_open(ODI_REFUSE_STUB_PATH, O_RDONLY);
+	if (fd < 0)
+		return 0;
+	n = sys_read((int)fd, b, sizeof b - 1);
+	sys_close((int)fd);
+	for (long i = 0; i <= n; i++) {
+		if (i < n && b[i] >= '0' && b[i] <= '9') {
+			v = v * 10 + (uint32_t)(b[i] - '0');
+			in = 1;
+		} else {
+			hit |= in && v == cmd;
+			v = 0;
+			in = 0;
+		}
+	}
+	return hit;
+}
+#endif
+
 int omci_drv_call(uint32_t cmd, void *buf, uint32_t len)
 {
+	omci_drv_refused = 0;
 #ifdef OMCI_DRV_TRACE
-	return omci_drv_trace(cmd, buf, len);
+	{
+		int rc = omci_drv_trace(cmd, buf, len);
+
+		if (rc == 0 && trace_refused(cmd)) {
+			omci_drv_refused = 1;
+			return -1;
+		}
+		return rc;
+	}
 #endif
 	if (omci_drv_netlink_state == 0)
 		return -1;
-	return omci_drv_call_netlink(cmd, buf, len) == 0 ? 0 : -1;
+	{
+		int status = omci_drv_call_netlink(cmd, buf, len);
+
+		omci_drv_refused = status == OMCI_DRV_EOPNOTSUPP;
+		return status == 0 ? 0 : -1;
+	}
 }
 
 /* The per-port commands take {u32 port; u32 value}, as the two checked

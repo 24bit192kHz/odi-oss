@@ -37,7 +37,7 @@ RAM, default `JOBS=4`, measured 2026-09-25:
 | `make kernel` | Linux 6.18.67 for the RTL9602C (`VERSION=` stamps the ramlog build id, `CRUMBS_CORE=1` adds the debug crumbs) — `docs/KERNEL.md` | 2 min |
 | `make packages` | busybox (`make busybox`) with our applet list and config fragment, then dropbear (with `scp`) and iproute2, all ISA-audited | 2 min |
 | `make src` | our own tools (`diag`, `omcid`, `omcli`, `omciprobe`, `omcicap`, `nv`, `igmpd`), freestanding, into `out/bin` — `docs/CROSS-COMPILING.md` | 10 s |
-| `make releases` | fetches `confd` and `metricsd` as pinned release assets, checked against the release `SHA256SUMS` and the hashes committed in `src/release-sha256.txt` (confd v1.20.0, metricsd v1.12.0; `CONFD_TAG=`/`METRICSD_TAG=` to override, or `CONFD_TAG= CONFD_BIN=<binary>` / `METRICSD_TAG= METRICSD_BIN=<binary>` for a local `confd` / `metricsd` build) | 5 s |
+| `make releases` | fetches `confd` and `metricsd` as pinned release assets, checked against the release `SHA256SUMS` and the hashes committed in `src/release-sha256.txt` (confd v1.23.0, metricsd v1.13.0; `CONFD_TAG=`/`METRICSD_TAG=` to override, or `CONFD_TAG= CONFD_BIN=<binary>` / `METRICSD_TAG= METRICSD_BIN=<binary>` for a local `confd` / `metricsd` build) | 5 s |
 | `make image` | assembles the flashable tarball into `out/image/`: squashfs rootfs (with the register replay tables in `/lib/firmware/odi/`, built from `tools/regtrace/tables/`), the uImage, `fwu.sh` and `md5.txt` | 15 s |
 
 Total: about six minutes from `git clone` to `out/image/<version>.tar` once
@@ -100,11 +100,11 @@ implement, adding a `build.sh` there is a small, self-contained change.
 
 ## Verifying a build
 
-    make test          # lint + test-host + test-diag + test-omci, run side by side: about a minute on a native x86_64 host, longer under emulation
+    make test          # lint + test-host + test-diag + test-omci-respond + test-igmp + test-omci, run side by side: about a minute on a native x86_64 host, longer under emulation
     make lint           # shellcheck every script, plus a couple of repo-specific checks
     make test-host      # host-side unit tests for driver logic that has no kernel dependency
     make test-diag      # diag parser and conversions, and the exporter contract under qemu
-    make test-omci      # omcid under qemu-user, about 130 checks, no stick needed; the suites run side by side
+    make test-omci      # omcid under qemu-user, over 1,000 checks in 20 suites, no stick needed; the suites run side by side
     make test-rcs       # the rcS action trace against its goldens; needs out/busybox, not in `make test`
     make test-qemu      # boots the real rootfs under qemu-system-mips; needs the built pieces, not in `make test`
 
@@ -161,9 +161,10 @@ default for a source build.
 
 `ROOT_PW=locked` ships root with **no password at all** instead: the
 account's password field is `!`, a hash no `crypt()` ever produces, and the
-image also carries `/etc/odi-keys-only`, which `/etc/init.d/services` reads
-to start dropbear with `-s` (refuse password logins outright), so ssh does
-not even offer a password prompt. This is what the published releases build
+image also carries `/etc/odi-keys-only`, which `/etc/scripts/svc-dropbear.sh`
+reads to start dropbear with `-s` (refuse password logins outright), so ssh
+does not even offer a password prompt (except on a safe-mode boot a power
+cycle led into, `docs/SETTINGS.md`). This is what the published releases build
 with — a per-build password baked into a squashfs anyone can unpack is not
 a secret. First access to a `ROOT_PW=locked` image is through the web UI
 (`confd`, port 80 — the built-in `admin`/`admin` until a password is set).

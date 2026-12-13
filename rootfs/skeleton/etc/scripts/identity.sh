@@ -59,16 +59,20 @@ BUILD=${BUILD:-/etc/odi-build}
 VERSION_FILE=${VERSION_FILE:-/etc/version}
 OMCI_IDENTITY_ON=${OMCI_IDENTITY_ON:-/etc/config/omci-identity.on}
 
-# The keys, in the order they are written. ONU_HW_VERSION is an odi-only key
-# (odi.conf); the rest are stock keys. MAC_KEY, PON_VENDOR_ID and
-# GPON_PLOAM_FORMAT are read by the stock firmware only.
-KEYS="GPON_SN GPON_PLOAM_PASSWD ELAN_MAC_ADDR GPON_ONU_MODEL LOID LOID_PASSWD LOID_OLD LOID_PASSWD_OLD ONU_HW_VERSION MAC_KEY PON_VENDOR_ID GPON_PLOAM_FORMAT"
-ODI_ONLY="ONU_HW_VERSION"
+# The keys, in the order they are written. ONU_HW_VERSION and ONU_VENDOR_ID
+# are odi-only keys (odi.conf); the rest are stock keys. MAC_KEY, PON_VENDOR_ID
+# and GPON_PLOAM_FORMAT are read by the stock firmware only.
+KEYS="GPON_SN GPON_PLOAM_PASSWD ELAN_MAC_ADDR GPON_ONU_MODEL LOID LOID_PASSWD LOID_OLD LOID_PASSWD_OLD ONU_HW_VERSION ONU_VENDOR_ID MAC_KEY PON_VENDOR_ID GPON_PLOAM_FORMAT"
+ODI_ONLY="ONU_HW_VERSION ONU_VENDOR_ID"
 SECRETS="GPON_PLOAM_PASSWD LOID_PASSWD LOID_PASSWD_OLD MAC_KEY"
 # What a change needs to take effect (docs/SETTINGS.md, the key table).
-OMCI_KEYS="GPON_SN GPON_PLOAM_PASSWD LOID LOID_PASSWD LOID_OLD LOID_PASSWD_OLD GPON_ONU_MODEL ONU_HW_VERSION"
-OMCI_SWITCHED="GPON_ONU_MODEL ONU_HW_VERSION"
+OMCI_KEYS="GPON_SN GPON_PLOAM_PASSWD LOID LOID_PASSWD LOID_OLD LOID_PASSWD_OLD GPON_ONU_MODEL ONU_HW_VERSION ONU_VENDOR_ID"
+OMCI_SWITCHED="GPON_ONU_MODEL ONU_HW_VERSION ONU_VENDOR_ID"
 STOCK_ONLY="MAC_KEY PON_VENDOR_ID GPON_PLOAM_FORMAT"
+# Keys added after the first snapshot format. A snapshot taken by an earlier
+# image has no line for them, and reads them as absent: show says so, and
+# restore keeps the current value. Any other key missing is a broken file.
+LATER_KEYS="ONU_VENDOR_ID"
 
 say() { echo "identity: $*"; }
 die() { echo "identity: $*" >&2; exit 1; }
@@ -182,16 +186,19 @@ write_snap() {
 # The snapshot lines for KEY: "<store> <value>", or "-" for absent. The file
 # was validated before any caller reads it.
 snap_line() {
-	sed -n -e "s/^cs $1=/cs /p" -e "s/^hs $1=/hs /p" -e "s/^odi $1=/odi /p" -e "s/^- $1\$/-/p" "$SNAP"
+	l_=$(sed -n -e "s/^cs $1=/cs /p" -e "s/^hs $1=/hs /p" -e "s/^odi $1=/odi /p" -e "s/^- $1\$/-/p" "$SNAP")
+	if [ -z "$l_" ] && in_list "$1" "$LATER_KEYS"; then echo -; else printf '%s\n' "$l_"; fi
 }
 
-# validate: the file is ours and whole. Every key once, a known store, no
-# quote, < or newline in an XML value, and a serial.
+# validate: the file is ours and whole. Every key once (a key of LATER_KEYS
+# once or not at all), a known store, no quote, < or newline in an XML value,
+# and a serial.
 validate() {
 	[ -f "$SNAP" ] || die "no snapshot at $SNAP"
 	grep -q '^image=' "$SNAP" || die "$SNAP has no image= line, not restoring from it"
 	for k in $KEYS; do
 		n=$(grep -c -e "^cs $k=" -e "^hs $k=" -e "^odi $k=" -e "^- $k\$" "$SNAP")
+		[ "$n" = 0 ] && in_list "$k" "$LATER_KEYS" && continue
 		[ "$n" = 1 ] || die "$SNAP has $n lines for $k, not restoring from it"
 	done
 	l=$(snap_line GPON_SN)
@@ -290,7 +297,7 @@ cmd_restore() {
 		l=$(snap_line "$k")
 		now=$(where "$k" "$w/cs" "$w/hs" "$w/odi")
 		if [ "$l" = - ]; then
-			[ "$now" = - ] || say "$k: kept, it was in no store when the snapshot was taken"
+			[ "$now" = - ] || say "$k: kept, the snapshot holds no value for it"
 			continue
 		fi
 		v=${l#* }
@@ -344,7 +351,7 @@ cmd_restore() {
 		[ "$k" = ELAN_MAC_ADDR ] && mac=1
 	done
 	[ "$omci" = 1 ] && say "next: apply.sh omci (re-registers with the OLT: interrupts internet)"
-	[ "$sw" = 1 ] && [ ! -e "$OMCI_IDENTITY_ON" ] && say "GPON_ONU_MODEL and ONU_HW_VERSION reach the OLT only while $OMCI_IDENTITY_ON exists"
+	[ "$sw" = 1 ] && [ ! -e "$OMCI_IDENTITY_ON" ] && say "GPON_ONU_MODEL, ONU_HW_VERSION and ONU_VENDOR_ID reach the OLT only while $OMCI_IDENTITY_ON exists"
 	[ "$mac" = 1 ] && say "next: reboot, ELAN_MAC_ADDR takes effect at boot"
 	[ "$stock" = 1 ] && say "MAC_KEY, PON_VENDOR_ID and GPON_PLOAM_FORMAT are read by the stock firmware only"
 	[ "$skipped" = 0 ] || exit 1

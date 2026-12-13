@@ -10,7 +10,7 @@
  * pretended.
  *
  * Every entry below is real. The hex is assembled from the captured
- * `omcicli mib get 171 --vendor` dump of isp1 (ref/vendor-mib-171.txt), field
+ * `omcicli mib get 171 --vendor` dump of isp1 (kept outside this tree), field
  * by field through the documented shifts, and the decode is asserted to return
  * the numbers that dump printed. That makes this a round trip against a device
  * capture rather than against itself.
@@ -29,6 +29,22 @@ static void ok(int cond, const char *what)
 		out_fmt("FAIL  %s\n", what);
 		failures++;
 	}
+}
+
+/* Whether `needle` is inside `hay`: the freestanding build has no strstr. */
+static int contains(const char *hay, const char *needle)
+{
+	for (; *hay; hay++) {
+		const char *h = hay, *n = needle;
+
+		while (*n && *h == *n) {
+			h++;
+			n++;
+		}
+		if (!*n)
+			return 1;
+	}
+	return 0;
 }
 
 static void put32(uint8_t *p, uint32_t v)
@@ -582,9 +598,14 @@ int main(void)
 		build(e, 15, 4096, 0,  8, 100, 0, 0,   3, 15, 4096, 0,  15, 4096, 0);
 		evtocd_decode(e, &t);
 		ok(evtocd_plan(&t, 0x8100, 0x8100, &u) != 0, "nor a rule that discards what it matches");
-		build(e, 15, 4096, 0,  8, 100, 0, 0,   1, 15, 4096, 0,  EVTOCD_T_PRI_FROM_DSCP, 200, 4);
+		/* A priority from the DSCP on the S-tag (an outer tag added over
+		 * an untagged frame) is the one place it is still refused. */
+		build(e, 15, 4096, 0,  15, 4096, 0, 0,   0, EVTOCD_T_PRI_FROM_DSCP, 200,
+		      EVTOCD_T_TPID_OUTPUT_DEI_0,  0, 100, 4);
 		evtocd_decode(e, &t);
-		ok(evtocd_plan(&t, 0x8100, 0x8100, &u) != 0, "nor a priority from the DSCP");
+		why = evtocd_plan(&t, 0x8100, 0x88a8, &u);
+		ok(why && str_eq(why, "a priority taken from the DSCP on an S-tag"),
+		   "but not a priority from the DSCP on an S-tag");
 		build(e, 15, 4096, 0,  15, 4096, 0, 0,   0, 15, 4096, 0,  EVTOCD_T_PRI_COPY_INNER, 200, 4);
 		evtocd_decode(e, &t);
 		ok(evtocd_plan(&t, 0x8100, 0x8100, &u) != 0, "nor a priority copied from an untagged frame");
@@ -760,6 +781,89 @@ int main(void)
 		ok(evtocd_plan(&t, 0x8100, 0x88a8, &u) == 0 && evtocd_plan_lane(&u, &dsm) != 0,
 		   "lane: an S-tag added to untagged frames is refused");
 	}
+
+	/* ---- treatment priority 15 of the issue 526 table: "priority from DSCP"
+	 *
+	 * Entry 4 of that table: untagged IPoE frames get VID 2, the priority
+	 * from the DSCP map. Entry 3 is the same without the EtherType and
+	 * priority 0. Entry 0 rewrites single-tagged VID 0 to VID 2, priority
+	 * kept. */
+	{
+		struct evtocd_entry t;
+		struct evtocd_plan u, d;
+		struct omci_vlan_oper vr;
+		const char *dwhy = 0, *why;
+		uint8_t e[EVTOCD_ENTRY_LEN];
+		char dline[160];
+
+		out_fmt("-- priority from the DSCP (issue 526)\n");
+		build(e, 15, 4096, 0,  15, 4096, 0, EVTOCD_F_ET_IPOE_0800,
+		      0, 15, 4096, 0,  EVTOCD_T_PRI_FROM_DSCP, 2, EVTOCD_T_TPID_8100);
+		evtocd_decode(e, &t);
+		why = evtocd_plan(&t, 0x8100, 0x8100, &u);
+		ok(!why, "entry 4 is a plan now");
+		ok(u.c.op == EVTOCD_OP_PUSH && u.c.vid == 2 && u.c.pri == -1 && u.c.pri_dscp == 1,
+		   "it pushes VID 2 with the priority marked as the DSCP's, not a keep");
+		ok(!u.s.in && !u.s.out && !u.s.pri_dscp, "the S-tag plane is untouched");
+		ok(u.et_n == 1 && u.et[0] == 0x0800, "and it names IPoE");
+		ok(u.out_tags == 1 && u.out_vid == 2 && u.out_pri == -1,
+		   "the frames leave with VID 2 and a priority nobody knows yet");
+		evtocd_plan_oper(&u, &vr);
+		ok(vr.inner_act.pri_op == OMCI_PRIOP_FROM_DSCP &&
+		   vr.inner_act.tag_op == OMCI_TAGOP_PUSH && vr.inner_act.set_tag.vid == 2,
+		   "the bridge rule's C-tag action takes the priority from the DSCP");
+		ok(vr.outer_act.pri_op != OMCI_PRIOP_FROM_DSCP, "and the S-tag action does not");
+		ok(vr.out.out_tag.pri == OMCI_PRI_ANY, "its out-style priority is the ignore sentinel");
+		ok(evtocd_plan_ds(&u, EVTOCD_DSMODE_INVERSE, &d, &dwhy) == 1 &&
+		   d.c.in && !d.c.out && d.c.op == EVTOCD_OP_POP && d.c.f_vid == 2 && d.c.f_pri == -1 &&
+		   !d.c.pri_dscp, "downstream: VID 2 at any priority is popped");
+		ok(evtocd_plan_ds(&u, EVTOCD_DSMODE_VID_PRI, &d, &dwhy) == 1 && d.ds_wider,
+		   "mode 2 matches the VID alone here, and says it matches more");
+		ok(evtocd_plan_ds(&u, EVTOCD_DSMODE_PRI, &d, &dwhy) == 0 && dwhy,
+		   "mode 4 has nothing to match on");
+		evtocd_describe(&t, 0x8100, 0x8100, dline, sizeof dline);
+		out_fmt("      %s\n", dline);
+		ok(contains(dline, "VLAN 2 pri from DSCP"),
+		   "the description says the priority is from the DSCP");
+
+		/* Entry 3 of the table, for contrast: a fixed priority 0. */
+		build(e, 15, 4096, 0,  15, 4096, 0, 0,
+		      0, 15, 4096, 0,  0, 2, EVTOCD_T_TPID_8100);
+		evtocd_decode(e, &t);
+		ok(!evtocd_plan(&t, 0x8100, 0x8100, &u) && u.c.pri == 0 && !u.c.pri_dscp,
+		   "entry 3 keeps its literal priority and is not marked");
+		evtocd_plan_oper(&u, &vr);
+		ok(vr.inner_act.pri_op == OMCI_PRIOP_SET, "and its action assigns it");
+
+		/* A single-tag rewrite with the DSCP priority. The old priority
+		 * is not a keep: pri_op says DSCP. */
+		build(e, 15, 4096, 0,  8, 100, 0, 0,
+		      1, 15, 4096, 0,  EVTOCD_T_PRI_FROM_DSCP, 200, EVTOCD_T_TPID_8100);
+		evtocd_decode(e, &t);
+		why = evtocd_plan(&t, 0x8100, 0x8100, &u);
+		ok(!why && u.c.op == EVTOCD_OP_REWRITE && u.c.pri == -1 && u.c.pri_dscp,
+		   "a C-tag rewrite takes the priority from the DSCP too");
+		ok(u.out_pri == -1, "and leaves with any priority, not the filter's");
+		evtocd_plan_oper(&u, &vr);
+		ok(vr.inner_act.pri_op == OMCI_PRIOP_FROM_DSCP, "its action says so");
+		ok(evtocd_plan_ds(&u, EVTOCD_DSMODE_INVERSE, &d, &dwhy) == 1 &&
+		   d.c.f_vid == 200 && d.c.f_pri == -1 && d.c.vid == 100,
+		   "downstream: VID 200 at any priority comes back as VID 100");
+
+		/* The host lane carries no DSCP priority. */
+		build(e, 15, 4096, 0,  15, 4096, 0, 0,
+		      0, 15, 4096, 0,  EVTOCD_T_PRI_FROM_DSCP, 7, EVTOCD_T_TPID_8100);
+		evtocd_decode(e, &t);
+		ok(!evtocd_plan(&t, 0x8100, 0x8100, &u), "an untagged push from the DSCP is a plan");
+		{
+			uint8_t dsm = 0;
+
+			why = evtocd_plan_lane(&u, &dsm);
+			ok(why && str_eq(why, "a priority taken from the DSCP, which the host lane does not carry"),
+			   "lane: it is refused, with the reason");
+		}
+	}
+
 
 	out_fmt("\n%s\n", failures ? "FAILURES" : "all ok");
 	out_flush();

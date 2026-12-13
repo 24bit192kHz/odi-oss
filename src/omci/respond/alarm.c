@@ -209,12 +209,19 @@ static int suppressed_by_lock(uint8_t slot)
 	return 0;
 }
 
+/* A class whose bitmap is made by pm.c: the threshold crossing alerts of the
+ * Ethernet PM history data (24, 296, 321, 322, 334). */
+static int alm_is_pm(uint16_t cls)
+{
+	return cls == 24 || cls == 296 || cls == 321 || cls == 322 || cls == 334;
+}
+
 static int alarm_suppressed(const struct alm *a)
 {
 	/* A profile's instance is the OLT's number, not a slot: only the
 	 * ONU-G's lock silences it. */
-	if (suppressed_by_lock(a->cls == CLS_MCAST_OPER_PROFILE ? 0 :
-			       (uint8_t)(a->inst >> 8)))
+	if (suppressed_by_lock(a->cls == CLS_MCAST_OPER_PROFILE || alm_is_pm(a->cls) ?
+			       0 : (uint8_t)(a->inst >> 8)))
 		return 1;
 	if (a->cls == OMCI_ME_ANI_G)
 		return attr_u8(a->cls, a->inst, ANIG_ARC) == 1;
@@ -560,6 +567,57 @@ void alarm_init(void)
 	was_o5 = 0;
 }
 
+/* The threshold crossing alerts of the PM entities (pm.c). The instance of
+ * a PM entity is a number the OLT chose, so only the ONU-G lock silences it. A
+ * bitmap exists from the first alarm up and stays (all clear) until the
+ * entity goes; with no room (ALM_MAX) an alert is not raised. */
+static struct alm *pm_alm_find(uint16_t cls, uint16_t inst)
+{
+	for (unsigned i = 0; i < alm_n; i++)
+		if (alm[i].cls == cls && alm[i].inst == inst)
+			return &alm[i];
+	return 0;
+}
+
+void alarm_pm_set(uint16_t cls, uint16_t inst, unsigned num, int on)
+{
+	struct alm *a = pm_alm_find(cls, inst);
+
+	if (num >= ALM_BYTES * 8)
+		return;
+	if (!a) {
+		if (!on || alm_n >= ALM_MAX)
+			return;
+		a = &alm[alm_n++];
+		a->cls = cls;
+		a->inst = inst;
+		for (unsigned b = 0; b < ALM_BYTES; b++)
+			a->bits[b] = 0;
+		a->pending = 0;
+	}
+	bit_put(a, num, on);
+}
+
+void alarm_pm_clear(uint16_t cls, uint16_t inst)
+{
+	struct alm *a = pm_alm_find(cls, inst);
+
+	if (!a)
+		return;
+	for (unsigned n = 0; n < ALM_BYTES * 8; n++)
+		bit_put(a, n, 0);
+}
+
+void alarm_pm_forget(uint16_t cls, uint16_t inst)
+{
+	struct alm *a = pm_alm_find(cls, inst);
+
+	if (!a)
+		return;
+	*a = alm[--alm_n];
+	alm_dirty = 1;
+}
+
 /* MIB reset: every alarm bitmap starts clear, as the stock stack recreates
  * the tables, and the sequence number starts again at 1 (G.988; the stock
  * stack resets it on Get All Alarms only). The conditions that still hold
@@ -569,6 +627,12 @@ void alarm_init(void)
  * them (AnigDrvCfg). */
 void alarm_mib_reset(void)
 {
+	/* The PM entities are gone with the MIB: their bitmaps with them. */
+	for (unsigned i = 0; i < alm_n;)
+		if (alm_is_pm(alm[i].cls))
+			alm[i] = alm[--alm_n];
+		else
+			i++;
 	for (unsigned i = 0; i < alm_n; i++) {
 		for (unsigned b = 0; b < ALM_BYTES; b++)
 			alm[i].bits[b] = 0;

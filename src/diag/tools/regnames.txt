@@ -33,7 +33,7 @@ block 0x000000 0x6fffff SW
 block 0x700000 0x7fffff GPON
 block 0xf00000 0xffffff PONQ
 
-# ---- chip identity and packaging (regmap_test.c anchors, read on a stick)
+# ---- chip identity and packaging (read on a stick)
 
 # 0x96021800 on our sticks: 0x9602, then the suffix letters as 1 = A.
 reg 0x010000 CHIP_ID_WORD      31:16=PART_NUMBER 15:11=SUFFIX_1 10:6=SUFFIX_2 5:1=SUFFIX_3

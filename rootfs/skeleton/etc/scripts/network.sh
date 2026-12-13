@@ -25,6 +25,12 @@
 #                           the second one (LAN_ENABLE_IP2, LAN_IP_ADDR2,
 #                           LAN_SUBNET2). No link, MAC or SerDes is touched.
 #     network.sh addr -n    say what `addr` would change, change nothing
+#     network.sh vlan       re-apply only the management VLAN (MGMT_VLAN,
+#                           MGMT_VLAN_ADDR, below), live; `addr` applies it too
+#     network.sh vlan -n    say what `vlan` would change, change nothing
+#     network.sh vlan-status  say whether the management VLAN is on, off, or
+#                           suspended because the OLT uses its VID for a
+#                           service
 #     network.sh primary    print "ADDR MASK" of the address the primary device
 #                           holds now, for mgmt-addr.sh; exit 1 when it has none
 #     network.sh configured live check: exit 0 only if the address rcS's
@@ -63,10 +69,11 @@ MODE=${1:-boot}
 DRY=0
 case "$MODE" in
 boot) ;;
-addr) [ "${2:-}" = -n ] && DRY=1 ;;
+addr|vlan) [ "${2:-}" = -n ] && DRY=1 ;;
+vlan-status) ;;
 configured) ;;
 primary) ;;
-*)    echo "usage: $0 [addr [-n]|configured|primary]" >&2; exit 1 ;;
+*)    echo "usage: $0 [boot|addr [-n]|vlan [-n]|vlan-status|configured|primary]" >&2; exit 1 ;;
 esac
 
 CONF=${CONF:-/var/config/lastgood.xml}
@@ -581,6 +588,256 @@ routes() {
 	return 0
 }
 
+# ---- the management VLAN (MGMT_VLAN, MGMT_VLAN_ADDR)
+#
+# An opt-in way in on a VLAN of the host link (docs/SWITCH.md, "The
+# management VLAN"): the switch takes the tagged frames of that VID from the
+# host port to the CPU alone, and drops them from the PON (odi_switch.mgmt_vlan,
+# fixed ACL rules no OLT provisioning writes); a Linux VLAN device on the host
+# port device carries the address. Both odi-only keys, in odi.conf:
+# MGMT_VLAN the VID (2 to 4094; empty, absent or 0 is off) and MGMT_VLAN_ADDR
+# a.b.c.d/len (len 8 to 30), outside the management subnets of br0. The rule
+# goes in before the device comes up and out after it goes. Anything that
+# does not pass turns the VLAN off, with one line saying why. Not applied in
+# a safe-mode boot, like LAN_ROUTES: the rescue address is the way in.
+#
+# The VID is never one the OLT provisions for a service: the rules would trap
+# the service frames of that VID from the host port and drop them from the
+# PON. omcid tells the switch driver the VIDs of the services after every
+# rebuild of the bridge connections (odi_switch.service_vids), and this reads
+# that list: a VID in it is refused here (but not the one the switch already
+# holds, see vlan_parse), and the driver itself keeps the rules out while a
+# service holds the VID (odi_switch.mgmt_vlan_clash), whatever set the VLAN.
+# The list is empty at boot, before omcid has run, and after that it is what
+# omcid wrote last (it stays in the driver when omcid restarts, until the new
+# omcid has rebuilt), so the driver is the guard that does not depend on this
+# check running at the right time.
+VLAN_DEV=${VLAN_DEV:-mgmt}
+VLAN_PARENT=${VLAN_PARENT:-eth0.2}
+VLAN_PARAM=${VLAN_PARAM:-/sys/module/odi_switch/parameters/mgmt_vlan}
+VLAN_SVC=${VLAN_SVC:-/sys/module/odi_switch/parameters/service_vids}
+VLAN_CLASH=${VLAN_CLASH:-/sys/module/odi_switch/parameters/mgmt_vlan_clash}
+VLAN_HELD=
+
+# odi_val KEY: one odi-only key of odi.conf, the first line wins.
+odi_val() { sed -n "s/^$1=//p" "$ODI_CONF" 2>/dev/null | head -n 1 | tr -d ' \t'; }
+
+# ip_int A.B.C.D: the address as one number.
+ip_int() {
+	valid_quad "$1" || return 1
+	echo $(( (Q1 << 24) | (Q2 << 16) | (Q3 << 8) | Q4 ))
+}
+# len_mask LEN: the dotted mask of a prefix length 1 to 32.
+len_mask() {
+	_lm=$(( (0xffffffff << (32 - $1)) & 0xffffffff ))
+	echo "$(( _lm >> 24 )).$(( (_lm >> 16) & 255 )).$(( (_lm >> 8) & 255 )).$(( _lm & 255 ))"
+}
+# mask_len MASK: the prefix length of a valid_mask-clean mask.
+mask_len() {
+	_ml=$(ip_int "$1") || return 1
+	_mn=0
+	while [ "$_mn" -lt 32 ] && [ $(( (_ml >> (31 - _mn)) & 1 )) = 1 ]; do _mn=$((_mn + 1)); done
+	echo "$_mn"
+}
+# nets_overlap A LA B LB: the networks A/LA and B/LB share an address.
+nets_overlap() {
+	_ol=$2
+	[ "$4" -ge "$_ol" ] || _ol=$4
+	_om=$(( (0xffffffff << (32 - _ol)) & 0xffffffff ))
+	[ $(( $(ip_int "$1") & _om )) -eq $(( $(ip_int "$3") & _om )) ]
+}
+
+# vlan_service VID: 0 when the OLT provisions VID for a service, as the
+# switch driver last heard ("2,100-110"); 1 when not, and when it has no
+# list (a kernel without it, or nothing said yet).
+vlan_service() {
+	_vs=$(cat "$VLAN_SVC" 2>/dev/null) || return 1
+	_vi=$IFS
+	IFS=,
+	for _vt in $_vs; do
+		case $_vt in
+		*[!0-9-]* | '') continue ;;
+		*-*)	if [ "$1" -ge "${_vt%-*}" ] && [ "$1" -le "${_vt#*-}" ]; then IFS=$_vi; return 0; fi ;;
+		*)	if [ "$1" = "$_vt" ]; then IFS=$_vi; return 0; fi ;;
+		esac
+	done
+	IFS=$_vi
+	return 1
+}
+
+# vlan_parse VID ADDR: sets VLAN_VID, VLAN_IP and VLAN_LEN, or returns 1 with
+# VLAN_WHY. A VID the switch already holds (VLAN_HELD, set by mgmt_vlan from
+# odi_switch.mgmt_vlan) is not refused for being in the service list: the
+# driver suspended it, and turning the parameter off here would drop the VID
+# the driver is keeping for when the OLT lets go of it.
+vlan_parse() {
+	VLAN_WHY=''
+	case $1 in
+	[1-9] | [1-9][0-9] | [1-9][0-9][0-9] | [1-9][0-9][0-9][0-9]) ;;
+	*) VLAN_WHY="MGMT_VLAN=$1 is not a VLAN id 2 to 4094"; return 1 ;;
+	esac
+	if [ "$1" -lt 2 ] || [ "$1" -gt 4094 ]; then
+		VLAN_WHY="MGMT_VLAN=$1 is not a VLAN id 2 to 4094"
+		return 1
+	fi
+	if [ "$VLAN_HELD" != "$1" ] && vlan_service "$1"; then
+		VLAN_WHY="MGMT_VLAN=$1: VLAN $1 is used by the OLT for a service"
+		return 1
+	fi
+	case $2 in
+	*/*) ;;
+	*) VLAN_WHY="MGMT_VLAN_ADDR=${2:-(empty)} is not a.b.c.d/len"; return 1 ;;
+	esac
+	_va=${2%/*} _vl=${2#*/}
+	case $_vl in
+	[89] | [12][0-9] | 30) ;;
+	*) VLAN_WHY="MGMT_VLAN_ADDR=$2: the length must be 8 to 30"; return 1 ;;
+	esac
+	if ! valid_host "$_va" "$(len_mask "$_vl")"; then
+		VLAN_WHY="MGMT_VLAN_ADDR=$2 is not a host address of its network"
+		return 1
+	fi
+	# Not in a management subnet of br0: the stick would hold two routes to
+	# one network, and answer on the wrong device.
+	if nets_overlap "$_va" "$_vl" "$IP" "$(mask_len "$MASK")"; then
+		VLAN_WHY="MGMT_VLAN_ADDR=$2 overlaps the management address $IP netmask $MASK"
+		return 1
+	fi
+	_v2en=$(xmlval LAN_ENABLE_IP2 || true)
+	_v2ip=$(xmlval LAN_IP_ADDR2 || true)
+	_v2m=$(xmlval LAN_SUBNET2 || true)
+	[ -n "$_v2m" ] || _v2m=$DEF_MASK
+	if [ "$_v2en" = 1 ] && valid_mask "$_v2m" && valid_host "$_v2ip" "$_v2m" &&
+	   nets_overlap "$_va" "$_vl" "$_v2ip" "$(mask_len "$_v2m")"; then
+		VLAN_WHY="MGMT_VLAN_ADDR=$2 overlaps the second address $_v2ip netmask $_v2m"
+		return 1
+	fi
+	VLAN_VID=$1 VLAN_IP=$_va VLAN_LEN=$_vl
+	return 0
+}
+
+# vlan_param VALUE: odi_switch.mgmt_vlan, bounded like an ip call.
+vlan_param() {
+	"$TIMEOUT" "$IP_S" sh -c 'echo "$1" > "$2"' sh "$1" "$VLAN_PARAM" 2>/dev/null
+}
+
+# The VID the device has, "?" when it exists and says none, nothing when
+# there is no device.
+vlan_dev_vid() {
+	[ -d "$SYSNET/$VLAN_DEV" ] || return 0
+	_dvid=$("$TIMEOUT" "$IP_S" "$IPROUTE" -d link show dev "$VLAN_DEV" 2>/dev/null |
+		sed -n 's/.*vlan protocol 802\.1Q id \([0-9]*\).*/\1/p' | head -n 1)
+	echo "${_dvid:-?}"
+}
+
+vlan_dev_addr() {
+	"$TIMEOUT" "$IP_S" "$IPROUTE" -4 -o addr show dev "$VLAN_DEV" 2>/dev/null |
+		awk '$3 == "inet" { print $4; exit }'
+}
+
+vlan_dev_del() {
+	if "$TIMEOUT" "$IP_S" "$IPROUTE" link del "$VLAN_DEV" 2>/dev/null; then
+		echo "network: $VLAN_DEV removed (management VLAN $1)"
+	else
+		echo "network: could not remove $VLAN_DEV" >&2
+	fi
+}
+
+# vlan_status: one line, whether the management VLAN is on, off or suspended.
+vlan_status() {
+	_sk=$(cat "$VLAN_PARAM" 2>/dev/null)
+	_sc=$(cat "$VLAN_CLASH" 2>/dev/null)
+	_sv=$(odi_val MGMT_VLAN)
+	if [ -n "$_sc" ] && [ "$_sc" != 0 ]; then
+		echo "network: management VLAN $_sc suspended: VLAN $_sc is used by the OLT for a service; MGMT_VLAN stays set and the VLAN comes back when the OLT stops using it"
+	elif [ -n "$_sk" ] && [ "$_sk" != 0 ]; then
+		_sd=$(vlan_dev_vid)
+		echo "network: management VLAN $_sk on ($VLAN_DEV ${_sd:-no device} $(vlan_dev_addr))"
+	elif [ -n "$_sv" ] && [ "$_sv" != 0 ]; then
+		echo "network: management VLAN off, though MGMT_VLAN=$_sv is set: see the network lines of the services log"
+	else
+		echo "network: management VLAN off"
+	fi
+}
+
+mgmt_vlan() {
+	_vv=$(odi_val MGMT_VLAN)
+	VLAN_VID=0
+	VLAN_HELD=$(cat "$VLAN_PARAM" 2>/dev/null)
+	if [ -n "$_vv" ] && [ "$_vv" != 0 ]; then
+		if [ -f "$SAFE_FLAG" ]; then
+			echo "network: safe-mode boot, MGMT_VLAN not applied"
+		elif ! vlan_parse "$_vv" "$(odi_val MGMT_VLAN_ADDR)"; then
+			echo "network: MGMT_VLAN off: $VLAN_WHY" >&2
+			VLAN_VID=0
+		fi
+	fi
+	# The kernel VID (nothing on a kernel without the rules) and the device.
+	_kv=$(cat "$VLAN_PARAM" 2>/dev/null)
+	_dv=$(vlan_dev_vid)
+
+	if [ "$VLAN_VID" = 0 ]; then
+		# Nothing set and nothing to take down: say nothing, as the boot
+		# of every stick without the key.
+		[ -z "$_dv" ] && { [ -z "$_kv" ] || [ "$_kv" = 0 ]; } && return 0
+		if [ "$DRY" = 1 ]; then
+			echo "network: would remove the management VLAN ${_dv:-$_kv}"
+			return 0
+		fi
+		[ -z "$_dv" ] || vlan_dev_del "$_dv"
+		if [ -n "$_kv" ] && [ "$_kv" != 0 ]; then
+			vlan_param 0 && echo "network: management VLAN $_kv off in the switch" ||
+				echo "network: could not take the management VLAN $_kv out of the switch" >&2
+		fi
+		return 0
+	fi
+
+	if [ -z "$_kv" ]; then
+		echo "network: MGMT_VLAN off: this kernel has no $VLAN_PARAM" >&2
+		return 0
+	fi
+	if [ ! -d "$SYSNET/$VLAN_PARENT" ]; then
+		echo "network: MGMT_VLAN off: no $VLAN_PARENT" >&2
+		return 0
+	fi
+	_ca=''
+	[ -z "$_dv" ] || _ca=$(vlan_dev_addr)
+	_want="$VLAN_IP/$VLAN_LEN"
+	if [ "$_kv" = "$VLAN_VID" ] && [ "$_dv" = "$VLAN_VID" ] && [ "$_ca" = "$_want" ]; then
+		echo "network: $VLAN_DEV keeps VLAN $VLAN_VID $_want"
+		return 0
+	fi
+	if [ "$DRY" = 1 ]; then
+		echo "network: would set $VLAN_DEV to VLAN $VLAN_VID $_want (was ${_dv:-none} ${_ca:-no address})"
+		return 0
+	fi
+	# The switch first: no device on the VLAN without the rule that keeps
+	# its frames off the fibre.
+	if [ "$_kv" != "$VLAN_VID" ] && ! vlan_param "$VLAN_VID"; then
+		echo "network: MGMT_VLAN off: the switch did not take VLAN $VLAN_VID" >&2
+		[ -z "$_dv" ] || vlan_dev_del "$_dv"
+		return 0
+	fi
+	if [ -n "$_dv" ] && [ "$_dv" != "$VLAN_VID" ]; then
+		vlan_dev_del "$_dv"
+		_dv='' _ca=''
+	fi
+	if [ -z "$_dv" ] &&
+	   ! "$TIMEOUT" "$IP_S" "$IPROUTE" link add link "$VLAN_PARENT" name "$VLAN_DEV" type vlan id "$VLAN_VID" 2>/dev/null; then
+		echo "network: could not create $VLAN_DEV on $VLAN_PARENT" >&2
+		return 0
+	fi
+	if [ "$_ca" != "$_want" ]; then
+		"$TIMEOUT" "$IP_S" "$IPROUTE" -4 addr flush dev "$VLAN_DEV" 2>/dev/null
+		"$TIMEOUT" "$IP_S" "$IPROUTE" -4 addr add "$_want" dev "$VLAN_DEV" 2>/dev/null ||
+			echo "network: could not add $_want to $VLAN_DEV" >&2
+	fi
+	"$TIMEOUT" "$IP_S" "$IPROUTE" link set "$VLAN_DEV" up 2>/dev/null ||
+		echo "network: $VLAN_DEV would not come up" >&2
+	echo "network: $VLAN_DEV VLAN $VLAN_VID $_want (management VLAN, on $VLAN_PARENT)"
+	return 0
+}
+
 if [ "$MODE" = primary ]; then
 	dev=$(mgmt_dev)
 	cur=$(addr_of "$dev")
@@ -656,6 +913,17 @@ if [ "$MODE" = addr ]; then
 	rescue "$dev"
 	trial_keep "$dev"
 	routes "$dev"
+	mgmt_vlan
+	exit 0
+fi
+
+if [ "$MODE" = vlan ]; then
+	mgmt_vlan
+	exit 0
+fi
+
+if [ "$MODE" = vlan-status ]; then
+	vlan_status
 	exit 0
 fi
 
@@ -717,6 +985,14 @@ fi
 DNS_SH=${DNS_SH:-/etc/scripts/dns.sh}
 if [ -f "$DNS_SH" ]; then
 	sh "$DNS_SH" boot > /dev/null 2>&1 || echo "network: dns.sh boot failed" >&2
+fi
+
+# The time zone (POSIX_TZ_STRING, docs/SETTINGS.md): /etc/TZ is written here,
+# before init starts the respawn entries, so the first syslog line already
+# carries it. Bounded and returns at once; it needs only the store.
+TZ_SH=${TZ_SH:-/etc/scripts/tz.sh}
+if [ -f "$TZ_SH" ]; then
+	sh "$TZ_SH" boot > /dev/null 2>&1 || echo "network: tz.sh boot failed" >&2
 fi
 
 # The MAC, before the interface comes up.
@@ -817,6 +1093,7 @@ else
 	rescue "$BR"
 	routes "$BR"
 fi
+mgmt_vlan
 
 # Reaching here means an address applied -- either from config/lan-ip
 # (NET_CONFIGURED) or the DEF_IP guess, bridged or direct. Only the former

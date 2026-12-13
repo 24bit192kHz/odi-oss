@@ -25,6 +25,7 @@ path = [
     "tools/omci-libcheck/go.sum",
     "**/*.expected",
     "src/igmp/test/replay/**",
+    "test/fixtures/doc-links/*.c",
     "LICENSE",
     "kernel/618/config",
     "rootfs/skeleton/etc/fstab",

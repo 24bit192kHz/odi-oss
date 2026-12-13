@@ -29,7 +29,7 @@
 #define SNAP_MAGIC1 'M'
 #define SNAP_MAGIC2 'S'
 #define SNAP_MAGIC3 '1'
-#define SNAP_VERSION 8   /* 2: the upstream state the driver holds (qos_prog_state()) and table attribute storage; 3: both; 4: rows of 96 bytes; 5: a wide row also carries the bytes past 96 (side pool); 6: a table pool of 255 rows; 7: the rebuilds pending (SNAP_PENDING_*); 8: the alarm state after the services */
+#define SNAP_VERSION 9   /* 2: the upstream state the driver holds (qos_prog_state()) and table attribute storage; 3: both; 4: rows of 96 bytes; 5: a wide row also carries the bytes past 96 (side pool); 6: a table pool of 255 rows; 7: the rebuilds pending (SNAP_PENDING_*); 8: the alarm state after the services; 9: room for 16 alarm entities, the PM ones */
 
 /* The rebuilds a Create, Set or Delete marked and the main loop has not run
  * yet (conn_dirty, qos_dirty, qos_full): the MIB in the snapshot is ahead of
@@ -260,8 +260,8 @@ int snapshot_save(void)
 
 	/* The alarm state: the sequence number, then the bitmaps the OLT was
 	 * told and the table of the Get All Alarms in progress, each as class,
-	 * instance and the 28-byte bitmap. At most 8 + 8 entries, so the
-	 * 2 * 8 * 32 + 3 bytes fit the room fixed_tail leaves for the crc and
+	 * instance and the 28-byte bitmap. At most 16 + 16 entries, so the
+	 * 2 * 16 * 32 + 3 bytes fit the room fixed_tail leaves for the crc and
 	 * the buffer is sized for them (SNAP_BUF_MAX). */
 	{
 		static struct alarm_state as;

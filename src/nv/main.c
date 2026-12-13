@@ -93,8 +93,8 @@
 
 /* MEMERASE = _IOW('M', 2, struct erase_info_user).
  *
- * MIPS does NOT use the asm-generic direction bits: arch/rlx/include/asm/
- * ioctl.h sets _IOC_NONE 1, _IOC_READ 2, _IOC_WRITE 4 and _IOC_SIZEBITS 13,
+ * MIPS does NOT use the asm-generic direction bits: arch/mips/include/uapi/
+ * asm/ioctl.h sets _IOC_NONE 1, _IOC_READ 2, _IOC_WRITE 4 and _IOC_SIZEBITS 13,
  * so this is 0x80084D02 where x86 would compute 0x40084D02. Computed from
  * the ioctl composition formula above, not copied from memory. */
 #define MEMERASE 0x80084D02u
@@ -621,8 +621,8 @@ static void usage(void)
 	    "  for an ARP reply, and a committed slot has no trial to fall back to);\n"
 	    "  --force (or -f) commits anyway\n"
 	    "  setenv refuses the keys U-Boot boots by (sw_commit, sw_active, bootcmd,\n"
-	    "  boot_by_*, b0, b1, set_act*, en_wdt, mupgrade_en, and sw_tryactive other\n"
-	    "  than 0, 1 or 2); --force (or -f) writes them anyway\n");
+	    "  boot_by_*, b0, b1, set_act*, en_wdt, mupgrade_en, and sw_tryactive with no\n"
+	    "  value or other than 0, 1 or 2); --force (or -f) writes them anyway\n");
 }
 
 int main(int argc, char **argv)

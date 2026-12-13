@@ -219,7 +219,10 @@ static void vq_dispatch(void)
 		mib_reset_all();
 		return;
 	case 4:                                  /* set logfile -- nothing to do */
-	case 41:                                 /* detect iot vlan */
+	case 41:                                 /* detect iot vlan: not implemented;
+						  * omcli refuses it (F_NOOMCID), so only
+						  * a raw sender gets here and it is
+						  * dropped */
 		return;
 	}
 

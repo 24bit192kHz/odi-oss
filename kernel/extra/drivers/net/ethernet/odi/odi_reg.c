@@ -43,6 +43,8 @@
  * reasoning odi_omci.c's own linux/ratelimit.h include already established.
  */
 #include <linux/ratelimit.h>
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
 
 #include "odi_reg.h"
 #include "odi_switch_dal.h"
@@ -355,9 +357,36 @@ static struct miscdevice odi_sw_miscdev = {
 	.fops  = &odi_sw_fops,
 };
 
+/* /proc/odi_sw_mib: the counters of the UNI port (port 0) that the OMCI
+ * Ethernet performance monitoring is built from, as "ctr <name> <value>"
+ * lines like /proc/odi_gpon/counters. The raw hardware counters, never
+ * cleared here: a 32-bit one wraps, and the one reader (omcid, once a
+ * second while an Ethernet PM entity exists) keeps its own running totals.
+ * A read is a few dozen register reads under odi_switch_lock, like the
+ * MIB_GET ioctl.
+ */
+static int odi_sw_mib_proc_show(struct seq_file *m, void *v)
+{
+	unsigned int i;
+
+	mutex_lock(&odi_switch_lock);
+	for (i = 0; i < odi_sw_uni_mib_n; i++) {
+		uint64_t val;
+
+		if (odi_sw_mib_get(0, odi_sw_uni_mib[i].counter, &val) == 0)
+			seq_printf(m, "ctr %s %llu\n", odi_sw_uni_mib[i].name,
+				   (unsigned long long)val);
+	}
+	mutex_unlock(&odi_switch_lock);
+	return 0;
+}
+
 static int __init odi_reg_init(void)
 {
 	int rc = misc_register(&odi_sw_miscdev);
+
+	if (!rc && !proc_create_single("odi_sw_mib", 0444, NULL, odi_sw_mib_proc_show))
+		pr_warn(DRV_NAME ": /proc/odi_sw_mib not created\n");
 
 	if (rc)
 		pr_err(DRV_NAME ": misc_register failed, rc=%d\n", rc);

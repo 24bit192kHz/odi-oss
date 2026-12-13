@@ -23,6 +23,16 @@
 #                        a trial that reverts by itself, and runs this only in
 #                        a safe-mode boot.
 #
+#     apply.sh mgmt-vlan LIVE. Re-apply the management VLAN from odi.conf
+#                        (MGMT_VLAN, MGMT_VLAN_ADDR, docs/SETTINGS.md):
+#                        network.sh vlan puts the switch rule of the VID in,
+#                        then the VLAN device and its address, or takes them
+#                        out; the addresses of br0 are not touched. Prints the
+#                        plan, then applies it one second later, in the
+#                        background, as network does: a client on the VLAN
+#                        loses the connection that asked for the change.
+#                        `apply.sh network` applies the VLAN too.
+#
 #     apply.sh omci [--confirm|--revert] [SECONDS]
 #     apply.sh omci-live [SECONDS]
 #                        Tells the running omcid to reread the config store
@@ -33,7 +43,8 @@
 #                          - nothing changed: says so, touches nothing;
 #                          - only the VLAN keys (VLAN_CFG_TYPE, VLAN_MANU_MODE,
 #                            VLAN_MANU_TAG_VID, VLAN_MANU_TAG_PRI,
-#                            OMCI_CUSTOM_MCAST, RTK_DEVINFO_SPECVER): rebuilds
+#                            VLAN_EAPOL_UNTAGGED, OMCI_CUSTOM_MCAST bit 1,
+#                            RTK_DEVINFO_SPECVER): rebuilds
 #                            the bridge connections in place from the MIB it
 #                            holds. LIVE: the fibre stays in O5, nothing is
 #                            re-ranged;
@@ -41,7 +52,8 @@
 #                            PLOAM password, the LOID keys, the identity keys
 #                            and switch, OMCI_UNKNOWN_ME_OK, OMCI_FIXED_ME,
 #                            OMCI_PRIVATE_ME, OMCI_VEIP, OMCI_VEIP_SLOT_ID,
-#                            OMCI_POTS_PORTS, OMCI_POTS_SLOT_ID): omcid
+#                            OMCI_POTS_PORTS, OMCI_POTS_SLOT_ID, bit 64 of
+#                            OMCI_CUSTOM_ME): omcid
 #                            deactivates the ONU, clears its MIB, hands the
 #                            driver the new serial number and password and
 #                            activates again, and the OLT provisions it from
@@ -149,6 +161,16 @@
 #                        counts as a name. Exit 1 when the file could not be
 #                        written or a process could not be signalled.
 #
+#     apply.sh tz        LIVE. Writes /etc/TZ from POSIX_TZ_STRING (tz.sh
+#                        apply), the time zone of date, logread and the log
+#                        lines syslogd stamps from then on. Nothing is
+#                        restarted: uClibc-ng reads the file again at each
+#                        conversion of a time unless built without
+#                        UCLIBC_HAS_TZ_FILE_READ_MANY, which this build does
+#                        not set (docs/SETTINGS.md). Exit 1
+#                        when the value is not usable, the key could not be
+#                        read or the file could not be written.
+#
 #     syslog, igmp and ntp exit 1 when a process they had to signal is
 #     still alive and could not be signalled.
 #
@@ -182,6 +204,7 @@ SERVICES_LOG=${SERVICES_LOG:-/var/log/services.log}
 SFP_HOST_DDM_SH=${SFP_HOST_DDM_SH:-/etc/scripts/sfp-host-ddm.sh}
 HOST_PAUSE_SH=${HOST_PAUSE_SH:-/etc/scripts/host-pause.sh}
 DNS_SH=${DNS_SH:-/etc/scripts/dns.sh}
+TZ_SH=${TZ_SH:-/etc/scripts/tz.sh}
 FLASH=${FLASH:-/etc/scripts/flash}
 MCAST_DROP_SH=${MCAST_DROP_SH:-/etc/scripts/mcast-drop.sh}
 
@@ -198,6 +221,14 @@ network() {
 	# The plan, synchronously, so the caller sees what will change.
 	sh "$NETWORK" addr -n || die "network.sh could not work out the addresses"
 	setsid sh -c 'sleep 1; exec sh "$1" addr' apply "$NETWORK" \
+		< /dev/null >> "$SERVICES_LOG" 2>&1 &
+	say "applying in one second"
+}
+
+mgmt_vlan() {
+	[ -x "$NETWORK" ] || die "no $NETWORK"
+	sh "$NETWORK" vlan -n || die "network.sh could not work out the management VLAN"
+	setsid sh -c 'sleep 1; exec sh "$1" vlan' apply "$NETWORK" \
 		< /dev/null >> "$SERVICES_LOG" 2>&1 &
 	say "applying in one second"
 }
@@ -420,6 +451,7 @@ omci() {
 		case $result in
 		failed)         say "the driver refused a step; the ONU may be off the line until the next reload or a reboot" >&2 ;;
 		timeout)        say "the ONU did not reach O5 in time; the OLT may not know the new identity" >&2 ;;
+		no_light)       say "the ONU was still dark (no light from the OLT) when the wait gave up; the OLT never saw it, so this is not counted as a refusal. Check the fibre and the module" >&2 ;;
 		refused)        say "the OLT refused the new identity ($(snap_get refusals) deactivation(s), or disabled the ONU)" >&2 ;;
 		no_services)    say "the ONU is in O5 but the OLT built no services" >&2 ;;
 		sn_not_applied) say "the ONU is back, but the driver did not take the new serial number" >&2 ;;
@@ -515,6 +547,10 @@ dns() {
 	return $rc
 }
 
+tz() {
+	sh "$TZ_SH" apply
+}
+
 igmp() {
 	restart_respawn igmpd
 }
@@ -533,15 +569,17 @@ mcast() {
 
 case "${1:-}" in
 network) network ;;
+mgmt-vlan) mgmt_vlan ;;
 omci)    shift; omci "" "$@" || exit $? ;;
 omci-live) shift; omci live "$@" || exit $? ;;
 syslog)  syslog || exit 1 ;;
 ntp)     ntp || exit 1 ;;
 dns)     dns || exit 1 ;;
+tz)      tz || exit 1 ;;
 igmp)    igmp || exit 1 ;;
 sfp)     sfp || exit 1 ;;
 pause)   pause || exit 1 ;;
 mcast)   mcast || exit 1 ;;
-*)       echo "usage: $0 network|omci [--confirm|--revert] [seconds]|omci-live [seconds]|syslog|ntp|dns|igmp|sfp|pause|mcast" >&2; exit 1 ;;
+*)       echo "usage: $0 network|mgmt-vlan|omci [--confirm|--revert] [seconds]|omci-live [seconds]|syslog|ntp|dns|tz|igmp|sfp|pause|mcast" >&2; exit 1 ;;
 esac
 exit 0

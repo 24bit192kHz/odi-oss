@@ -15,8 +15,10 @@
  * second hand-copied set of numbers here.
  */
 #include <stdio.h>
+#include <string.h>
 
 #include "odi_switch_unity.h"
+#include "../src/diag/src/mib.h"
 
 static int failures;
 
@@ -152,6 +154,28 @@ int main(void)
 		CHECK(wide_reads == 9U, "mib_get: the retries are bounded (three tries)");
 		CHECK((uint32_t)v64 == 0x10U && (v64 >> 32) == (uint32_t)((wide_cnt - 0x100000000ULL) >> 32),
 		      "mib_get: after the last try a low word with the top bit clear goes with the second high");
+	}
+
+	/* /proc/odi_sw_mib lists odi_sw_uni_mib[] for port 0: each entry is
+	 * the name mib.h gives its index, resolves through odi_sw_mib_get(),
+	 * and appears once.
+	 */
+	{
+		unsigned int i, j;
+
+		CHECK(odi_sw_uni_mib_n > 0, "the UNI counter list is not empty");
+		for (i = 0; i < odi_sw_uni_mib_n; i++) {
+			const struct odi_sw_mib_name *e = &odi_sw_uni_mib[i];
+
+			CHECK(e->counter < sizeof mib_names / sizeof mib_names[0] &&
+			      strcmp(mib_names[e->counter], e->name) == 0,
+			      "a UNI counter carries the mib.h name of its index");
+			CHECK(odi_sw_mib_get(0, e->counter, &v64) == 0,
+			      "a UNI counter resolves through odi_sw_mib_get");
+			for (j = 0; j < i; j++)
+				CHECK(strcmp(odi_sw_uni_mib[j].name, e->name) != 0,
+				      "a UNI counter is listed once");
+		}
 	}
 
 	if (failures) {

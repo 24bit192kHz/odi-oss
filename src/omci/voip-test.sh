@@ -110,6 +110,25 @@ upload() {
 }
 printf '0d014d0a00020000%064d00000028%08d\n' 0 0 > /tmp/voip-upload.txt
 
+# me_types <voip>: the ME type table (class 287, attribute 1) the model says
+# the ONU supports, worked out from generated/omci_mib.c and not from omcid:
+# every class of the table in its order, two bytes each, less the ONU
+# capability class (its custom ME bit is off here) and, with voip 0, the
+# sixteen VoIP classes of G.988 9.9 that are unknown to the OLT while
+# OMCI_POTS_PORTS is off.
+me_types() {
+	sed -n 's/^	{ *\([0-9][0-9]*\), "[A-Za-z0-9_]*", [0-9]*, attr_.*/\1/p' generated/omci_mib.c |
+	while read -r _id; do
+		[ "$_id" = 65529 ] && continue
+		if [ "$1" = 0 ]; then
+			case "$_id" in
+			53|58|138|139|140|141|142|143|144|145|146|147|150|151|152|153) continue ;;
+			esac
+		fi
+		printf '%04x' "$_id"
+	done
+}
+
 mkdir -p /var/config /var/run /var/log
 rm -f /var/config/odi.conf /var/config/lastgood.xml /var/config/lastgood_hs.xml \
       /var/config/omci-identity.on /var/run/omcid-mib.snap /var/run/omcid-resume-decision
@@ -143,6 +162,12 @@ check "key off: and records it as an unknown entity" \
       "$(grep -c '^event=unknown_me class=139 op=create ' "$log")" "1"
 check "key off: the MIB upload announces 399 records, as the stock ONU" \
       "$(upload "$log")" "399"
+# The ME type table lists the classes the OLT can use: no VoIP class while
+# the key is off, and not empty (an empty list reads as "supports nothing").
+check "key off: the ME type table (287) lists the model without the VoIP classes" \
+      "$(table "$log" b11 011f 0000 8000)" "$(me_types 0)"
+check "key off: and the Get reports its length, 2 bytes a class" \
+      "$(answer "$log" b110 | cut -c1-14)" "00800000$(printf '%06x' $(( $(me_types 0 | wc -c) / 2 )))"
 check "key off: no phone line in the startup log" "$(grep -c '^phone:' "$log")" "0"
 check "key off: omcicli voip says there is no voice, in one line" \
       "$($Q cli/build/omcli voip 2>&1)" "no voice provisioned"
@@ -163,6 +188,9 @@ send "$log" 0010 4f 0002 0000 ""                         # MIB reset
 check "key on: the upload carries the 14 records of one phone port" \
       "$(upload "$log")" "413"
 ga() { $Q cli/build/omcli mib getattr "$@" 2>&1; }
+check "key on: the ME type table (287) adds the VoIP classes, in model order" \
+      "$(table "$log" b12 011f 0000 8000)" "$(me_types 1)"
+
 check "key on, nothing provisioned: omcicli voip says so in one line" \
       "$($Q cli/build/omcli voip 2>&1)" "no voice provisioned"
 check "and its secret list is empty" "$($Q cli/build/omcli voip --secrets-list 2>&1)" ""

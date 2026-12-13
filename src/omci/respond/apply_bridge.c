@@ -699,6 +699,91 @@ static int olt_tag(int *pri, const char **why_out)
 	return -1;
 }
 
+/* The tag the OLT provisions in class 78 (VLAN tagging operation
+ * configuration data) on the Ethernet UNI, for an OLT that sends no class 171
+ * there. Class 78 is the older G.988 way to the same thing: UsTagOpMode and
+ * UsTagTci (attributes 1 and 2) name the tag an upstream frame gets, and
+ * DsTagOpMode (3) what happens to it downstream. Two modes are applied, both
+ * as the add-tag rule of the manual tag, which is what a line of this kind
+ * needs set by hand otherwise (VLAN_MANU_TAG_VID):
+ *   1     G.988 "add a tag": with DsTagOpMode 1 (strip it downstream).
+ *   0x0f  not a G.988 value; one OLT make provisions it on its UNI, and the
+ *         stock stack reads it as untagged frames get the tag in UsTagTci,
+ *         both ways.
+ * Mode 1 as G.988 words it also tags frames that arrive tagged; the rules
+ * here tag untagged ones only, as the class 171 shape does, and the tagged
+ * ones go by the class 84 rules of the line. Mode 0 (no tagging) and any
+ * other mode are left alone, and the same goes for an instance on an IP host
+ * (association type 1): that is the management path, not the UNI.
+ * Class 171 on the Ethernet UNI wins: this is not read when one is there, nor
+ * when another class 171 table is applied (ev_build()). Returns the VID with
+ * *pri set, or -1 for none. The tag is built as the manual one is (the same
+ * rules, so the same downstream strip), not as a tag from class 171. */
+#define VLANTAG78_ASSOC_ETH_UNI   0
+#define VLANTAG78_MODE_ADD        1
+#define VLANTAG78_MODE_UNTAGGED   0x0f
+#define VLANTAG78_DS_STRIP        1
+
+static const char *me78_logged;
+static int me78_logged_vid = -1, me78_logged_pri = -1;
+
+static int me78_tag(int *pri)
+{
+	const struct omci_class *c78 = find_class(OMCI_ME_VLAN_TAGGING_OP_CFG_DATA);
+	const struct omci_class *c171 = find_class(OMCI_ME_EXT_VLAN_TAGGING_OP_CFG_DATA);
+	const char *why = 0;
+	int vid = -1;
+
+	if (!c78 || !cfg_olt_tagging())
+		return -1;
+	for (int i = 0; c171 && i < MIB_ROWS; i++) {
+		struct mib_row *r = mib_row_at(i);
+
+		if (r && r->classId == OMCI_ME_EXT_VLAN_TAGGING_OP_CFG_DATA &&
+		    row_u32(r, c171, 1) == EXTVLAN_ASSOC_ETH_UNI)
+			return -1;
+	}
+	for (int i = 0; i < MIB_ROWS && vid < 0; i++) {
+		struct mib_row *r = mib_row_at(i);
+		uint32_t mode, tci;
+
+		if (!r || r->classId != OMCI_ME_VLAN_TAGGING_OP_CFG_DATA ||
+		    row_u32(r, c78, 4) != VLANTAG78_ASSOC_ETH_UNI)
+			continue;
+		mode = row_u32(r, c78, 1);
+		tci = row_u32(r, c78, 2);
+		if (mode == 0)
+			continue;
+		if (mode != VLANTAG78_MODE_ADD && mode != VLANTAG78_MODE_UNTAGGED)
+			why = "an upstream mode the add-tag rule does not follow";
+		else if (mode == VLANTAG78_MODE_ADD && row_u32(r, c78, 3) != VLANTAG78_DS_STRIP)
+			why = "a downstream mode that does not strip the tag";
+		else if ((tci & 0xfff) < 1 || (tci & 0xfff) > 4094)
+			why = "the added VID is not a concrete 1..4094";
+		else if (tci & 0x1000)
+			why = "a drop-eligible tag";
+		else {
+			vid = (int)(tci & 0xfff);
+			*pri = (int)(tci >> 13);
+			if (me78_logged || me78_logged_vid != vid || me78_logged_pri != *pri)
+				out_fmt("   vlan tag 78/%04x: untagged frames get VLAN %d pri %d from the OLT\n",
+					(long)r->inst, (long)vid, (long)*pri);
+			me78_logged = 0;
+			me78_logged_vid = vid;
+			me78_logged_pri = *pri;
+			return vid;
+		}
+	}
+	if (why && why != me78_logged) {
+		out_fmt("   vlan tag 78: OLT tag not applied (%s), transparent\n", why);
+		me78_logged = why;
+		me78_logged_vid = me78_logged_pri = -1;
+	} else if (!why) {
+		me78_logged = 0;
+	}
+	return -1;
+}
+
 /* The rules of one GEM-side bridge port: at most one per filter entry, one
  * for untagged frames, one for tagged ones. */
 #define BP_RULES_MAX 14
@@ -1501,7 +1586,7 @@ static int plane_same(const struct evtocd_plane *a, const struct evtocd_plane *b
 {
 	return a->in == b->in && a->out == b->out && a->op == b->op &&
 	       a->f_vid == b->f_vid && a->f_pri == b->f_pri &&
-	       a->vid == b->vid && a->pri == b->pri;
+	       a->vid == b->vid && a->pri == b->pri && a->pri_dscp == b->pri_dscp;
 }
 
 static int lane_ev_build(struct ev_ing *ev, uint16_t iphost, uint16_t bport)
@@ -1690,7 +1775,10 @@ static int ev_add_out(int n, const struct ev_rule *er, const struct evtocd_plan 
 		ev_match_of(u, &o->vid, &o->pri);
 		o->inst = er->inst;
 		o->entry = er->entry;
-		o->kind = u->et_n ? "ext-vlan ethertype" : "ext-vlan";
+		if (u->c.pri_dscp || u->s.pri_dscp)
+			o->kind = u->et_n ? "ext-vlan ethertype pri-from-dscp" : "ext-vlan pri-from-dscp";
+		else
+			o->kind = u->et_n ? "ext-vlan ethertype" : "ext-vlan";
 		n++;
 	}
 	return n;
@@ -1795,6 +1883,15 @@ static int ev_for_port(const struct ev_ing *ev, uint16_t bp, unsigned pmask,
 				n = ev_add_out(n, er, &u, rest);
 			continue;
 		}
+		/* A priority from the DSCP is not known until a frame comes,
+		 * so a mapper that splits the priorities cannot pick the GEM
+		 * port for it. */
+		if (q && q->pri_dscp) {
+			if (once)
+				out_fmt("   ext vlan 171/%04x entry %d: not applied, its priority comes from the DSCP and the mapper splits the priorities over GEM ports\n",
+					(long)er->inst, (long)er->entry);
+			continue;
+		}
 		{
 			const struct evtocd_plane *oth = q == &u.s ? &u.c : &u.s;
 
@@ -1846,6 +1943,10 @@ static int ev_for_port(const struct ev_ing *ev, uint16_t bp, unsigned pmask,
  * rebuild named, which is why the plan is made when the multicast ports'
  * pass begins. */
 static uint8_t uc_vids[MCV_VIDMAP_BYTES];
+/* The VLAN (ANI) of the profile's access control rows of this rebuild, which
+ * svc_vids_publish() also counts as VLANs of the OLT. */
+static uint16_t mc_ani[32];
+static int mc_nani;
 static struct mcv_out mcv, mcv_said;
 static int mcv_said_valid;
 
@@ -1867,15 +1968,18 @@ static int mcv_changed(void)
 
 static void mcast_tag_plan(void)
 {
-	uint16_t ani[32];
+	uint16_t *ani = mc_ani;
 	struct mcv_in in;
 
+	mc_nani = 0;
 	mcv_vid0_strip = 1;          /* no profile: the strip the row always had */
 
-	in.force_strip = (custom_mcast & CUSTOM_MCAST_DS_UNTAGGED) != 0;
+	in.force_strip = (custom_mcast & CUSTOM_MCAST_DS_UNTAGGED) != 0 ||
+			 mcast_tagstrip();
 	in.ani = ani;
 	in.unicast = uc_vids;
 	if (mcast_ds_tag_input(in.tci, ani, 32, &in.nani)) {
+		mc_nani = in.nani;
 		mcv_vid0_strip = mcv_vid0_strips(in.tci, in.force_strip);
 		mcv_plan(&in, &mcv);
 	} else {
@@ -1891,7 +1995,7 @@ static void mcast_tag_plan(void)
 	mcv_said = mcv;
 	mcv_said_valid = 1;
 	if (mcv.why)
-		out_fmt("   mcast: downstream tag control %d (309 attribute 16) not "
+		out_fmt("   mcast: downstream tag control %d (309 or 65531 attribute 16) not "
 			"applied: %s\n", (long)mcv.type, mcv.why);
 	for (int i = 0; i < mcv.nskip; i++)
 		out_fmt("   mcast: downstream tag control %d, VLAN %d left to the "
@@ -2021,6 +2125,166 @@ static void serv_commit(void)
 static int plan_ning, plan_added;
 static int bdgconn_plan(void);
 
+/* ------------------------------------- the VLANs of the OLT, for the management VLAN
+ *
+ * Every VID the bridge rules of this rebuild name (uc_vids: the filters, the
+ * tags they add or rewrite to, the tag a rule leaves on the PON side) plus
+ * the multicast VLANs of the profile, as a list written to the odi_switch
+ * parameter service_vids. The driver keeps the management VLAN (MGMT_VLAN)
+ * off the switch while its VID is in the list, so a VLAN the OLT uses for a
+ * service is never trapped to the CPU nor dropped from the PON. The list is
+ * written after every rebuild, empty included, so the rules come back by
+ * themselves when the service goes. A kernel without the parameter refuses
+ * the write: nothing is guarded then, and nothing is said. */
+const char *mgmt_param_dir = "/sys/module/odi_switch/parameters";
+
+#define SVC_LIST_MAX 4000
+
+static int mgmt_param_path(char *p, int max, const char *name)
+{
+	int n = 0;
+
+	for (const char *s = mgmt_param_dir; *s && n < max - 1; s++)
+		p[n++] = *s;
+	if (n && p[n - 1] != '/' && n < max - 1)
+		p[n++] = '/';
+	for (const char *s = name; *s && n < max - 1; s++)
+		p[n++] = *s;
+	p[n] = 0;
+	return n;
+}
+
+static int svc_has(const uint8_t *map, unsigned vid)
+{
+	return vid >= 1 && vid <= 4094 && (map[vid >> 3] >> (vid & 7) & 1u);
+}
+
+/* The VIDs of `map` as "2,100-110"; whole entries only, so a list too long
+ * for `max` ends early and says so (*cut). */
+static int svc_list(const uint8_t *map, char *out, int max, int *cut)
+{
+	int n = 0;
+
+	*cut = 0;
+	for (unsigned v = 1; v <= 4094; v++) {
+		unsigned end;
+		char t[16];
+		int k = 0;
+
+		if (!svc_has(map, v))
+			continue;
+		for (end = v; end < 4094 && svc_has(map, end + 1); end++)
+			;
+		if (n)
+			t[k++] = ',';
+		{
+			char d[6];
+			int i = 0;
+			unsigned x = v;
+
+			do { d[i++] = (char)('0' + x % 10); x /= 10; } while (x);
+			while (i)
+				t[k++] = d[--i];
+			if (end > v) {
+				t[k++] = '-';
+				x = end;
+				do { d[i++] = (char)('0' + x % 10); x /= 10; } while (x);
+				while (i)
+					t[k++] = d[--i];
+			}
+		}
+		if (n + k >= max) {
+			*cut = 1;
+			break;
+		}
+		for (int i = 0; i < k; i++)
+			out[n++] = t[i];
+		v = end;
+	}
+	out[n] = 0;
+	return n;
+}
+
+/* The management VLAN the switch keeps out because a service of the OLT holds
+ * its VID (odi_switch.mgmt_vlan_clash), 0 when none or when the driver has no
+ * such parameter. */
+unsigned mgmt_vlan_clash(void)
+{
+	char path[160], b[16];
+	unsigned v = 0;
+	long fd, r;
+
+	mgmt_param_path(path, sizeof path, "mgmt_vlan_clash");
+	fd = sys_open(path, O_RDONLY);
+	if (fd < 0)
+		return 0;
+	r = sys_read((int)fd, b, sizeof b - 1);
+	sys_close((int)fd);
+	for (int i = 0; i < r && b[i] >= '0' && b[i] <= '9'; i++)
+		v = v * 10 + (unsigned)(b[i] - '0');
+	return v;
+}
+
+static void svc_vids_publish(void)
+{
+	static uint8_t svc[MCV_VIDMAP_BYTES];
+	static char list[SVC_LIST_MAX + 2];
+	char path[160], b[16];
+	int n, cut, want = 0;
+	long fd;
+
+	for (unsigned i = 0; i < sizeof svc; i++)
+		svc[i] = uc_vids[i];
+	/* A multicast rule names the VLAN it matches and, for a replace or an
+	 * add, the one it writes: the stream reaches the host port on that one,
+	 * so mcv_mark() counts both, as for the unicast rules. */
+	for (int k = 0; k < mcv.nrule; k++) {
+		if (mcv.rule[k].vid >= 1 && mcv.rule[k].vid <= 4094)
+			svc[mcv.rule[k].vid >> 3] |= (uint8_t)(1u << (mcv.rule[k].vid & 7));
+		mcv_mark(svc, &mcv.rule[k].vr);
+	}
+	for (int k = 0; k < mcv.nskip; k++)
+		if (mcv.skip[k].vid >= 1 && mcv.skip[k].vid <= 4094)
+			svc[mcv.skip[k].vid >> 3] |= (uint8_t)(1u << (mcv.skip[k].vid & 7));
+	for (int k = 0; k < mc_nani; k++)
+		if (mc_ani[k] >= 1 && mc_ani[k] <= 4094)
+			svc[mc_ani[k] >> 3] |= (uint8_t)(1u << (mc_ani[k] & 7));
+
+	n = svc_list(svc, list, SVC_LIST_MAX, &cut);
+	out_fmt("   [%s] service VIDs: %s%s\n", apply_hw ? "hw" : "dry",
+		n ? list : "none", cut ? " (list cut)" : "");
+	if (!apply_hw)
+		return;
+
+	list[n++] = '\n';
+	mgmt_param_path(path, sizeof path, "service_vids");
+	fd = sys_open(path, O_WRONLY | O_TRUNC);
+	if (fd < 0)
+		return;
+	if (sys_write((int)fd, list, (unsigned long)n) != n) {
+		sys_close((int)fd);
+		return;
+	}
+	if (sys_close((int)fd) < 0)
+		return;
+
+	/* The driver took the list. What it did with the VID asked for is its
+	 * own business; the line below says what the owner should know. */
+	mgmt_param_path(path, sizeof path, "mgmt_vlan");
+	fd = sys_open(path, O_RDONLY);
+	if (fd >= 0) {
+		long r = sys_read((int)fd, b, sizeof b - 1);
+
+		sys_close((int)fd);
+		for (int i = 0; i < r && b[i] >= '0' && b[i] <= '9'; i++)
+			want = want * 10 + (b[i] - '0');
+	}
+	if (want && svc_has(svc, (unsigned)want))
+		ev_mgmt_vlan((unsigned)want, "suspended");
+	else
+		ev_mgmt_vlan((unsigned)want, "resumed");
+}
+
 void bdgconn_rebuild(void)
 {
 	int rc;
@@ -2053,18 +2317,22 @@ void bdgconn_rebuild(void)
 		serv_was[i].in_use = serv_was[i].in_use == 1;
 	}
 	if (!apply_hw) {
-		if (bdgconn_plan() == 0)
+		if (bdgconn_plan() == 0) {
 			out_fmt("   [dry] bridge connections rebuilt: %d ingress x gem = %d\n",
 				(long)plan_ning, (long)plan_added);
+			svc_vids_publish();
+		}
 		return;
 	}
 	serv_plan = 1;
 	rc = bdgconn_plan();
 	serv_plan = 0;
 	serv_commit();
-	if (rc == 0)
+	if (rc == 0) {
 		out_fmt("   [hw] bridge connections rebuilt: %d ingress x gem = %d\n",
 			(long)plan_ning, (long)plan_added);
+		svc_vids_publish();
+	}
 }
 
 static int bdgconn_plan(void)
@@ -2130,6 +2398,10 @@ static int bdgconn_plan(void)
 			else if (why)
 				olt_note(why);
 		}
+		/* No class 171 applied: the OLT may say it in class 78. Built
+		 * as the manual tag is (tag_from_olt stays 0). */
+		if (mvid < 0 && !nev)
+			mvid = me78_tag(&tag_pri);
 	}
 	/* The loop above set the first ning entries. */
 	for (int g = 0; g < ning; g++)

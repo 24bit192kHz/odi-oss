@@ -3,12 +3,24 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 
 # The command table of omcli (src/omci/cli/main.c) and vq_dispatch() in
-# src/omci/respond/vqsrv.c agree on which stock setters omcid carries out. A
-# row that writes or has no answer must have F_NOOMCID exactly when omcid has
-# no case for its id, or one whose whole body is `return;` (a no-op): without
-# the flag a command omcid drops is sent and prints nothing, and with it a
-# command omcid handles is refused. Host-only: reads the two sources, builds
-# nothing.
+# src/omci/respond/vqsrv.c agree on which stock commands omcid carries out. A
+# row must have F_NOOMCID exactly when omcid has no live answer for its id:
+#
+#   * a setter (F_WRITE, or no answer) with no case, or one whose whole body is
+#     `return;` (a no-op): without the flag the command is sent and prints
+#     nothing; with the flag on a command omcid handles it is refused;
+#   * a read whose case is a no-op: the client waits for a reply or a temp
+#     file omcid never writes, and prints "no output file" or a file an earlier
+#     command left behind (`debug detectiotvlan` did, id 41);
+#   * a read answered through the temp file with no case at all is answered by
+#     omcid itself ("omcid does not implement command N" in the file), so it
+#     needs no flag; a read answered through the reply queue with no case gets
+#     the generic empty reply, which is not an answer either. The two that do
+#     today are listed in KNOWN_EMPTY_REPLY below and the test fails when the
+#     set differs, so a new one has to be added there on purpose and a fixed
+#     one has to be taken off.
+#
+# Host-only: reads the two sources, builds nothing.
 #
 # The sources are parsed, not grepped: comments are stripped and whitespace
 # normalised first, and anything the parser cannot classify (a table line that
@@ -187,6 +199,48 @@ def table_rows(src):
     return rows
 
 
+# Reads answered through the reply queue that omcid has no case for: the
+# daemon sends the generic empty reply (vq_poll), which print_reply() shows as
+# zeros or an empty line. Known gaps, not marked F_NOOMCID because the client
+# does print something; each is a feature omcid could grow.
+KNOWN_EMPTY_REPLY = {14, 24}
+
+
+def check_rows(rows, cases, known=KNOWN_EMPTY_REPLY):
+    """[(ok, text)] for every row, and for the known-gap set itself."""
+    res = []
+    empty = set()
+    for grp, name, cid, ans, flags in rows:
+        marked = "F_NOOMCID" in flags
+        writes = "F_WRITE" in flags or ans == "ANS_NONE"
+        kind = cases.get(cid)
+        live = kind == "live"
+        what = "%s %s (id %d)" % (grp, name, cid)
+        if writes:
+            if marked and live:
+                res.append((False, "%s is marked F_NOOMCID but vq_dispatch() handles it" % what))
+            elif not marked and not live:
+                res.append((False, "%s writes, has no handler in vq_dispatch() and lacks F_NOOMCID" % what))
+            else:
+                res.append((True, "%s: %s" % (what, "F_NOOMCID, no handler" if marked else "handled")))
+            continue
+        # A read.
+        if marked and live:
+            res.append((False, "%s is marked F_NOOMCID but vq_dispatch() handles it" % what))
+        elif kind == "noop" and not marked:
+            res.append((False, "%s reads, but vq_dispatch() takes it and answers nothing (a bare return): add F_NOOMCID" % what))
+        elif kind is None and ans == "ANS_QUEUE" and not marked:
+            empty.add(cid)
+            res.append((True, "%s: no case, generic empty reply (known gap)" % what))
+        else:
+            res.append((True, "%s: %s" % (what, "F_NOOMCID" if marked else
+                                         "handled" if live else "answered by the default case")))
+    if empty != set(known):
+        res.append((False, "queue reads with no case are %s, KNOWN_EMPTY_REPLY says %s"
+                    % (sorted(empty), sorted(known))))
+    return res
+
+
 def wrap(body):
     return "static void vq_dispatch(void)\n{\n\tswitch (id) {\n" + body + "\t}\n}\n"
 
@@ -249,6 +303,24 @@ def selfcheck():
            lambda: table_rows("static const struct cmd cmds[] = {\n" + (row % (4, "F_BOGUS")) + ",\n};\n"))
     raises("an empty table", lambda: table_rows("static const struct cmd cmds[] = {\n};\n"))
     raises("no table", lambda: table_rows("int x;\n"))
+    R = lambda cid, ans, fl: [("g", "n", cid, ans, set(fl))]
+    bad_of = lambda rows, cases, known=(): [t for okk, t in check_rows(rows, cases, known) if not okk]
+    t("rule: a read with a no-op case and no flag fails",
+      len(bad_of(R(41, "ANS_FILE", ["0"]), {41: "noop"})), 1)
+    t("rule: the same read marked passes", bad_of(R(41, "ANS_FILE", ["F_NOOMCID"]), {41: "noop"}), [])
+    t("rule: a marked read with a live case fails",
+      len(bad_of(R(29, "ANS_FILE", ["F_NOOMCID"]), {29: "live"})), 1)
+    t("rule: a live read passes", bad_of(R(29, "ANS_FILE", ["0"]), {29: "live"}), [])
+    t("rule: a file read with no case passes (omcid says so in the file)",
+      bad_of(R(42, "ANS_FILE", ["0"]), {}), [])
+    t("rule: a queue read with no case is a gap that must be listed",
+      len(bad_of(R(14, "ANS_QUEUE", ["0"]), {})), 1)
+    t("rule: ... and passes once listed", bad_of(R(14, "ANS_QUEUE", ["0"]), {}, {14}), [])
+    t("rule: a listed gap that is no longer one fails",
+      len(bad_of(R(14, "ANS_QUEUE", ["0"]), {14: "live"}, {14})), 1)
+    t("rule: a setter with no case and no flag fails",
+      len(bad_of(R(7, "ANS_NONE", ["F_WRITE"]), {})), 1)
+    t("rule: a setter marked with no case passes", bad_of(R(7, "ANS_NONE", ["F_WRITE", "F_NOOMCID"]), {}), [])
     return ok, bad
 
 
@@ -260,21 +332,9 @@ def main():
     except Unparsable as e:
         print("FAIL  cannot classify the sources: %s" % e)
         return 1
-    for grp, name, cid, ans, flags in rows:
-        marked = "F_NOOMCID" in flags
-        writes = "F_WRITE" in flags or ans == "ANS_NONE"
-        if not writes:
-            continue
-        live = cases.get(cid) == "live"
-        if marked and live:
-            print("FAIL  %s %s (id %d) is marked F_NOOMCID but vq_dispatch() handles it" % (grp, name, cid))
-            bad += 1
-        elif not marked and not live:
-            print("FAIL  %s %s (id %d) writes, has no handler in vq_dispatch() and lacks F_NOOMCID" % (grp, name, cid))
-            bad += 1
-        else:
-            print("ok    %s %s (id %d): %s" % (grp, name, cid, "F_NOOMCID, no handler" if marked else "handled"))
-            ok += 1
+    for good, text in check_rows(rows, cases):
+        print(("ok    " if good else "FAIL  ") + text)
+        ok, bad = (ok + 1, bad) if good else (ok, bad + 1)
     print("\n%d passed, %d failed" % (ok, bad))
     return 1 if bad or not ok else 0
 

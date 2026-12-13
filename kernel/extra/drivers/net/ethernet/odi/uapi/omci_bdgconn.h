@@ -67,9 +67,11 @@
  *   outer_act / inner_act            tag_op PASS, PUSH (the frame had none),
  *                                    REWRITE (it had one) or POP; vid_op SET
  *                                    and set_tag.vid for a PUSH or REWRITE;
- *                                    pri_op SET with set_tag.pri, or PASS to
+ *                                    pri_op SET with set_tag.pri, PASS to
  *                                    keep the tag own priority (a C-tag
- *                                    REWRITE only)
+ *                                    REWRITE only), or FROM_DSCP to take it
+ *                                    from the DSCP map of cmd 52 (the C-tag
+ *                                    only; the S-tag is refused)
  *
  * The classifier compares one tag's VID and priority, so a filter naming
  * both the S and the C tag is refused (the command fails, nothing is

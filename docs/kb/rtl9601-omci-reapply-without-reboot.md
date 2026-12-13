@@ -23,11 +23,13 @@ Measured: the ONU returned to full operational state (O5), port counters kept ad
 ## On this image
 
 The stock startup script does not exist here. `/etc/scripts/apply.sh omci`
-is the equivalent for our `omcid`: it deactivates the ONU (`gpondeact`),
-restarts `omcid` with `-r` so the new one first clears the bridge
-connections the old one left, and re-activates (`gponact`), so the OLT
-provisions it again from scratch. That path does interrupt forwarding for
-the re-ranging, unlike the bare restart measured above.
+is the equivalent for our `omcid`, and it restarts nothing: it sends SIGHUP
+to the running `omcid`, which compares the store with what it last applied.
+A change of the VLAN keys only is rebuilt in place, with the ONU staying in
+O5; a change the OLT must see again (serial number, password, identity
+keys) makes `omcid` deactivate the ONU itself and re-register, which does
+interrupt forwarding for the re-ranging, unlike the bare restart measured
+above. `docs/SETTINGS.md`, "How apply works", has the full list.
 
 ## See also
 

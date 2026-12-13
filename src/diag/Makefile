@@ -164,7 +164,8 @@ test:
 	@python3 test/regnames_test.py
 
 # The exporter contract: test/exporter.txt is the batch odi-sfp-exporter sends
-# (its diag_secs table, then exit), run through the real binary under qemu
+# (its diag_secs table, then exit) but for limits and monitoring-type, which
+# transceiver-test covers with test/transceiver.txt; run through the real binary under qemu
 # with the hardware answers fixed, and diffed byte for byte against the
 # output the pre-rework diag gave for the same answers. A second run drops
 # the exit and ends on end of input instead, the other way a batch ends. A

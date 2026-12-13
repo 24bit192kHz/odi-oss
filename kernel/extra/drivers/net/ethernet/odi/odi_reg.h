@@ -22,10 +22,10 @@
  * side (see below).
  *
  * Request numbers are hand-composed, not built from <linux/ioctl.h>'s
- * _IOWR() et al: MIPS o32 (arch/rlx, our fork of arch/mips) does not use
- * the asm-generic direction bits or size width those macros assume --
- * _IOC_NONE is 1 here, not 0, _IOC_READ 2, _IOC_WRITE 4, and
- * _IOC_SIZEBITS is 13, not 14 (confirmed against arch/rlx/include/asm/ioctl.h).
+ * _IOWR() et al: MIPS does not use the asm-generic direction bits or size
+ * width those macros assume -- _IOC_NONE is 1 here, not 0, _IOC_READ 2,
+ * _IOC_WRITE 4, and _IOC_SIZEBITS is 13, not 14
+ * (arch/mips/include/uapi/asm/ioctl.h).
  * A literal
  * computed once here and used verbatim on both sides sidesteps the whole
  * class of "looks right, means a different request" bug that trap

@@ -752,6 +752,54 @@ if [ "${UPDATE:-0}" != 1 ]; then
 	fi
 fi
 
+# ------------------------------------------------ commands the kernel refuses
+#
+# omcid sends a few driver commands the kernel has no handler for (the UNI
+# max frame size and loopback, the GEM block length, the DSCP map, the dot1
+# rate limiter, the ToD info). The OLT is answered success and nothing
+# changes, so omcid says it once per class and command in an event line,
+# not once per Set. The drvtrace build answers success to everything; the
+# commands listed in /tmp/omcid-refuse are answered as the kernel does.
+# Covered here: ME 11 max frame size (34) and loopback (36), ME 263 (18) and
+# the 802.1p mapper DSCP map (52), each Set twice with a changed value; the
+# rate limiter and ToD paths share the one note function and are not driven.
+if [ "${UPDATE:-0}" != 1 ]; then
+	check_n() { if [ "$2" = "$3" ]; then echo "ok    $1"; else echo "FAIL  $1: $2, want $3"; fail=$((fail + 1)); fi; }
+	cp "$FIX/omci-store-isp1.xml" /var/config/lastgood.xml
+	printf '18 34 36 52 59 60 70\n' > /tmp/omcid-refuse
+	log=/tmp/omcid-drv-refused.log
+	: > "$log"
+	$Q respond/build/omcid-drvtrace -a -w 6 -c "$CAPS" -g /tmp/gpon-isp1 > "$log" 2>&1 &
+	pid=$!
+	omcid_up "$log"
+	{
+		cat "$FIX/omci-session-isp1.txt"
+		printf '0e70480a000b0101%s%056d00000028%08d\n' 01000600 0 0
+		printf '0e71480a000b0101%s%056d00000028%08d\n' 01000700 0 0
+		printf '0e72480a000b0101%s%058d00000028%08d\n' 100003 0 0
+		printf '0e73480a000b0101%s%058d00000028%08d\n' 100000 0 0
+		printf '0e74480a01078001%s%056d00000028%08d\n' 20000061 0 0
+		printf '0e75480a01078001%s%056d00000028%08d\n' 20000062 0 0
+		printf '0e76480a00820001%s%010d00000028%08d\n' 006000200000000000000000000000000000000000000000000000 0 0
+		printf '0e77480a00820001%s%010d00000028%08d\n' 006000400000000000000000000000000000000000000000000000 0 0
+	} > /tmp/session-refused.txt
+	$Q cli/build/omcli --inject-file /tmp/session-refused.txt > /dev/null 2>&1
+	finish "$log"
+	rm -f /tmp/omcid-refuse
+	for want in "11 34 uni_max_frame_size" "11 36 uni_loopback" \
+		    "263 18 gem_block_length" "130 52 dscp_pbit_map"; do
+		set -- $want
+		check_n "refused command $2 (class $1): one event line" \
+			"$(grep -c "^event=unsupported class=$1 cmd=$2 what=$3\$" "$log")" 1
+		check_n "refused command $2: sent for both Sets" \
+			"$(grep -c "^drv $2 " "$log")" 2
+	done
+	check_n "refused commands: nothing else is reported as unsupported" \
+		"$(grep -c '^event=unsupported ' "$log")" 4
+	check_n "no refusal, no event line (the ANI-G run above)" \
+		"$(grep -c '^event=unsupported ' /tmp/omcid-drv-anig.log)" 0
+fi
+
 # ------------------------------------------------ upstream traffic descriptor
 #
 # A GEM port CTP's upstream traffic descriptor (class 280, named by class

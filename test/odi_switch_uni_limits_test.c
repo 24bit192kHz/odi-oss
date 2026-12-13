@@ -8,6 +8,7 @@
  *   cmd 67  the UNI rates: ingress meter, egress shaper, and the second
  *           shaper register of port 0
  *   cmd 0   the MIB reset puts back only what was changed
+ *   cmd 52  the DSCP-to-priority map, seven words of ten 3-bit entries
  *   cmd 63, 40  the two that succeed or are refused without a write
  *   cmd 61 and OMCI_BRIDGE_TBL_CMD  the bridge table of ME 50, read from
  *           a model of the L2 table
@@ -365,9 +366,62 @@ static void test_bridge_table(void)
 	}
 }
 
+
+#define DSCP0	0x1c0d4U
+
+/* cmd 52: the 64 bytes go into seven words, ten entries of 3 bits each,
+ * entry n of a word at bit 3n; the two top bits of a word are kept. */
+static void test_dscp_map(void)
+{
+	uint8_t m[OMCI_DSCP_REMAP_LEN], bad[OMCI_DSCP_REMAP_LEN];
+	uint32_t w, k, exp;
+	unsigned int n;
+
+	setup();
+	for (n = 0; n < OMCI_DSCP_REMAP_LEN; n++)
+		m[n] = (uint8_t)(n / 8U);		/* the standard map of issue 526 */
+	set_reg(DSCP0 + 24U, 0xc0000000U);		/* bits above the table: kept */
+	CHECK(odi_switch_cmd(52, m, sizeof m) == 0, "cmd 52 accepts a map");
+	for (w = 0; w < 7U; w++) {
+		exp = 0;
+		for (k = 0; k < 10U; k++) {
+			n = w * 10U + k;
+			if (n < 64U)
+				exp |= (uint32_t)m[n] << (3U * k);
+		}
+		if (w == 6U)
+			exp |= 0xc0000000U;
+		CHECK(reg(DSCP0 + 4U * w) == exp, "each word holds ten entries, entry 0 lowest");
+	}
+	/* Worked out by hand: word 0 holds DSCP 0..9 = 0 0 0 0 0 0 0 0 1 1. */
+	CHECK(reg(DSCP0) == ((1U << 27) | (1U << 24)), "word 0 is 0x09000000");
+	/* The last word holds DSCP 60..63, all priority 7. */
+	CHECK((reg(DSCP0 + 24U) & 0x3fffffffU) == 0xfffU, "word 6 holds DSCP 60..63");
+	CHECK(writes_to(DSCP0 + 28U) == 0 && writes_to(0x1c0f4U) == 0,
+	      "nothing past the table is written, nor the priority weights");
+
+	/* A priority above 7 refuses the whole map and writes nothing. */
+	setup();
+	memcpy(bad, m, sizeof bad);
+	bad[63] = 8;
+	CHECK(odi_switch_cmd(52, bad, sizeof bad) == -1, "a priority of 8 is refused");
+	CHECK(writes() == 0, "and the refused map writes nothing");
+	CHECK(odi_switch_cmd(52, m, 63) == -1, "a short buffer is refused");
+	CHECK(writes() == 0, "and writes nothing");
+
+	/* A MIB reset takes the map back to zero, and only when one was set. */
+	setup();
+	CHECK(odi_switch_cmd(0, m, 0) == 0, "a MIB reset with no map");
+	CHECK(writes_to(DSCP0) == 0, "writes no DSCP word");
+	CHECK(odi_switch_cmd(52, m, sizeof m) == 0, "a map");
+	CHECK(odi_switch_cmd(0, m, 0) == 0, "then a MIB reset");
+	for (w = 0; w < 7U; w++)
+		CHECK((reg(DSCP0 + 4U * w) & 0x3fffffffU) == 0, "puts every word back to 0");
+}
+
 static void test_refusals(void)
 {
-	static const uint32_t cmds[] = { 34, 52, 54, 55, 56, 59, 60, 71 };
+	static const uint32_t cmds[] = { 34, 54, 55, 56, 71 };
 	uint8_t buf[80] = { 0 };
 	unsigned int i;
 
@@ -384,6 +438,7 @@ int main(void)
 	test_uni_rate();
 	test_mib_reset();
 	test_bridging_and_pause();
+	test_dscp_map();
 	test_bridge_table();
 	test_refusals();
 	if (failures) {

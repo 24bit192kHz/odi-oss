@@ -17,8 +17,10 @@
 # access control list rows of OMCC 0xB0 (row parts 1 and 2, IPv6 ranges out
 # of the IPv4 lines and listed as allow6/static6 for igmpd -6, an IPv6-only
 # list enforcing nothing of IPv4); the width of attribute 16 of
-# class 309 (3 bytes, G.988); the service package table said not to select a
-# profile; the bandwidth of ME 310 and the imputed bandwidth of the rows; and
+# class 309 (3 bytes, G.988); the service package table of ME 310 naming the
+# profiles it exports (a row that names none said once), and ME 310 pointing at
+# a 65531 profile, the extended one, with its own row layout; the bandwidth of
+# ME 310 and the imputed bandwidth of the rows; and
 # what igmpd meters, back into ME 311 (bandwidth, clients, times since the
 # join), ME 309's lost group list and its alarm 0;
 # the IGMP version and the querier address exported; the rows of
@@ -384,16 +386,19 @@ check "IPv6 rows: the static list's IPv6 range" \
 check "IPv6 rows: no overflow line" "$(policy | grep -c 'overflow')" "0"
 
 # ------------------------------------- ME 310 service package table
-# Said once when the OLT provisions it, not on every write; the profile is
-# still the pointer's (the policy keeps its timers).
+# A row that names no profile (here a pointer of 0) is left out of the
+# profiles and said once when the OLT provisions it, not on every write; the
+# profile is the one the pointer names (the policy keeps its timers).
 check "no service package table: nothing said" \
-      "$(grep -c 'service package table' "$log")" "0"
+      "$(grep -c 'service package row' "$log")" "0"
 m=$(grep -c 'multicast policy written' "$log")
 send "$log" 0220 48 0136 0001 "0400$(pad 4001ffff 20)"
 send "$log" 0221 48 0136 0001 "0400$(pad 4002ffff 20)"
 flush
-check "a service package table: said once as not selecting by VID" \
-      "$(grep -c 'does not select a profile by VID' "$log")" "1"
+check "a service package row naming no profile: said once" \
+      "$(grep -c 'service package row that names no multicast profile' "$log")" "1"
+check "and the pointer's profile still gives the timers" \
+      "$(policy | grep -c '^robustness=3')" "1"
 
 # ------------------------------- ME 310 bandwidth, the imputed bandwidth
 # Attributes 4 and 5 of the subscriber (mask 0x1800): at most 1000 bytes a
@@ -733,6 +738,138 @@ check "the widest setup: 32 dynamic, 32 static and 32 allowed preview rows are a
       "$(policy | grep -c '^allow=') $(policy | grep -c '^static=') $(policy | grep -c '^grant=') $(policy | grep -c '^bw=')" "32 32 32 32"
 check "the widest setup: the file is past 8192 bytes and nothing is flagged" \
       "$([ "$(wc -c < /var/run/odi-mcast.conf)" -gt 8192 ] && echo big) $(policy | grep -c 'overflow')" "big 0"
+
+# ----------------- ME 310 to a 65531 profile, the service package table
+# The extended (CTC) multicast operations profile is class 65531 (0xfffb). Its
+# attributes 1 to 16 are those of 309; its access control rows are not: 30 bytes, the
+# row part in bits 13-12 of the control word, part 0 the GEM port, VLAN,
+# imputed bandwidth and preview fields, part 1 the 16-byte start of the
+# destination range and part 2 its end (an IPv4 address in the last four
+# bytes). No OLT on file sends it: the layouts are the stock profile
+# handler, as read, and G.988 table control. Starts from a MIB reset and the
+# subscriber of the first section (bridge port 1 on the UNI, a multicast GEM
+# interworking TP with an address row).
+m=$(grep -c 'multicast policy written' "$log")
+send "$log" 0500 4f 0002 0000 ""
+written "$log" $((m + 1))
+send "$log" 0501 44 002f 0001 "00010101010100000001000101"
+send "$log" 0502 44 010c 0005 "0fff00000200000000"
+send "$log" 0503 44 0119 0001 "0005"
+send "$log" 0504 48 0119 0001 "00800fff0000e0000000efffffff"
+# 65531 instance 7: IGMP version 2, function 0, immediate leave on.
+send "$log" 0505 44 fffb 0007 "020001"
+# ME 310 points at 7, which no class 309 instance has.
+send "$log" 0506 44 0136 0001 "00000700080000000000"
+m=$(grep -c 'multicast policy written' "$log")
+flush
+check "310 to a 65531 profile: snooping, its version and leave, the defaults for the rest" \
+      "$(policy)" "snooping=1
+igmp_function=0
+igmp_version=2
+immediate_leave=1
+robustness=2
+query_interval=125
+query_max_response=10
+last_member_query=1
+unauthorized_join=0
+us_tag_control=0
+us_tci=0
+us_rate=0
+max_groups=8"
+# Robustness 3 (attribute 10), then query interval 60 s, max response 50
+# tenths, last member interval 20 tenths (12 to 14).
+send "$log" 0507 48 fffb 0007 "004003"
+send "$log" 0508 48 fffb 0007 "001c0000003c000000320000001400"
+flush
+send "$log" 0509 49 fffb 0007 "0010"
+check "a Get of the 65531 query interval" "$(answer "$log" 0509 | cut -c7-14)" "0000003c"
+check "its timers are exported as 309's are" \
+      "$(policy | grep '^robustness\|^query_')" "robustness=3
+query_interval=60
+query_max_response=5"
+check "and the last member interval" "$(policy | grep '^last_member')" "last_member_query=2"
+# The rows: dynamic 230.1.1.0-230.1.1.255 on VLAN 11, GEM 4095, imputing 600
+# bytes a second; an IPv6 range ff1e::8000-ff1e::80ff; static one address.
+X=000000000000000000000000
+send "$log" 050a 48 fffb 0007 "0200$(pad 40010fff000b00000258 30)"
+send "$log" 050b 48 fffb 0007 "0200$(pad 5001${X}e6010100 30)"
+send "$log" 050c 48 fffb 0007 "0200$(pad 6001${X}e60101ff 30)"
+send "$log" 050d 48 fffb 0007 "0200$(pad 5002ff1e${X}8000 30)"
+send "$log" 050e 48 fffb 0007 "0200$(pad 6002ff1e${X}80ff 30)"
+send "$log" 050f 48 fffb 0007 "0100$(pad 5003${X}e2010203 30)"
+flush
+check "65531 rows: the IPv4 range with its VLAN, GEM port and bandwidth" \
+      "$(policy | grep '^allow=\|^bw=')" "allow=230.1.1.0-230.1.1.255 v=11 g=4095 b=600
+bw=230.1.1.0-230.1.1.255 600"
+check "65531 rows: the IPv6 range" "$(policy | grep '^allow6')" "allow6=ff1e::8000-ff1e::80ff"
+check "65531 rows: the static list, a start with no end is one address" \
+      "$(policy | grep '^static')" "static=226.1.2.3-226.1.2.3"
+if [ -x "$IGMPD" ]; then
+	cp /var/run/odi-mcast.conf /tmp/mcast-policy-snap
+	cat > /tmp/mcast-replay-ext.in <<'EOF2'
+0 policy-file /tmp/mcast-policy-snap
+0 tick
+1 v2join 1 0 192.168.1.10 230.1.1.7
+2 v2join 1 0 192.168.1.10 226.1.2.3
+3 v2join 1 0 192.168.1.10 239.1.1.1
+EOF2
+	$Q "$IGMPD" -r /tmp/mcast-replay-ext.in > /tmp/mcast-replay-ext.out 2>&1
+	repx() { grep -v '^>' /tmp/mcast-replay-ext.out; }
+	check "igmpd lets in the 65531 ranges and refuses a group outside them" \
+	      "$(repx | grep -c 'set vid 0 01:00:5e:01:01:07 ports')$(repx | grep -c 'set vid 0 01:00:5e:01:02:03 ports')$(repx | grep -c '01:00:5e:39:01:01 ports')" "110"
+fi
+
+# The service package table of ME 310 (attribute 6): a row names a profile.
+# 65531 instance 7 and a 309 instance 3 with a dynamic row of its own
+# (231.0.0.0-231.0.0.255 on VLAN 12). With the rows naming both, both lists
+# are exported, the scalars those of the first row. Rows: control, VLAN, group limit,
+# bandwidth limit, profile pointer, reserved.
+send "$log" 0510 44 0135 0003 "020000"
+send "$log" 0511 48 0135 0003 "0200$(pad 40010fff000c00000000e7000000e70000ff000000000000 24)"
+send "$log" 0512 48 0136 0001 "0400$(pad 400100000000000000000007 20)"
+send "$log" 0513 48 0136 0001 "0400$(pad 400200000000000000000003 20)"
+flush
+check "a service package table naming 7 and 3: both lists, 7's scalars" \
+      "$(policy | grep '^allow=\|^static=\|^bw=\|^igmp_version\|^immediate_leave')" "igmp_version=2
+immediate_leave=1
+allow=230.1.1.0-230.1.1.255 v=11 g=4095 b=600
+static=226.1.2.3-226.1.2.3
+allow=231.0.0.0-231.0.0.255 v=12 g=4095
+bw=230.1.1.0-230.1.1.255 600"
+# Unauthorized joins let through by either profile are let through.
+send "$log" 0514 48 0135 0003 "000201"
+flush
+check "unauthorized joins: any named profile that lets them through" \
+      "$(policy | grep '^unauthorized_join')" "unauthorized_join=1"
+send "$log" 0515 48 0135 0003 "000200"
+# A profile with no list allows every group, so no list is exported.
+send "$log" 0516 44 0135 0004 "020000"
+send "$log" 0517 48 0136 0001 "0400$(pad 400300000000000000000004 20)"
+flush
+check "a named profile with no access control list: no list is exported" \
+      "$(policy | grep -c '^allow\|^static\|^bw=')" "0"
+check "and its scalars are still the first row's" \
+      "$(policy | grep '^unauthorized_join\|^igmp_version')" "igmp_version=2
+unauthorized_join=0"
+# A row that names no profile is left out and said once.
+said0=$(grep -c 'service package row that names no multicast profile' "$log")
+send "$log" 0518 48 0136 0001 "0400$(pad 400400000000000000000063 20)"
+flush
+check "a row naming no profile is said once" \
+      "$(($(grep -c 'service package row that names no multicast profile' "$log") - said0))" "1"
+# Every row cleared: the profile the pointer names again, which here is 7.
+send "$log" 0519 48 0136 0001 "0400$(pad c000 20)"
+flush
+check "table cleared: the pointer's 65531 profile and its own lists" \
+      "$(policy | grep '^allow=\|^static=')" "allow=230.1.1.0-230.1.1.255 v=11 g=4095 b=600
+static=226.1.2.3-226.1.2.3"
+# A delete of the profile: the subscriber has none, no snooping.
+send "$log" 051a 46 fffb 0007 ""
+flush
+check "a delete of the 65531 profile: no snooping" "$(policy)" "snooping=0"
+# Back, so the MIB reset below has a policy to change.
+send "$log" 051b 44 fffb 0007 "020001"
+flush
 
 # --------------------------------------------------------------- MIB reset
 m=$(grep -c 'multicast policy written' "$log")

@@ -7,29 +7,35 @@
  * again") is one line in REREG_PATH on the config partition, so the count
  * survives a reboot and a respawn:
  *
- *     <time> <kind> <result> <refusals> <keys>
+ *     <time> <kind> <result> <refusals> <keys> [<boots>]
  *
  * time is the wall clock in seconds, 0 when the clock was not set (no NTP
  * yet: anything before 2024 is taken as not set); kind is c for a change and
  * r for a revert (the identity trial going back to what worked,
  * identity-trial.sh); result is reload.c's; refusals are the Deactivate_ONU-ID
  * PLOAMs that came while omcid waited for O5;
- * keys are the store key names, never values. The newest REREG_MAX lines are
- * kept, oldest first. A line that does not parse is skipped.
+ * keys are the store key names, never values; boots, written only when it is
+ * not 0, is the number of boots the line has lived through (below). A line
+ * from before that field has none, and reads as 0. The newest REREG_MAX lines
+ * are kept, oldest first. A line that does not parse is skipped.
  *
  * The OLT refused a change when it deactivated or disabled the ONU
  * REREG_REFUSALS times, or disabled it once, before O5 (result refused), or
  * when O5 never came (result timeout: an unknown serial number is never
- * ranged, and the OLT logs every discovery of it). One Deactivate_ONU-ID is
+ * ranged, and the OLT logs every discovery of it). The wait does not run
+ * while the downstream LOS is set (reload.c), and one that ends at the cap in
+ * O1 with the LOS still set is result no_light: the OLT never saw the ONU, so
+ * it is neither refused nor accepted, like failed. One Deactivate_ONU-ID is
  * not a refusal: an OLT may reject a correct credential for a few discovery
  * windows before it admits it.
  *
  * The guard, from what is recorded:
  *
  *   streak  the refused changes in a row, newest first, within the last
- *           24 h when the clock is set (any age when it is not). A change the
- *           OLT accepted ends the run; reverts and failed local steps neither
- *           count nor end it.
+ *           24 h when the clock is set. A line with no time, or any line while
+ *           the clock is not set, is counted by boots instead: it ends after
+ *           REREG_BOOTS boots (see below). A change the OLT accepted ends the
+ *           run; reverts and failed local steps neither count nor end it.
  *   today   the changes the OLT accepted in the last 24 h, -1 without a clock.
  *
  * With a streak of REREG_HOLD or more, reload.c does not re-register for a
@@ -43,9 +49,22 @@
  * Some operators are said to block a line after a few refused
  * registrations; nothing here knows any operator's real limit. The numbers
  * are starting values, in omcid.h.
+ *
+ * Boots: without a wall clock a line has no age in seconds, and a refusal
+ * would hold changes for good, through reboots and reflashes (the record is
+ * on the config partition). So the first rereg_load of each boot, told by a
+ * marker on tmpfs (REREG_BOOT_PATH, gone with the boot, there for a respawn),
+ * adds one to the boots of every line, up to REREG_BOOTS. The tmpfs marker
+ * is the boot clock the system already has; boot_id would need a second
+ * stored value. Only a line that still counts (below REREG_BOOTS) is
+ * rewritten, so a settled record costs no flash write.
  */
 #include "omcid.h"
 #include "../procparse.h"
+
+#ifndef O_EXCL
+#define O_EXCL 0x0400                 /* MIPS o32, not the x86 0x80 */
+#endif
 
 /* The start of 2024: a wall clock below it was never set (no NTP yet). */
 #define RR_CLOCK_VALID 1704067200L
@@ -57,6 +76,7 @@ static struct rr_ent {
 	char result[16];
 	unsigned refusals;
 	char keys[64];
+	unsigned boots;                  /* boots lived through, up to REREG_BOOTS */
 } rr[REREG_MAX];
 static int rr_n;
 
@@ -118,8 +138,8 @@ static void rr_push(const struct rr_ent *e)
 static void parse_line(const char *l, int n)
 {
 	struct rr_ent e;
-	char t[16], k[4], r[16], f[16];
-	unsigned long tv, fv;
+	char t[16], k[4], r[16], f[16], b[16];
+	unsigned long tv, fv, bv;
 	int i = 0;
 
 	if ((i = field(l, n, i, t, sizeof t)) < 0 ||
@@ -133,9 +153,38 @@ static void parse_line(const char *l, int n)
 	e.kind = k[0];
 	str_copy(e.result, r, sizeof e.result);
 	e.refusals = (unsigned)fv;
-	if (field(l, n, i, e.keys, sizeof e.keys) < 0)
+	e.boots = 0;
+	if ((i = field(l, n, i, e.keys, sizeof e.keys)) < 0) {
 		e.keys[0] = 0;
+	} else if (field(l, n, i, b, sizeof b) >= 0 && !num(b, &bv)) {
+		e.boots = bv > REREG_BOOTS ? REREG_BOOTS : (unsigned)bv;
+	}
 	rr_push(&e);
+}
+
+static void rereg_save(void);
+
+/* The first load of a boot: every line that still counts lives through one
+ * more boot. The marker is made first, so a failed rewrite is not retried by
+ * every respawn; the worst case is a hold that lasts a boot longer. */
+static void rereg_boot(void)
+{
+	int bumped = 0;
+	long fd;
+
+	/* O_EXCL: an existing marker (a respawn) and an unwritable tmpfs both
+	 * fail, and both mean there is nothing to count. */
+	fd = sys_create(REREG_BOOT_PATH, O_WRONLY | O_CREAT | O_EXCL, 0600);
+	if (fd < 0)
+		return;
+	sys_close((int)fd);
+	for (int i = 0; i < rr_n; i++)
+		if (rr[i].boots < REREG_BOOTS) {
+			rr[i].boots++;
+			bumped = 1;
+		}
+	if (bumped)
+		rereg_save();
 }
 
 void rereg_load(void)
@@ -145,8 +194,10 @@ void rereg_load(void)
 	int n = 0;
 
 	rr_n = 0;
-	if (fd < 0)
+	if (fd < 0) {
+		rereg_boot();            /* the marker is per boot, record or not */
 		return;
+	}
 	for (;;) {
 		long r = sys_read((int)fd, buf + n, sizeof buf - (unsigned long)n);
 
@@ -166,6 +217,7 @@ void rereg_load(void)
 			parse_line(buf + i, end - i);
 		i = end + 1;
 	}
+	rereg_boot();
 }
 
 static void put(char *b, int *o, int max, const char *s)
@@ -204,6 +256,10 @@ static void rereg_save(void)
 		putu(b, &o, sizeof b, rr[i].refusals);
 		put(b, &o, sizeof b, " ");
 		put(b, &o, sizeof b, rr[i].keys[0] ? rr[i].keys : "-");
+		if (rr[i].boots) {
+			put(b, &o, sizeof b, " ");
+			putu(b, &o, sizeof b, rr[i].boots);
+		}
 		put(b, &o, sizeof b, "\n");
 	}
 	/* One small rename on the config partition per re-registration, the
@@ -222,6 +278,7 @@ void rereg_record(int revert, const char *result, unsigned refusals,
 	e.kind = revert ? 'r' : 'c';
 	str_copy(e.result, result, sizeof e.result);
 	e.refusals = refusals;
+	e.boots = 0;
 	/* Names only, and no blank: it is the last field of the line. */
 	for (; keys && keys[i] && i < (int)sizeof e.keys - 1; i++)
 		e.keys[i] = is_space(keys[i]) ? ',' : keys[i];
@@ -233,6 +290,8 @@ void rereg_record(int revert, const char *result, unsigned refusals,
 
 /* ------------------------------------------------------------ the guard */
 
+/* Neither list holds failed, no_serial, unreadable or no_light: the OLT was
+ * not reached, or said nothing. */
 static int refused(const char *r)
 {
 	return str_eq(r, "refused") || str_eq(r, "timeout");
@@ -244,9 +303,12 @@ static int accepted(const char *r)
 	       str_eq(r, "sn_not_applied") || str_eq(r, "pw_not_applied");
 }
 
-static int recent(long now, long t)
+/* With a clock and a time on the line: under 24 h. Otherwise the boots. */
+static int recent(long now, long t, unsigned boots)
 {
-	return !now || !t || now - t < RR_DAY_S;
+	if (now && t)
+		return now - t < RR_DAY_S;
+	return boots < REREG_BOOTS;
 }
 
 unsigned rereg_streak(void)
@@ -257,7 +319,7 @@ unsigned rereg_streak(void)
 	for (int i = rr_n - 1; i >= 0; i--) {
 		if (rr[i].kind != 'c')
 			continue;
-		if (!recent(now, rr[i].t))
+		if (!recent(now, rr[i].t, rr[i].boots))
 			break;
 		if (refused(rr[i].result))
 			n++;
@@ -408,6 +470,6 @@ void rereg_show(void)
 		out_fmt("  last %s%s", rr[rr_n - 1].result,
 			rr[rr_n - 1].kind == 'r' ? " (revert)" : "");
 	if (streak >= REREG_HOLD)
-		out("  held: apply.sh omci --confirm");
+		out("  held: apply.sh omci --confirm; ends by itself 24 h after the last refusal, or after 2 boots when the clock is not set");
 	out_char('\n');
 }

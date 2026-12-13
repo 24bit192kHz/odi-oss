@@ -290,7 +290,7 @@ out=$(FLASH=$T/flash-fail runapply); rc=$?
 n "apply.sh dns: a writer failure signals nothing" "signal" "$out"
 n "apply.sh dns: a writer failure prints no restarted line" "dns restarted" "$out"
 out=$(sh "$A" bogus 2>&1)
-t "the usage line names dns" "ntp\|dns\|igmp" "$out"
+t "the usage line names dns" "ntp\|dns\|tz\|igmp" "$out"
 
 # ---- where it is called
 line() { grep -n "$2" "$1" | head -n 1 | cut -d: -f1; }

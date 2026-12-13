@@ -132,7 +132,7 @@ t "identity: exit 0" "^0$" "$rc"
 t "identity: back in O5 with services, and how long" "back in O5 with 6 service(s) after 2.1 s" "$out"
 
 # A failure is reported and exits 1.
-for r in failed timeout refused no_services sn_not_applied pw_not_applied; do
+for r in failed timeout no_light refused no_services sn_not_applied pw_not_applied; do
 	printf 'done identity reregister %s GPON_SN 900 - 0 0\n' "$r" > "$T/script"
 	out=$(run omci); rc=$?
 	t "$r: exit 1" "^1$" "$rc"
@@ -393,6 +393,14 @@ _i=0
 while [ "$(wc -l < "$T/netcalls" 2>/dev/null | tr -d ' ')" -lt 2 ] && [ "$_i" -lt 100 ]; do sleep 0.1; _i=$((_i + 1)); done
 t "apply network prints the plan first" "^network.sh addr -n" "$(sed -n 1p "$T/netcalls")"
 t "then applies it, detached" "^network.sh addr$" "$(sed -n 2p "$T/netcalls")"
+t "and returns at once" "applying in one second" "$out"
+
+: > "$T/netcalls"
+out=$(run mgmt-vlan); rc=$?
+_i=0
+while [ "$(wc -l < "$T/netcalls" 2>/dev/null | tr -d ' ')" -lt 2 ] && [ "$_i" -lt 100 ]; do sleep 0.1; _i=$((_i + 1)); done
+t "apply mgmt-vlan prints the plan first" "^network.sh vlan -n" "$(sed -n 1p "$T/netcalls")"
+t "then applies it, detached" "^network.sh vlan$" "$(sed -n 2p "$T/netcalls")"
 t "and returns at once" "applying in one second" "$out"
 
 # A disabled service has no daemon pid. All anonymous placeholders must

@@ -16,6 +16,7 @@
 #include "odi_switch_cmd.h"
 #include "odi_switch_dal.h"
 #include "odi_switch_l2.h"
+#include "odi_switch_reg.h"
 #include "odi_gpon.h"
 #include "odi_ddm.h"
 
@@ -161,7 +162,7 @@ static int tcont_reserve(uint32_t t, uint32_t n)
 #define ODI_SW_CMD30_A408		0xde1U	/* cmd 30, the three UNI PHY words */
 #define ODI_SW_CMD30_A412		0x0U
 #define ODI_SW_CMD30_A400		0x3a00U
-#define ODI_SW_CMD62_AGE_TICKS		3000U	/* cmd 62 when omcid sends 0 */
+#define ODI_SW_CMD62_AGE_TICKS		3000U	/* cmd 62 for a 0 */
 #define ODI_SW_CMD62_AGE_ON_LINK_DOWN	1U
 
 static const struct odi_switch_flow_ops *odi_sw_flow_ops;
@@ -174,10 +175,23 @@ static uint8_t odi_sw_uni_limit_set[ODI_SW_PORT_COUNT];
  * MIB reset puts back those and writes nothing on the rest. */
 static uint8_t odi_sw_dsq_set[ODI_SW_PORT_COUNT];
 
+/* The storm-control slots cmd 59 filled (struct dot1rl_slot, below), so a
+ * delete finds the meter its set took and a MIB reset puts them all back. */
+struct odi_sw_rl_slot {
+	uint8_t used;
+	uint8_t kind;
+	uint8_t meter;
+	uint32_t port_mask;
+};
+static struct odi_sw_rl_slot odi_sw_rl[OMCI_DOT1RL_SLOTS];
+
 void odi_switch_cmd_set_flow_ops(const struct odi_switch_flow_ops *ops)
 {
 	odi_sw_flow_ops = ops;
 }
+
+/* Whether cmd 52 wrote the DSCP map since the last MIB reset. */
+static int odi_sw_dscp_map_dirty;
 
 void odi_switch_cmd_reset_state(void)
 {
@@ -197,6 +211,9 @@ void odi_switch_cmd_reset_state(void)
 		odi_sw_uni_limit_set[i] = 0;
 		odi_sw_dsq_set[i] = 0;
 	}
+	memset(odi_sw_rl, 0, sizeof(odi_sw_rl));
+	odi_sw_meter_pool_reset();
+	odi_sw_dscp_map_dirty = 0;
 	odi_switch_bdgconn_reset();
 	for (i = 0; i < sizeof(odi_sw_gem_ds_used) / sizeof(odi_sw_gem_ds_used[0]); i++)
 		odi_sw_gem_ds_used[i] = 0;
@@ -213,8 +230,9 @@ void odi_switch_cmd_reset_state(void)
 		odi_sw_flow_ops->clear();
 }
 
-/* cmd 62: the ageing time. The argument is a raw 4-byte value; omcid
- * sends 0, which keeps the captured default.
+/* cmd 62: the ageing time. The argument is a raw 4-byte value in tenths of
+ * a second (omcid sends ten times the OLT ageing time, 3000 for its 300 s
+ * default); a 0 keeps the captured default.
  */
 static int cmd_mac_age_time(void *buf, uint32_t len)
 {
@@ -540,6 +558,161 @@ static int cmd_uni_rate(void *buf, uint32_t len)
 	return 0;
 }
 
+/* cmd 59 and 60: ME 298, the Dot1 rate limiter, as storm control.
+ *
+ * {slot, portMask, kind, CIR, CBS}. The three kinds are the three rates of
+ * the ME, upstream, on the frames entering the UNI port: 0 unicast flood
+ * (the unknown-unicast class), 1 broadcast, 2 multicast payload (the
+ * multicast class). Each takes one of the sixteen meters, in packet mode,
+ * and is bound to its class on every port of the mask (docs/SWITCH.md#
+ * storm-control). What this stands on and what it does not:
+ *
+ *   - the CIR is bytes a second in G.988 and the meter counts packets, so
+ *     the rate is CIR over ODI_SW_CMD59_FRAME_BYTES. That frame size is a
+ *     choice, the smallest frame, not a measurement: it keeps the limit
+ *     from starving small broadcasts such as ARP, and lets larger frames
+ *     through at more bytes a second than the CIR. CBS is not used, every
+ *     meter has the default bucket;
+ *   - a CIR of 0, or one at or over what the meter can express, is "no
+ *     limit": the slot is released. A CIR below ODI_SW_CMD59_CIR_MIN is
+ *     refused and the slot keeps what it had, as cmd 67 does, so a
+ *     malformed descriptor cannot choke the host;
+ *   - only UNI ports are limited. A mask naming the PON or the CPU port is
+ *     refused: a limit on either would cut OMCI or the stick own management;
+ *   - the class has one meter selector a port, so a second slot of the same
+ *     kind on a port already limited is refused, not stacked;
+ *   - a MIB reset releases every slot.
+ */
+#define ODI_SW_CMD59_FRAME_BYTES	64U
+#define ODI_SW_CMD59_CIR_MIN		640U	/* 10 packets a second */
+#define ODI_SW_CMD60_NO_SUCH_SLOT	15
+
+static uint32_t rl_uni_mask(void)
+{
+	uint32_t m = 0, p;
+
+	for (p = 0; p < ODI_SW_PORT_COUNT; p++)
+		if (uni_port_ok(p))
+			m |= 1U << p;
+	return m;
+}
+
+/* Unbind the slot from its ports, give its meter back, forget it. */
+static void rl_release(struct odi_sw_rl_slot *s)
+{
+	uint32_t p;
+
+	if (!s->used)
+		return;
+	for (p = 0; p < ODI_SW_PORT_COUNT; p++)
+		if (s->port_mask & (1U << p))
+			odi_sw_storm_unbind(s->kind, p);
+	odi_sw_meter_free(s->meter);
+	memset(s, 0, sizeof(*s));
+}
+
+static void rl_restore(void)
+{
+	unsigned int i, any = 0;
+
+	for (i = 0; i < OMCI_DOT1RL_SLOTS; i++)
+		if (odi_sw_rl[i].used) {
+			rl_release(&odi_sw_rl[i]);
+			any = 1;
+		}
+	if (any)
+		ODI_SW_LOG("storm control back to the boot state\n");
+}
+
+static int cmd_dot1rl_set(void *buf, uint32_t len)
+{
+	struct omci_dot1rl a;
+	struct odi_sw_rl_slot *s;
+	uint32_t pps, p, i;
+	int meter;
+
+	if (!buf || len < sizeof(a))
+		return -1;
+	a = *(const struct omci_dot1rl *)buf;
+	if (a.slot >= OMCI_DOT1RL_SLOTS || a.kind >= ODI_SW_STORM_CLASSES ||
+	    a.portMask == 0U || (a.portMask & ~rl_uni_mask()) != 0U) {
+		ODI_SW_WARN("cmd 59: slot %u kind %u mask %x refused\n",
+			    (unsigned int)a.slot, (unsigned int)a.kind,
+			    (unsigned int)a.portMask);
+		return ODI_SW_EOPNOTSUPP;
+	}
+	s = &odi_sw_rl[a.slot];
+	if (a.cir == 0U || a.cir / ODI_SW_CMD59_FRAME_BYTES >= ODI_SW_METER_RATE_MAX) {
+		rl_release(s);
+		ODI_SW_LOG("cmd 59: slot %u kind %u unlimited\n",
+			   (unsigned int)a.slot, (unsigned int)a.kind);
+		return 0;
+	}
+	if (a.cir < ODI_SW_CMD59_CIR_MIN) {
+		ODI_SW_WARN("cmd 59: slot %u CIR %u bytes/s refused (below %u)\n",
+			    (unsigned int)a.slot, (unsigned int)a.cir,
+			    ODI_SW_CMD59_CIR_MIN);
+		return -22;
+	}
+	pps = a.cir / ODI_SW_CMD59_FRAME_BYTES;
+	/* The slot is the same limiter when its identity is: reprogram the
+	 * meter in place. Another identity in the slot is replaced. */
+	if (s->used && (s->kind != a.kind || s->port_mask != a.portMask))
+		rl_release(s);
+	for (i = 0; i < OMCI_DOT1RL_SLOTS; i++) {
+		if (&odi_sw_rl[i] != s && odi_sw_rl[i].used &&
+		    odi_sw_rl[i].kind == a.kind &&
+		    (odi_sw_rl[i].port_mask & a.portMask) != 0U) {
+			ODI_SW_WARN("cmd 59: slot %u kind %u refused (slot %u holds it)\n",
+				    (unsigned int)a.slot, (unsigned int)a.kind,
+				    (unsigned int)i);
+			return -16;
+		}
+	}
+	if (s->used) {
+		odi_sw_meter_pps_set(s->meter, pps);
+	} else {
+		meter = odi_sw_meter_alloc();
+		if (meter < 0) {
+			ODI_SW_WARN("cmd 59: slot %u refused (no free meter)\n",
+				    (unsigned int)a.slot);
+			return -12;
+		}
+		odi_sw_meter_pps_set((uint32_t)meter, pps);
+		for (p = 0; p < ODI_SW_PORT_COUNT; p++)
+			if (a.portMask & (1U << p))
+				odi_sw_storm_bind(a.kind, p, (uint32_t)meter);
+		s->used = 1;
+		s->kind = (uint8_t)a.kind;
+		s->meter = (uint8_t)meter;
+		s->port_mask = a.portMask;
+	}
+	ODI_SW_LOG("cmd 59: slot %u kind %u mask %x limited to %u packets/s on meter %u\n",
+		   (unsigned int)a.slot, (unsigned int)a.kind,
+		   (unsigned int)a.portMask, (unsigned int)pps,
+		   (unsigned int)s->meter);
+	return 0;
+}
+
+static int cmd_dot1rl_del(void *buf, uint32_t len)
+{
+	struct omci_dot1rl a;
+	struct odi_sw_rl_slot *s;
+
+	if (!buf || len < sizeof(a))
+		return -1;
+	a = *(const struct omci_dot1rl *)buf;
+	if (a.slot >= OMCI_DOT1RL_SLOTS)
+		return ODI_SW_EOPNOTSUPP;
+	s = &odi_sw_rl[a.slot];
+	if (!s->used || s->kind != a.kind || s->port_mask != a.portMask)
+		return ODI_SW_CMD60_NO_SUCH_SLOT;
+	rl_release(s);
+	ODI_SW_LOG("cmd 60: slot %u kind %u released\n", (unsigned int)a.slot,
+		   (unsigned int)a.kind);
+	return 0;
+}
+
 /* cmd 63: setPortBridging. The stock driver answers 1 by rewriting the
  * isolation mask of every UNI to "the UNIs and the PON" and 0 to "the PON
  * and the CPU". Both would replace the masks odi_sw_pon_isolate_apply()
@@ -796,13 +969,79 @@ static int cmd_pri_queue_del(void *buf, uint32_t len)
 static int us_flow_delete(uint32_t slot);
 static int ds_flow_delete(uint32_t idx);
 
+/* ---- cmd 52, the DSCP map ----------------------------------------------
+ *
+ * 64 bytes, byte n the priority (0..7) the class 171 or class 130 of the OLT
+ * attribute gives DSCP n; omcid unpacks the 24-byte attribute. It goes into
+ * the switch-wide DSCP-to-priority table (DSCP_TABLE), the
+ * table the classifier action "C-tag priority from the DSCP" reads
+ * (odi_switch_bdgconn.c, OMCI_PRIOP_FROM_DSCP). Seven words, each written
+ * whole but for the two bits above the last entry, which are kept. A value
+ * above 7 refuses the whole map and writes nothing.
+ *
+ * One map serves every rule, so a second instance with another map replaces
+ * the first. A MIB reset puts the reset value (all 0) back, and only when
+ * a map was ever written, so a line that never sends one writes nothing.
+ */
+/* The DSCP-to-priority table: seven words from 0x01c0d4, entry n at bits
+ * 3 * (n mod 10) + 2 .. 3 * (n mod 10) of word n / 10; all 0 at reset. It
+ * sets the priority of a frame only where the DSCP weight of the priority
+ * selection word (0x01c0f4, bits 8:6 of the table in force) is non-zero,
+ * which nothing of ours sets; the classifier action "priority from the DSCP"
+ * reads the table on its own (docs/SWITCH.md, "DSCP to priority"). The
+ * address is a literal here because the replay tables name it by address. */
+#define DSCP_TABLE(w)	(0x1c0d4U + 4U * (uint32_t)(w))
+#define DSCP_WORDS	7U	/* words of the table */
+#define DSCP_PER_WORD	10U	/* entries a word */
+#define DSCP_ENTRY_BITS	3U
+#define DSCP_WORD_MASK	0x3fffffffU	/* bits 31:30 hold no entry */
+
+static int cmd_dscp_remap(void *buf, uint32_t len)
+{
+	const uint8_t *m = (const uint8_t *)buf;
+	uint32_t w, i;
+
+	if (!buf || len < OMCI_DSCP_REMAP_LEN)
+		return -1;
+	for (i = 0; i < OMCI_DSCP_REMAP_LEN; i++)
+		if (m[i] > 7U)
+			return -1;
+	for (w = 0; w < DSCP_WORDS; w++) {
+		uint32_t reg = DSCP_TABLE(w);
+		uint32_t v = odi_reg_read(reg) & ~DSCP_WORD_MASK;
+		uint32_t k;
+
+		for (k = 0; k < DSCP_PER_WORD; k++) {
+			uint32_t n = w * DSCP_PER_WORD + k;
+
+			if (n < OMCI_DSCP_REMAP_LEN)
+				v |= (uint32_t)m[n] << (DSCP_ENTRY_BITS * k);
+		}
+		odi_reg_write(reg, v);
+	}
+	odi_sw_dscp_map_dirty = 1;
+	return 0;
+}
+
+static void dscp_map_restore(void)
+{
+	uint8_t zero[OMCI_DSCP_REMAP_LEN] = { 0 };
+
+	if (!odi_sw_dscp_map_dirty)
+		return;
+	(void)cmd_dscp_remap(zero, sizeof zero);
+	odi_sw_dscp_map_dirty = 0;
+}
+
 static int cmd_mib_reset(void *buf, uint32_t len)
 {
 	uint32_t i, t, ord;
 
 	(void)buf; (void)len;
 	uni_limits_restore();
+	rl_restore();
 	dsq_restore();
+	dscp_map_restore();
 	odi_switch_bdgconn_ds_pri_clear();
 	for (i = 0; i < ODI_SW_CMD_GEM_US_MAX; i++)
 		(void)us_flow_delete(i);
@@ -1264,16 +1503,11 @@ static const char *unsupported_why(uint32_t cmd)
 	switch (cmd) {
 	case 34:
 		return "max frame size: the switch has two frame-length profiles, the PON port uses one and the host and CPU ports share the other, so a per-UNI limit cannot be set without moving the CPU's";
-	case 52:
-		return "DSCP remap: not built, the path from the priority it sets to the P-bit of an upstream frame is not understood";
 	case 54:
 	case 55:
 		return "MAC filters: need ACL rules; omcid does not send them";
 	case 56:
 		return "S-VLAN TPID: omcid does not send it";
-	case 59:
-	case 60:
-		return "dot1 rate limiter: needs an ACL rule and a meter per GEM port, not built";
 	case 71:
 		return "UNI QoS: omcid does not send it";
 	default:
@@ -1473,8 +1707,17 @@ int odi_switch_cmd(uint32_t cmd, void *buf, uint32_t len)
 	case OMCI_UNIRATE_CMD:	/* 67, setUniPortRate */
 		return cmd_uni_rate(buf, len);
 
+	case OMCI_DOT1RL_SET_CMD:	/* 59, setDot1RateLimiter */
+		return cmd_dot1rl_set(buf, len);
+
+	case OMCI_DOT1RL_DEL_CMD:	/* 60, delDot1RateLimiter */
+		return cmd_dot1rl_del(buf, len);
+
 	case OMCI_PORT_BRIDGING_CMD:	/* 63, setPortBridging */
 		return cmd_port_bridging(buf, len);
+
+	case OMCI_DSCP_REMAP_CMD:	/* 52, setDscpRemap */
+		return cmd_dscp_remap(buf, len);
 
 	case OMCI_PAUSE_CONTROL_CMD:	/* 40, setPauseControl */
 		return cmd_pause_control(buf, len);

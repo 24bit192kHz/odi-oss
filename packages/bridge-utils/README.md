@@ -30,7 +30,7 @@ busybox's `brctl` applet, enabled with `CONFIG_BRCTL=y` in
 `../busybox/config.fragment`. `CONFIG_FEATURE_BRCTL_FANCY` and
 `CONFIG_FEATURE_BRCTL_SHOW` are not in the fragment; they come on from
 busybox's own `defconfig`, which `../busybox/build.sh` starts from. That covers
-`addbr`, `delbr`, `addif`, `delif`, `show`, `showstp`, `setageing`, `setfd`,
+`addbr`, `delbr`, `addif`, `delif`, `show`, `showmacs`, `showstp`, `setageing`, `setfd`,
 `sethello`, `setmaxage`, `setpathcost`, `setportprio`, `setbridgeprio` and
 `stp`. It is a superset of the five verbs above, at zero extra bytes, because
 busybox is being built either way.
@@ -47,7 +47,7 @@ it. That is the whole difference.
 ## What would change this
 
 A rootfs script or one of our own daemons needing a `brctl` verb busybox does
-not implement. There is no such verb today: every verb `network.sh` and rcS
-use is in the list above. If one appears, the package is a
+not implement. There is no such verb today: every verb `network.sh` and
+`rcS.dev` use is in the list above. If one appears, the package is a
 short `build.sh` away — bridge-utils 1.7.1 is small, pure ioctl, and has no
 dependency this toolchain lacks.

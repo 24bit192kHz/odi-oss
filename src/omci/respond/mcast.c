@@ -83,7 +83,8 @@ static int mcast_snooping;
 /* The classes the file is derived from. */
 int mcast_policy_class(uint16_t cls)
 {
-	return cls == CLS_MCAST_OPER_PROFILE || cls == CLS_MCAST_SUBSCRIBER ||
+	return cls == CLS_MCAST_OPER_PROFILE || cls == CLS_EXT_MCAST_OPER_PROFILE ||
+	       cls == CLS_MCAST_SUBSCRIBER || cls == CLS_PRIVATE_MCAST_TAG ||
 	       cls == CLS_BRIDGE_PORT || cls == OMCI_ME_MCAST_GEM_IW_TP;
 }
 
@@ -520,30 +521,145 @@ static uint32_t tenths_to_s(uint32_t v, uint32_t d_tenths)
 	return s ? s : 1;
 }
 
-/* G.988 has the service package table (310 attribute 6) choose the profile
- * by the join's VLAN, and the profile pointer (attribute 2) ignored while the
- * table has rows. That is not done: the pointer's profile is always the one
- * exported. Said once, when an OLT first provisions the table, and again
- * only after the table was emptied. */
+/* ---- which profiles the subscriber names -------------------------------- */
+
+/* A multicast operations profile: ME 309, or 65531 (the extended one, whose
+ * scalar attributes 1 to 16 sit where 309 has them; its access control rows
+ * are another layout, ext_row() below). */
+struct prof {
+	const struct mib_row *row;
+	const struct omci_class *cls;
+};
+
+#define MAX_PROFILES 8
+
+/* The profile an instance names: 309 first, else 65531. */
+static int prof_find(uint16_t inst, struct prof *p)
+{
+	const struct omci_class *c309 = find_class(CLS_MCAST_OPER_PROFILE);
+	const struct omci_class *c65531 = find_class(CLS_EXT_MCAST_OPER_PROFILE);
+	const struct mib_row *r = c309 ? mib_find(CLS_MCAST_OPER_PROFILE, inst) : 0;
+
+	if (r) {
+		p->row = r;
+		p->cls = c309;
+		return 1;
+	}
+	r = c65531 ? mib_find(CLS_EXT_MCAST_OPER_PROFILE, inst) : 0;
+	if (!r)
+		return 0;
+	p->row = r;
+	p->cls = c65531;
+	return 1;
+}
+
+static int prof_is_ext(const struct prof *p)
+{
+	return p->row->classId == CLS_EXT_MCAST_OPER_PROFILE;
+}
+
+/* A numeric attribute of a profile. Not row_u32(): the extended profile is
+ * wider than the stored row, and its attributes 12 and up lie in the side
+ * pool, which attr_value() reads and row_u32() does not. */
+static uint32_t pv(const struct prof *p, unsigned k)
+{
+	uint8_t v[32] = { 0 };
+	uint16_t w = attr_width(p->cls, k);
+	uint32_t x = 0;
+
+	if (!w || w > sizeof v)
+		return 0;
+	attr_value(p->cls, p->row->inst, k, v);
+	for (uint16_t i = 0; i < w && i < 4; i++)
+		x = (x << 8) | v[i];
+	return x;
+}
+
+/* G.988 has the service package table (310 attribute 6) name the profiles,
+ * and the profile pointer (attribute 2) ignored while the table has rows. One
+ * row is 20 bytes: control 2, VLAN of the UNI 2, group limit 2, bandwidth
+ * limit 4, profile pointer 2, reserved 8. The profiles the rows name are
+ * collected here, each once, in row key order, the first as the one whose scalar
+ * attributes are exported. Choosing among them by the VLAN of a join is not done: igmpd has
+ * one policy and no VLAN per join to select by, so every named profile is
+ * exported and a join is allowed when any of them allows it (build()). With
+ * no row naming an existing profile the one the pointer names is used, as
+ * before the table was read. Returns how many profiles. */
+static int profiles(const struct mib_row *sub, struct prof *out, int max)
+{
+	const struct omci_class *c310 = find_class(CLS_MCAST_SUBSCRIBER);
+	unsigned key[MAX_PROFILES];
+	int n = 0;
+
+	if (!sub || !c310)
+		return 0;
+	for (uint8_t i = sub->tbl_head; i != MIB_TBL_NONE; i = tblpool[i].next) {
+		const uint8_t *e = tblpool[i].data;
+		struct prof p;
+		int k;
+
+		if (tblpool[i].attr != 6 || !prof_find((uint16_t)be16(e + 10), &p))
+			continue;
+		for (k = 0; k < n && out[k].row != p.row; k++)
+			;
+		if (k < n && ACL_KEY(e) >= key[k])
+			continue;
+		if (k == n) {
+			if (n == max)
+				continue;
+			n++;
+		}
+		out[k] = p;
+		key[k] = ACL_KEY(e);
+	}
+	/* By row key, so the first is the same whatever order the table is
+	 * kept in. */
+	for (int a = 1; a < n; a++)
+		for (int b = a; b > 0 && key[b] < key[b - 1]; b--) {
+			struct prof tp = out[b];
+			unsigned tk = key[b];
+
+			out[b] = out[b - 1];
+			key[b] = key[b - 1];
+			out[b - 1] = tp;
+			key[b - 1] = tk;
+		}
+	if (!n && prof_find((uint16_t)row_u32(sub, c310, 2), &out[0]))
+		n = 1;
+	return n;
+}
+
+/* Said once when the OLT first provisions a service package row that names
+ * no profile, and again only after no such row was left, so a rebuild does
+ * not repeat it. */
 static void svcpkg_note(const struct mib_row *sub)
 {
 	static int said;
+	int bad = 0;
 
-	if (!sub || !tbl_rows(sub, 6)) {
+	if (sub)
+		for (uint8_t i = sub->tbl_head; i != MIB_TBL_NONE; i = tblpool[i].next) {
+			struct prof p;
+
+			if (tblpool[i].attr == 6 &&
+			    !prof_find((uint16_t)be16(tblpool[i].data + 10), &p))
+				bad = 1;
+		}
+	if (!bad) {
 		said = 0;
 		return;
 	}
 	if (said)
 		return;
 	said = 1;
-	out_fmt("   mcast: 310/%04x has a multicast service package table, which "
-		"does not select a profile by VID here (the pointer's profile is used)\n",
+	out_fmt("   mcast: 310/%04x has a service package row that names no "
+		"multicast profile (309 or 65531); it is left out\n",
 		(long)sub->inst);
 }
 
 /* VLAN (ANI) of each part 0 row of one access control list (bytes 4..5 of
- * the row), each value once. IPv6 rows count too: the VLAN of a group does
- * not depend on its address family. */
+ * the row, in both layouts), each value once. IPv6 rows count too: the VLAN
+ * of a group does not depend on its address family. */
 static void acl_vids(const struct mib_row *r, unsigned attr, uint16_t *ani,
 		     int max, int *n)
 {
@@ -562,71 +678,253 @@ static void acl_vids(const struct mib_row *r, unsigned attr, uint16_t *ani,
 	}
 }
 
+/* Whether any row of the private multicast tag ME (65282) says strip: its
+ * attribute 1, TagStrip, nonzero. Only that reading is taken: the class has
+ * no public definition, so a row of 0 is "no say", not "do not strip". */
+int mcast_tagstrip(void)
+{
+	const struct omci_class *c = find_class(CLS_PRIVATE_MCAST_TAG);
+
+	for (int i = 0; c && i < MIB_ROWS; i++) {
+		const struct mib_row *r = mib_row_at(i);
+
+		if (r && r->classId == CLS_PRIVATE_MCAST_TAG && row_u32(r, c, 1))
+			return 1;
+	}
+	return 0;
+}
+
 int mcast_ds_tag_input(uint8_t tci[3], uint16_t *ani, int max, int *nani)
 {
-	const struct omci_class *c309 = find_class(CLS_MCAST_OPER_PROFILE);
-	const struct omci_class *c310 = find_class(CLS_MCAST_SUBSCRIBER);
-	struct mib_row *sub = subscriber_row(), *prof = 0;
+	struct mib_row *sub = subscriber_row();
+	struct prof pr[MAX_PROFILES];
+	int np = profiles(sub, pr, MAX_PROFILES);
 	uint8_t v[8] = { 0 };
 
 	*nani = 0;
 	tci[0] = tci[1] = tci[2] = 0;
-	if (sub && c310 && c309)
-		prof = mib_find(CLS_MCAST_OPER_PROFILE, (uint16_t)row_u32(sub, c310, 2));
-	if (!prof)
+	if (!np)
 		return 0;
-	attr_value(c309, prof->inst, 16, v);
+	attr_value(pr[0].cls, pr[0].row->inst, 16, v);
 	tci[0] = v[0];
 	tci[1] = v[1];
 	tci[2] = v[2];
-	acl_vids(prof, 7, ani, max, nani);
-	acl_vids(prof, 8, ani, max, nani);
+	/* The TCI of the first profile; the VLANs of all of them. */
+	for (int i = 0; i < np; i++) {
+		acl_vids(pr[i].row, 7, ani, max, nani);
+		acl_vids(pr[i].row, 8, ani, max, nani);
+	}
 	return 1;
+}
+
+/* ---- the 65531 access control rows ------------------------------------- */
+
+/* The row part of a stored 65531 row: bits 13-12 of the control word. */
+#define EXT_PART(e) (((e)[0] >> 4) & 3)
+
+/* Part `part` of the logical row of `key` of a 65531 list, or 0. */
+static const uint8_t *ext_part(const struct mib_row *r, unsigned attr, unsigned key,
+			       unsigned part)
+{
+	for (uint8_t i = r->tbl_head; i != MIB_TBL_NONE; i = tblpool[i].next) {
+		const uint8_t *e = tblpool[i].data;
+
+		if (tblpool[i].attr == attr && EXT_PART(e) == part && ACL_KEY(e) == key)
+			return e;
+	}
+	return 0;
+}
+
+/* A row of the extended profile is 30 bytes: the control word (row key in
+ * bits 9-0, part in bits 13-12) and 28 bytes of
+ *   part 0: GEM port 2, VLAN (ANI) 2, imputed bandwidth 4, preview length 2,
+ *           repeat time 2, repeat count 2, reset time 2, vendor use 4, 8 spare
+ *   part 1: start of the destination range, 16 bytes, 12 spare
+ *   part 2: end of the destination range, 16 bytes, 12 spare
+ * Read from the layout of the stock profile handler; no OLT on file sends
+ * one. It is not the 309 row (part 0 of that carries a source and both
+ * addresses). An address is IPv4 when its first four bytes are zero (the
+ * address is then the last four) and IPv6 otherwise.
+ *
+ * ext_row() reads the logical row of `key`: 4 or 6 for the family, the ends
+ * in lo[] and hi[] (16 bytes), 0 for a row that is no range (no part 1, a
+ * zero start, an end below the start). An end of zero, or no part 2, is the
+ * single-address form, as in the 309 rows. */
+static int ext_row(const struct mib_row *r, unsigned attr, unsigned key,
+		   uint8_t lo[16], uint8_t hi[16])
+{
+	const uint8_t *p1 = ext_part(r, attr, key, 1), *p2 = ext_part(r, attr, key, 2);
+	int fam = 4, zlo = 1, zhi = 1, cmp = 0, k;
+
+	if (!p1)
+		return 0;
+	for (k = 0; k < 16; k++) {
+		lo[k] = p1[2 + k];
+		hi[k] = p2 ? p2[2 + k] : 0;
+		if (lo[k])
+			zlo = 0;
+		if (hi[k])
+			zhi = 0;
+	}
+	if (zlo)
+		return 0;
+	if (be32(lo) || (!zhi && be32(hi)))
+		fam = 6;
+	if (zhi)
+		for (k = 0; k < 16; k++)
+			hi[k] = lo[k];
+	for (k = 0; k < 16 && !cmp; k++)
+		cmp = lo[k] < hi[k] ? -1 : lo[k] > hi[k] ? 1 : 0;
+	return cmp > 0 ? 0 : fam;
+}
+
+/* The lines of one 65531 list: `key=A-B` with the row tokens (VLAN, GEM
+ * port, imputed bandwidth, preview) for an IPv4 range, `key6=A-B` for an IPv6
+ * one. Returns how many rows it listed, -1 when more than fit. */
+static int ext_acl_lines(const struct mib_row *r, unsigned attr, const char *key,
+			 const char *key6)
+{
+	int n = 0;
+
+	for (uint8_t i = r->tbl_head; i != MIB_TBL_NONE; i = tblpool[i].next) {
+		const uint8_t *e = tblpool[i].data, *p0;
+		uint8_t lo[16], hi[16];
+		int fam;
+
+		if (tblpool[i].attr != attr || EXT_PART(e) != 1)
+			continue;
+		fam = ext_row(r, attr, ACL_KEY(e), lo, hi);
+		if (!fam)
+			continue;
+		if (n >= MC_MAX_RANGES || plen + ACL6_LINE_MAX + ACL6_TAIL >= sizeof pbuf)
+			return -1;
+		p0 = ext_part(r, attr, ACL_KEY(e), 0);
+		if (fam == 6) {
+			ps(key6);
+			pc('=');
+			pip6(lo);
+			pc('-');
+			pip6(hi);
+			pc('\n');
+			n++;
+			continue;
+		}
+		ps(key);
+		pc('=');
+		pip(be32(lo + 12));
+		pc('-');
+		pip(be32(hi + 12));
+		if (p0) {
+			if (be16(p0 + 4) >= 1 && be16(p0 + 4) <= 4095)
+				ptok("v", be16(p0 + 4));
+			if (be16(p0 + 2) && be16(p0 + 2) != 0xffff)
+				ptok("g", be16(p0 + 2));
+			if (be32(p0 + 6))
+				ptok("b", be32(p0 + 6));
+			if (attr == 7 && be16(p0 + 10)) {
+				ps(" p=");
+				pd(be16(p0 + 10));
+				pc(',');
+				pd(be16(p0 + 12));
+				pc(',');
+				pd(be16(p0 + 14));
+				pc(',');
+				pd(be16(p0 + 16));
+			}
+		}
+		pc('\n');
+		n++;
+	}
+	return n;
+}
+
+/* `bw=A-B N` for the IPv4 rows of the dynamic list that impute a bandwidth. */
+static void ext_bw_lines(const struct mib_row *r)
+{
+	int n = 0;
+
+	for (uint8_t i = r->tbl_head; i != MIB_TBL_NONE; i = tblpool[i].next) {
+		const uint8_t *e = tblpool[i].data, *p0;
+		uint8_t lo[16], hi[16];
+
+		if (tblpool[i].attr != 7 || EXT_PART(e) != 1 ||
+		    ext_row(r, 7, ACL_KEY(e), lo, hi) != 4)
+			continue;
+		if (n++ >= MC_MAX_RANGES)
+			return;
+		p0 = ext_part(r, 7, ACL_KEY(e), 0);
+		if (!p0 || !be32(p0 + 6))
+			continue;
+		ps("bw=");
+		pip(be32(lo + 12));
+		pc('-');
+		pip(be32(hi + 12));
+		pc(' ');
+		pd(be32(p0 + 6));
+		pc('\n');
+	}
+}
+
+/* Whether a profile lists any row of either list. */
+static int prof_has_acl(const struct prof *p)
+{
+	return tbl_rows(p->row, 7) || tbl_rows(p->row, 8);
 }
 
 static void build(void)
 {
-	const struct omci_class *c309 = find_class(CLS_MCAST_OPER_PROFILE);
 	const struct omci_class *c310 = find_class(CLS_MCAST_SUBSCRIBER);
-	struct mib_row *sub = subscriber_row(), *prof = 0;
-	int snoop = 0, ov = 0;
+	struct mib_row *sub = subscriber_row();
+	struct prof pr[MAX_PROFILES];
+	int np, snoop = 0, ov = 0, all_acl = 1, unauth = 0;
 	uint32_t fun = 0;
 
 	plen = 0;
 	svcpkg_note(sub);
-	if (sub && c310 && c309)
-		prof = mib_find(CLS_MCAST_OPER_PROFILE, (uint16_t)row_u32(sub, c310, 2));
-	if (prof)
-		fun = row_u32(prof, c309, 2);
+	np = profiles(sub, pr, MAX_PROFILES);
+	if (np)
+		fun = pv(&pr[0], 2);
 	/* Snooping is what function 0 means. Function 1 (snooping with proxy
 	 * reporting) and 2 (proxy) want the ONU to answer the OLT queries
 	 * itself, which this one does not: the multicast then stays as
 	 * transparent as with no profile at all. */
-	snoop = prof && fun == 0 && gem_carries_groups();
+	snoop = np && fun == 0 && gem_carries_groups();
 	mcast_snooping = snoop;
 
 	ps("# written by omcid from the OLT provisioning, read by igmpd\n");
 	pkv("snooping", (uint32_t)snoop);
-	if (!prof)
+	if (!np)
 		return;
+	/* The scalars are those of the first profile. What decides whether a join
+	 * may pass is the union over every named profile: a join is allowed
+	 * when any of them allows it, so one that lists no group allows them
+	 * all, and one that lets unauthorized joins through lets them
+	 * through. */
+	for (int i = 0; i < np; i++) {
+		all_acl &= prof_has_acl(&pr[i]);
+		unauth |= pv(&pr[i], 15) != 0;
+	}
 	pkv("igmp_function", fun);
 	/* Only when set: a profile that names none is every version. */
-	if (row_u32(prof, c309, 1))
-		pkv("igmp_version", row_u32(prof, c309, 1));
-	if (row_u32(prof, c309, 11)) {
+	if (pv(&pr[0], 1))
+		pkv("igmp_version", pv(&pr[0], 1));
+	/* The querier of the extended profile is not exported: its model is
+	 * a 17-byte string and the stock layout 16 bytes, so which bytes hold
+	 * an IPv4 address is not known. */
+	if (!prof_is_ext(&pr[0]) && pv(&pr[0], 11)) {
 		ps("querier=");
-		pip(row_u32(prof, c309, 11));
+		pip(pv(&pr[0], 11));
 		pc('\n');
 	}
-	pkv("immediate_leave", row_u32(prof, c309, 3) ? 1u : 0u);
-	pkv("robustness", or_default(row_u32(prof, c309, 10), 2));
-	pkv("query_interval", or_default(row_u32(prof, c309, 12), 125));
-	pkv("query_max_response", tenths_to_s(row_u32(prof, c309, 13), 100));
-	pkv("last_member_query", tenths_to_s(row_u32(prof, c309, 14), 10));
-	pkv("unauthorized_join", row_u32(prof, c309, 15) ? 1u : 0u);
-	pkv("us_tag_control", row_u32(prof, c309, 5));
-	pkv("us_tci", row_u32(prof, c309, 4));
-	pkv("us_rate", row_u32(prof, c309, 6));
+	pkv("immediate_leave", pv(&pr[0], 3) ? 1u : 0u);
+	pkv("robustness", or_default(pv(&pr[0], 10), 2));
+	pkv("query_interval", or_default(pv(&pr[0], 12), 125));
+	pkv("query_max_response", tenths_to_s(pv(&pr[0], 13), 100));
+	pkv("last_member_query", tenths_to_s(pv(&pr[0], 14), 10));
+	pkv("unauthorized_join", unauth ? 1u : 0u);
+	pkv("us_tag_control", pv(&pr[0], 5));
+	pkv("us_tci", pv(&pr[0], 4));
+	pkv("us_rate", pv(&pr[0], 6));
 	pkv("max_groups", row_u32(sub, c310, 3));
 	/* A line each only when set, so a profile without a maximum writes
 	 * the file it always wrote. */
@@ -634,21 +932,42 @@ static void build(void)
 		pkv("max_bandwidth", row_u32(sub, c310, 4));
 	if (row_u32(sub, c310, 5))
 		pkv("bw_enforce", 1);
-	if (acl_lines(prof, 7, "allow") < 0)
-		ov = 1;
-	if (acl_lines(prof, 8, "static") < 0)
-		ov = 1;
+	/* The lists of every named profile, only while each of them has one:
+	 * a profile with none leaves the multicast open, and the lists of the
+	 * others must not close it again. */
+	for (int i = 0; all_acl && i < np; i++) {
+		if (prof_is_ext(&pr[i])) {
+			if (ext_acl_lines(pr[i].row, 7, "allow", "allow6") < 0)
+				ov = 1;
+			if (ext_acl_lines(pr[i].row, 8, "static", "static6") < 0)
+				ov = 1;
+		} else {
+			if (acl_lines(pr[i].row, 7, "allow") < 0)
+				ov = 1;
+			if (acl_lines(pr[i].row, 8, "static") < 0)
+				ov = 1;
+		}
+	}
 	if (ov)
 		pkv("allow_overflow", 1);
-	bw_lines(prof);
+	for (int i = 0; all_acl && i < np; i++) {
+		if (prof_is_ext(&pr[i]))
+			ext_bw_lines(pr[i].row);
+		else
+			bw_lines(pr[i].row);
+	}
 	grant_lines(sub);
-	/* The IPv6 rows after every IPv4 line, so a file that had none reads as
-	 * it always did. */
+	/* The IPv6 rows of the 309 profiles after every IPv4 line, so a file
+	 * that had none reads as it always did. */
 	ov = 0;
-	if (acl6_lines(prof, 7, "allow6") < 0)
-		ov = 1;
-	if (acl6_lines(prof, 8, "static6") < 0)
-		ov = 1;
+	for (int i = 0; all_acl && i < np; i++) {
+		if (prof_is_ext(&pr[i]))
+			continue;
+		if (acl6_lines(pr[i].row, 7, "allow6") < 0)
+			ov = 1;
+		if (acl6_lines(pr[i].row, 8, "static6") < 0)
+			ov = 1;
+	}
 	if (ov)
 		pkv("allow6_overflow", 1);
 }

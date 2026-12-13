@@ -63,7 +63,7 @@ clean_state() {
 	# The stuck-status case below makes the status immutable; a run cut
 	# short there must not leave it so for the next one.
 	chattr -i "$STATUS" 2>/dev/null
-	rm -f "$HS" "$ODI" "$SW" "$REREG" "$CONFIRM" "$TRIALF" "$HOLDF" /var/run/omcid-mib.snap /var/run/omcid-mib.snap.tmp \
+	rm -f "$HS" "$ODI" "$SW" "$REREG" "$CONFIRM" "$TRIALF" "$HOLDF" /var/run/omcid-mib.snap /var/run/omcid-mib.snap.tmp /var/run/omcid-reregister.boot \
 	      /var/run/omcid-resume-decision "$STATUS" "$INITLOG"
 	: > "$INITLOG"
 	# A store always has a serial on a stick in service; without one a
@@ -121,10 +121,13 @@ val() { printf '\t\t<Value Name="%s" Value="%s"/>\n' "$1" "$2"; }
 # PLOAMs for our own ONU-ID); before that the file has none, like an older
 # kernel, and omcid counts nothing.
 DEACT=
+# LOS, once set ("<last_los_ms> <0|1>"), is the last_los_ms line the kernel adds.
+LOS=
 gpon() {   # gpon <file> <state> <alloc_ids line value>
 	printf 'state %s (O%s)\nonu_id 26\nsn 4f44495400000001\neqd multiframe 0 inframe 0\nploam ds_rx 0 us_tx 0\nalloc_ids %s\n' \
 		"$2" "$2" "$3" > "$1.new"
 	[ -z "$DEACT" ] || printf 'deact_directed %s\n' "$DEACT" >> "$1.new"
+	[ -z "$LOS" ] || printf 'last_los_ms %s state %s\n' "${LOS% *}" "${LOS#* }" >> "$1.new"
 	mv "$1.new" "$1"
 }
 gpon /tmp/rl-gpon-isp1 5 "5 282 794 1050 1306 538"
@@ -869,6 +872,10 @@ X="$X$(val GPON_ONU_MODEL MODEL-X)
 "
 printf 'ONU_HW_VERSION=HW-2\n' > "$ODI"
 reload_is "ONU_HW_VERSION"                     identity ONU_HW_VERSION    reregister
+printf 'ONU_HW_VERSION=HW-2\nONU_VENDOR_ID=HWTC\n' > "$ODI"
+reload_is "ONU_VENDOR_ID"                      identity ONU_VENDOR_ID     reregister
+printf 'ONU_HW_VERSION=HW-2\n' > "$ODI"
+reload_is "ONU_VENDOR_ID removed"              identity ONU_VENDOR_ID     reregister
 printf 'ONU_HW_VERSION=HW-2\nOMCI_UNKNOWN_ME_OK=1\n' > "$ODI"
 reload_is "OMCI_UNKNOWN_ME_OK"                 identity OMCI_UNKNOWN_ME_OK reregister
 printf 'ONU_HW_VERSION=HW-2\nOMCI_UNKNOWN_ME_OK=1\nOMCI_FIXED_ME=200:0102\n' > "$ODI"
@@ -1026,7 +1033,7 @@ check "held: no driver verb" "0" "$(wc -c < "$INITLOG" | tr -d ' ')"
 check "held: not recorded" "2" "$(wc -l < "$REREG" | tr -d ' ')"
 check_grep "held: logged" "event=reload changed=identity action=held keys=GPON_SN" "$log"
 case $(rr_state) in
-*"refused in a row 2"*"held: apply.sh omci --confirm") ok "held: omcli state says so" ;;
+*"refused in a row 2"*"held: apply.sh omci --confirm; ends by itself 24 h after the last refusal"*) ok "held: omcli state says so" ;;
 *) bad "held: omcli state says '$(rr_state)'" ;;
 esac
 # A further reload is held again: the daemon kept the identity it ran.
@@ -1089,6 +1096,116 @@ kill -HUP "$pid"
 wait_done "$old_id" 15 || bad "live: the plain reload after it did not finish"
 check "live: a plain reload then applies the serial number" "gpondeact gponsn ODIT00000006 gponact" \
 	"$(tr '\n' ' ' < "$INITLOG" | sed 's/ $//')"
+stop_omcid
+
+# 7. The wait for O5 does not run while the fibre is dark (issue 591). The
+# fake status file carries the last_los_ms line the kernel adds; omcid reads
+# it every second of the wait. Every phase is timed against the 1 s poll with
+# at least 3 s to spare, since a loaded runner stretches sleeps: 7a runs with
+# -j 5 (wait 5 s, cap 20 s), the rest with -j 10 (wait 10 s, cap 40 s).
+# begin <serial>: the change and the signal, no waiting for the end.
+begin() {
+	hs_sn "$1"
+	old_id=$(st id)
+	n=$(grep -c gponact "$INITLOG")
+	kill -HUP "$pid"
+	wait_count "$INITLOG" gponact $((n + 1)) 8 || bad "$1: no gponact"
+}
+clean_state
+deact 0
+hs_sn ODIT00000001
+LOS="100 0"
+gpon /tmp/rl-gpon-isp1 5 "0"
+log=/tmp/rl-nolight.log
+start_omcid "$log" -g /tmp/rl-gpon-isp1 -j 5
+# 7a. Dark until the cap (20 s): no_light, twice, no streak and no hold (an
+# unextended wait ends at 5 s).
+LOS="100 1"
+gpon /tmp/rl-gpon-isp1 1 "0"
+t0=$(date +%s)
+begin ODIT0000000A
+wait_done "$old_id" 60 || bad "no_light: the wait never ended"
+t1=$(date +%s)
+check "no_light: dark until the cap" "no_light 0 0" "$(st result) $(st refusals) $(st streak)"
+[ $((t1 - t0)) -ge 12 ] && ok "no_light: the wait ran to the cap, not the 5 s deadline" || bad "no_light: ended after $((t1 - t0)) s"
+check_grep "no_light: logged" "event=reload_done changed=identity action=reregister result=no_light " "$log"
+check "no_light: recorded" "c no_light 0 GPON_SN" "$(rr_line 1)"
+begin ODIT0000000B
+wait_done "$old_id" 60 || bad "no_light: the second wait never ended"
+check "no_light: twice, still no streak" "no_light 0" "$(st result) $(st streak)"
+[ ! -e "$HOLDF" ] && ok "no_light: no hold file" || bad "no_light: a hold file was written"
+stop_omcid
+start_omcid "$log" -g /tmp/rl-gpon-isp1 -j 10
+# 7b. The shape of the report: dark for 14 s (the plain wait is 10), light
+# comes back, the ONU ranges to O5, the OLT deactivates it (O2), it ranges
+# again 4 s after the light, all inside the extended wait (about 24 s):
+# accepted (no services are built in this fixture). An unextended wait ends
+# at 10 s, in the dark.
+LOS="100 1"
+gpon /tmp/rl-gpon-isp1 1 "0"
+begin ODIT0000000C
+sleep 14
+LOS="100 0"
+gpon /tmp/rl-gpon-isp1 5 "0"
+sleep 2
+gpon /tmp/rl-gpon-isp1 2 "0"
+sleep 2
+gpon /tmp/rl-gpon-isp1 5 "0"
+wait_done "$old_id" 60 || bad "dark then O5: the wait never ended"
+check "dark, then O5 after a Deactivate, inside the extended wait: accepted" "no_services 0" "$(st result) $(st streak)"
+# 7c. The same, but the OLT never lets it back to O5: a timeout, a refusal.
+# The unextended wait gives no_light at 10 s.
+LOS="100 1"
+gpon /tmp/rl-gpon-isp1 1 "0"
+begin ODIT0000000D
+sleep 14
+LOS="100 0"
+gpon /tmp/rl-gpon-isp1 3 "0"
+wait_done "$old_id" 60 || bad "dark then no O5: the wait never ended"
+check "dark, light back, never O5 inside the extended wait: timeout" "timeout 1" "$(st result) $(st streak)"
+# 7d. A LOS line that is not there (an older kernel): the wait is as it was.
+LOS=
+gpon /tmp/rl-gpon-isp1 1 "0"
+begin ODIT0000000E
+wait_done "$old_id" 60 || bad "no LOS line: the wait never ended"
+check "no LOS line: a plain timeout at the deadline" "timeout 2" "$(st result) $(st streak)"
+stop_omcid
+
+# 8. A line with no clock ends after REREG_BOOTS boots. The two lines are
+# old-format (no boots field, time 0). The boot marker on tmpfs tells a new
+# boot from a respawn; removing it stands for a reboot.
+clean_state
+deact 0
+hs_sn ODIT00000001
+gpon /tmp/rl-gpon-isp1 5 "0"
+printf '0 c refused 3 GPON_SN\n0 c timeout 0 GPON_SN\n' > "$REREG"
+log=/tmp/rl-boots.log
+start_omcid "$log" -g /tmp/rl-gpon-isp1 -j 4
+check "boots: boot 1, the old lines still count" "2 recorded  refused in a row 2" \
+	"$(rr_state | sed 's/  accepted.*//')"
+check "boots: boot 1, the hold file is written" "streak 2" "$(cat "$HOLDF" 2>/dev/null)"
+check "boots: boot 1, each line says one boot" "0 c refused 3 GPON_SN 1 0 c timeout 0 GPON_SN 1" \
+	"$(tr '\n' ' ' < "$REREG" | sed 's/ $//')"
+stop_omcid
+start_omcid "$log" -g /tmp/rl-gpon-isp1 -j 4
+check "boots: a respawn is the same boot" "0 c refused 3 GPON_SN 1 0 c timeout 0 GPON_SN 1" \
+	"$(tr '\n' ' ' < "$REREG" | sed 's/ $//')"
+check "boots: a respawn, still held" "2 recorded  refused in a row 2" \
+	"$(rr_state | sed 's/  accepted.*//')"
+stop_omcid
+rm -f /var/run/omcid-reregister.boot
+start_omcid "$log" -g /tmp/rl-gpon-isp1 -j 4
+check "boots: boot 2, the lines no longer count" "2 recorded  refused in a row 0" \
+	"$(rr_state | sed 's/  accepted.*//')"
+[ ! -e "$HOLDF" ] && ok "boots: boot 2, the hold file is gone" || bad "boots: boot 2, the hold file is still there"
+check "boots: the lines settle at 2 boots" "0 c refused 3 GPON_SN 2 0 c timeout 0 GPON_SN 2" \
+	"$(tr '\n' ' ' < "$REREG" | sed 's/ $//')"
+change ODIT00000011
+check "boots: a change is not held, and is recorded" "no_services 3" "$(st result) $(wc -l < "$REREG" | tr -d ' ')"
+stop_omcid
+rm -f /var/run/omcid-reregister.boot
+start_omcid "$log" -g /tmp/rl-gpon-isp1 -j 4
+check "boots: a settled line stays at 2 boots" "0 c refused 3 GPON_SN 2" "$(sed -n 1p "$REREG")"
 stop_omcid
 
 # ------------------------------------------------ 2c. the identity trial file
