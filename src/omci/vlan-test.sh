@@ -1812,5 +1812,185 @@ check "multicast replace 4000 -> 100: both VIDs are in the list" \
 check "MGMT_VLAN 100 on the VID the replace rule writes: suspended" \
 	"$(grep -c '^event=mgmt_vlan vid=100 action=suspended ' /tmp/omcid-guard-rep.log)" "1"
 
+# ---- the S-VLAN TPID at 0x8100 (SVLAN_TPID_8100) -----------------------------
+#
+# A line whose S-tag and C-tag both use TPID 0x8100 (odi-oss #586). With the
+# "stag8100 1" line of /proc/odi_omci (omcid -o here) omcid plans an outer
+# 0x8100 tag as the S-tag, and leaves out the entries that would leave three
+# tags instead of refusing the table; without it, or with "stag8100 0", the
+# rules are byte for byte what they were.
+#
+rm -f /var/config/odi.conf
+
+# run171s <name> <0|1|none> <phase-file>...: run171 with omcid -o pointing at
+# a /proc/odi_omci holding "stag8100 <0|1>" ("none": no -o, as before).
+run171s() {
+	name=$1; s8=$2; shift 2
+	log=/tmp/omcid-171-$name.log
+	: > "$log"
+	if [ "$s8" = none ]; then
+		$Q respond/build/omcid -w 6 -c "$CAPS" > "$log" 2>&1 &
+	else
+		printf 'registered: type=1 pid=1\nstag8100 %s\nframes_delivered 0\n' "$s8" > "/tmp/odi_omci-$name"
+		$Q respond/build/omcid -w 6 -c "$CAPS" -o "/tmp/odi_omci-$name" > "$log" 2>&1 &
+	fi
+	pid=$!
+	omcid_up "$log"
+	for f in "$@"; do
+		$Q cli/build/omcli --inject-file "$f" > /dev/null 2>&1
+		settled "$log"
+	done
+	omcid_stop "$pid"
+}
+
+# The #586 table (S-VLAN 1001 outside the router C-VLAN, both 0x8100), from
+# the issue text, which gives the rows but not their bytes: eight double-tag
+# rows (outer priority p, VLAN 1001 added: three tags), eight single-tag rows
+# (priority p, VLAN 1001 added at p, 6 written as 5), the untagged row (VLAN
+# 1001 priority 0), and the two default discards.
+QINQ=""
+for p in 0 1 2 3 4 5 6 7; do
+	q=$p; [ "$p" = 6 ] && q=5
+	QINQ="$QINQ $(printf '%08x88000000000f8000%08x' $(((p << 28) | 0x08000000)) $(((p << 16) | 0x1f4c)))"
+	QINQ="$QINQ $(printf 'f8000000%08x000f8000%08x' $(((p << 28) | 0x08000000)) $(((q << 16) | 0x1f4c)))"
+done
+QINQ="$QINQ f8000000f8000000000f800000001f4c $DEF1 $DEF2"
+QINQ_RULES="47/0ffe gem 4094 rule forward-all vid -1 pri -1
+47/1002 gem 657 rule ext-vlan vid -1 pri -1
+47/1002 gem 657 rule ext-vlan vid -1 pri 0
+47/1002 gem 657 rule ext-vlan vid -1 pri 1
+47/1002 gem 657 rule ext-vlan vid -1 pri 2
+47/1002 gem 657 rule ext-vlan vid -1 pri 3
+47/1002 gem 657 rule ext-vlan vid -1 pri 4
+47/1002 gem 657 rule ext-vlan vid -1 pri 5
+47/1002 gem 657 rule ext-vlan vid -1 pri 6
+47/1002 gem 657 rule ext-vlan vid -1 pri 7"
+store 0 0
+# shellcheck disable=SC2086 # QINQ is one entry a word on purpose
+sessionx 8100 8100 $QINQ > /tmp/s171-qinq.txt
+run171s qinq1 1 /tmp/s171-qinq.txt
+check "stag8100 1, the #586 table: a rule for each single-tag row and the untagged row" \
+	"$(rebuild /tmp/omcid-171-qinq1.log 0)" "$QINQ_RULES"
+check "and the eight double-tag rows are left out, said once" \
+	"$(grep -c 'ext vlan 171/0001 entry [0-9]*: 8 entries left out (a rule that leaves three tags on the frame), the rest applied' \
+		/tmp/omcid-171-qinq1.log)" "1"
+check "nothing is said about a rule not applied" "$(grep -c 'OLT rule not applied' /tmp/omcid-171-qinq1.log)" "0"
+check "and the setting is said once" \
+	"$(grep -c 'ext vlan: S-VLAN TPID 0x8100 (stag8100 1): an outer 0x8100 tag is planned as the S-tag' \
+		/tmp/omcid-171-qinq1.log)" "1"
+# The descriptors of the priority 3 row (struct omci_vlan_oper at +36,
+# uapi/omci_bdgconn.h). Upstream (dir 1): +64 outer (S-tag) untagged, +68
+# inner tagged with the priority (0x12), +76 outer action push (1), +88/+92
+# priority 3 VID 1001 (0x3e9), +100 inner action pass (4), +132 two tags out,
+# +148/+152 out tag priority 3 VID 1001. Downstream (dir 2): +40/+44 S-tag
+# priority 3 VID 1001, +64 S-tag tagged with VID and priority (0x1a), +68 C-tag
+# tagged, +76 outer action pop (2), +100 inner pass.
+desc() { # <log> <rule line> <dir>: lines 020 to 090 of that descriptor
+	awk -v rl="$2" -v d="dir $3" '
+	    index($0, rl) && $0 ~ (rl "$") { on = 1; next }
+	    on && / rule / { on = 0 }
+	    on && /\[dry\] serv / { want = index($0, d) > 0; next }
+	    on && want && /^   0[2-9]0  / { print $1, $2 }' "$1"
+}
+check "its upstream half: S 1001 priority 3 pushed in front of the C-tag of priority 3, kept" \
+	"$(desc /tmp/omcid-171-qinq1.log 'rule ext-vlan vid -1 pri 3' 1 | grep -E '^0(4|5|6|8|9)0 ')" \
+"040 00000004000000120000000000000001
+050 000000000000000000000003000003e9
+060 00000000000000040000000000000000
+080 00000000000000020000000000000000
+090 0000000000000003000003e900000000"
+check "its downstream half: S 1001 priority 3 over a C-tag, the S-tag taken off" \
+	"$(desc /tmp/omcid-171-qinq1.log 'rule ext-vlan vid -1 pri 3' 2 | grep -E '^0(2|4|6)0 ')" \
+"020 000000020000000700000003000003e9
+040 0000001a000000020000000000000002
+060 00000000000000040000000000000000"
+
+run171s qinq0 0 /tmp/s171-qinq.txt
+run171s qinqn none /tmp/s171-qinq.txt
+check "stag8100 0, the same table: transparent, as before" "$(rebuild /tmp/omcid-171-qinq0.log 0)" "$TRANSPARENT"
+check "and refused on the first double-tag row, once" \
+	"$(grep -c 'ext vlan 171/0001 entry [0-9]*: OLT rule not applied (a double-tag rule on two tags of one kind), transparent' \
+		/tmp/omcid-171-qinq0.log)" "1"
+check "stag8100 0: every descriptor and log line as with no stag8100 line" \
+	"$(dryblock /tmp/omcid-171-qinq0.log; grep -o 'ext vlan.*' /tmp/omcid-171-qinq0.log)" \
+	"$(dryblock /tmp/omcid-171-qinqn.log; grep -o 'ext vlan.*' /tmp/omcid-171-qinqn.log)"
+check "stag8100 0: nothing said about the setting" "$(grep -c 'S-VLAN TPID' /tmp/omcid-171-qinq0.log)" "0"
+
+# A refusal other than three tags still refuses the table: the #586 table and
+# a row that passes C-VID 7 on alone, which would come back as an S-tag.
+# shellcheck disable=SC2086
+sessionx 8100 8100 $QINQ f800000080038000000f8000000f8000 > /tmp/s171-qinqp.txt
+run171s qinqp 1 /tmp/s171-qinqp.txt
+check "stag8100 1, the #586 table and a pass of C-VID 7: transparent" "$(rebuild /tmp/omcid-171-qinqp.log 0)" "$TRANSPARENT"
+check "and the reason is the pass, not the double-tag rows" \
+	"$(grep -c 'OLT rule not applied (a rule that leaves the frame one 0x8100 tag of its own' /tmp/omcid-171-qinqp.log)" "1"
+check "and no entry is said to be left out" "$(grep -c 'left out' /tmp/omcid-171-qinqp.log)" "0"
+
+# Three tags and nothing else to apply: the entries are left out, said, and
+# the table comes to nothing (transparent).
+sessionx 8100 8100 3800000088000000000f800000031f4c "$DEF1" "$DEF2" > /tmp/s171-qinq3.txt
+run171s qinq3 1 /tmp/s171-qinq3.txt
+check "stag8100 1, only a three-tag row: transparent" "$(rebuild /tmp/omcid-171-qinq3.log 0)" "$TRANSPARENT"
+check "and it is said to be left out" "$(grep -c '1 entry left out (a rule that leaves three tags on the frame)' /tmp/omcid-171-qinq3.log)" "1"
+
+# 0x88a8 under the setting: refused (an S-tag pushed with Output TPID 0x88a8).
+sessionx 8100 88a8 "$SPUSH" "$DEF1" "$DEF2" > /tmp/s171-qinqs.txt
+run171s qinqs 1 /tmp/s171-qinqs.txt
+check "stag8100 1, an S-tag with Output TPID 0x88a8: transparent" "$(rebuild /tmp/omcid-171-qinqs.log 0)" "$TRANSPARENT"
+check "and the reason names the 0x88a8 tag" \
+	"$(grep -c 'OLT rule not applied (a 0x88a8 tag, which the switch does not read while its S-VLAN TPID is 0x8100)' /tmp/omcid-171-qinqs.log)" "1"
+
+# The one shape (an untagged add and the default discards) is planned with
+# the table under the setting: its tag is pushed as the S-tag.
+session "$ADD100" "$DEF1" "$DEF2" > /tmp/s171-qinq1s.txt
+run171s qinq1s 1 /tmp/s171-qinq1s.txt
+check "stag8100 1, the #29 table: an ext-vlan rule, not the manual add-tag rule" \
+	"$(rebuild /tmp/omcid-171-qinq1s.log 0)" "47/0ffe gem 4094 rule forward-all vid -1 pri -1
+47/1002 gem 657 rule ext-vlan vid -1 pri -1"
+run171s qinq1s0 0 /tmp/s171-qinq1s.txt
+check "stag8100 0, the #29 table: the add-tag rule, as before" \
+	"$(rebuild /tmp/omcid-171-qinq1s0.log 0)" "47/0ffe gem 4094 rule manual-pass vid 100 pri 0
+47/1002 gem 657 rule manual-add vid 100 pri 0"
+
+# The #520 table, as that OLT sent it at OMCC 160: the double- and single-tag
+# default rules add VLAN 1001 (priority and TPID copied), and untagged frames
+# get VLAN 101. The double-tag default leaves three tags and is left out under
+# the setting; the single-tag default adds a tag, which no default rule may,
+# so the table is refused either way, on a different entry.
+X520="e8000000e8000000000f000000081f48 f8000000e8000000000f000000081f48 f8000000f8000000000f000000000328"
+# shellcheck disable=SC2086
+sessionx 8100 8100 $X520 > /tmp/s171-x520.txt
+run171s x520 1 /tmp/s171-x520.txt
+run171s x5200 0 /tmp/s171-x520.txt
+check "stag8100 1, the #520 table: transparent" "$(rebuild /tmp/omcid-171-x520.log 0)" "$TRANSPARENT"
+# The entries were set in the order above and new ones go at the head of the
+# list, so the single-tag default is entry 1 and the double-tag one entry 2.
+check "refused on the single-tag default rule (entry 1), the three-tag one left out before it" \
+	"$(grep -c 'ext vlan 171/0001 entry 1: OLT rule not applied (a default rule adds or removes tags), transparent' \
+		/tmp/omcid-171-x520.log)" "1"
+check "stag8100 0: refused as before, on the first default rule the one-shape check reads" \
+	"$(grep -c 'ext vlan: OLT rule not applied (a default rule adds or removes tags), transparent' \
+		/tmp/omcid-171-x5200.log)" "1"
+
+# omcli vlan names the setting only when the driver says it is on.
+for s8 in 1 0; do
+	printf 'registered:\nstag8100 %s\n' "$s8" > "/tmp/odi_omci-vlan$s8"
+	: > "/tmp/omcid-vlan-s8-$s8.log"
+	$Q respond/build/omcid -w 6 -o "/tmp/odi_omci-vlan$s8" > "/tmp/omcid-vlan-s8-$s8.log" 2>&1 &
+	pid=$!
+	omcid_up "/tmp/omcid-vlan-s8-$s8.log"
+	got0=$($Q cli/build/omcli vlan /tmp/store-vlan-t0m0.xml 2>&1 | grep '^svlan')
+	got1=$($Q cli/build/omcli vlan /tmp/store-vlan-t1m1.xml 2>&1 | grep '^svlan')
+	omcid_stop "$pid"
+	if [ "$s8" = 1 ]; then
+		check "omcli vlan, stag8100 1, type 0: the outer 0x8100 tag is the S-tag" "$got0" \
+		      "svlan tpid  0x8100 (SVLAN_TPID_8100): an outer 0x8100 tag of the OLT rules is the S-tag"
+		check "omcli vlan, stag8100 1, type 1: and no rule is planned with it" "$got1" \
+		      "svlan tpid  0x8100 (SVLAN_TPID_8100), no rule planned with it: type 1 does not read the OLT rules"
+	else
+		check "omcli vlan, stag8100 0: no svlan line" "$got0$got1" ""
+	fi
+done
+
 if [ "$fail" -eq 0 ]; then echo "all ok"; else echo "FAILED ($fail)"; fi
 suite_exit

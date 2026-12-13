@@ -864,6 +864,171 @@ int main(void)
 		}
 	}
 
+	/* ------------------ the S-VLAN TPID at 0x8100 (odi_switch.stag8100) --- */
+	{
+		struct evtocd_plan u, d;
+		const char *why;
+		const char *dwhy = 0;
+		char line[160];
+		static const char one_kind[] =
+			"a rule that leaves two tags of one kind, or a C-tag outside an S-tag";
+		static const char own_tag[] =
+			"a rule that leaves the frame one 0x8100 tag of its own, which with the S-VLAN TPID at 0x8100 is dropped on the way back";
+
+		/* The single-tag rows of the #586 table: a 0x8100 tag of
+		 * priority p (any VID) gets VLAN 1001 in front of it, priority
+		 * p (6 written as 5). Both tags 0x8100, Input and Output TPID
+		 * 0x8100. Built from the issue text, which gives the rows but
+		 * not their bytes. */
+		for (int p = 0; p < 8; p++) {
+			int q = p == 6 ? 5 : p;
+
+			build(e, 15, 4096, 0,  (uint8_t)p, 4096, 0, 0,
+			      0, 15, 4096, 0,  (uint8_t)q, 1001, EVTOCD_T_TPID_8100);
+			evtocd_decode(e, &t);
+			why = evtocd_plan_stag(&t, 0x8100, 0x8100, 1, &u);
+			ok(!why && u.s.op == EVTOCD_OP_PUSH && !u.s.in && u.s.out &&
+			   u.s.vid == 1001 && u.s.pri == q,
+			   "stag8100: #586 single-tag row p: an S-tag 1001 pushed, priority as written");
+			ok(u.c.in && u.c.out && u.c.op == EVTOCD_OP_PASS && u.c.f_pri == p &&
+			   u.c.f_vid == -1 && u.cmp == EVTOCD_CMP_C,
+			   "and the router C-tag of priority p is matched and kept");
+			ok(u.out_tags == 2 && u.out_vid == 1001 && u.out_pri == q,
+			   "it leaves S 1001 outside the C-tag, with the priority that picks the GEM port");
+			if (p == 7) {
+				evtocd_plan_describe(&u, line, sizeof line);
+				out_fmt("      %s\n", line);
+				ok(str_eq(line, "match C-tag pri 7: S-tag add VID 1001 pri 7"),
+				   "and reads as a sentence");
+			}
+			ok(evtocd_plan_ds(&u, EVTOCD_DSMODE_INVERSE, &d, &dwhy) == 1 &&
+			   d.s.in && !d.s.out && d.s.op == EVTOCD_OP_POP && d.s.f_vid == 1001 &&
+			   d.s.f_pri == q && d.cmp == EVTOCD_CMP_S && d.c.in && d.c.op == EVTOCD_OP_PASS,
+			   "downstream: S 1001 of that priority over a C-tag, the S-tag taken off");
+			why = evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u);
+			ok(why && str_eq(why, one_kind),
+			   "stag8100 0: the same row refused, as before");
+			ok(evtocd_plan(&t, 0x8100, 0x8100, &u) == why,
+			   "and evtocd_plan() is the stag8100 0 plan");
+		}
+
+		/* The double-tag rows: priority p outside, any inside, VLAN 1001
+		 * added: three tags. Left out under the setting by the caller. */
+		build(e, 3, 4096, 0,  8, 4096, 0, 0,   0, 15, 4096, 0,  3, 1001, EVTOCD_T_TPID_8100);
+		evtocd_decode(e, &t);
+		why = evtocd_plan_stag(&t, 0x8100, 0x8100, 1, &u);
+		ok(why == evtocd_three_tags, "stag8100: #586 double-tag row: three tags, the reason the caller skips on");
+		why = evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u);
+		ok(why && str_eq(why, "a double-tag rule on two tags of one kind"),
+		   "stag8100 0: refused on the two 0x8100 tags, before the count");
+
+		/* The untagged row: VLAN 1001 priority 0 on an untagged frame
+		 * is the S-tag that the PON reads, and comes off as one. */
+		build(e, 15, 4096, 0,  15, 4096, 0, 0,   0, 15, 4096, 0,  0, 1001, EVTOCD_T_TPID_8100);
+		evtocd_decode(e, &t);
+		why = evtocd_plan_stag(&t, 0x8100, 0x8100, 1, &u);
+		ok(!why && u.s.op == EVTOCD_OP_PUSH && u.s.vid == 1001 && u.s.pri == 0 &&
+		   !u.c.in && !u.c.out && u.out_tags == 1 && u.out_vid == 1001,
+		   "stag8100: #586 untagged row: an S-tag 1001 pushed, no C-tag");
+		ok(evtocd_plan_ds(&u, EVTOCD_DSMODE_INVERSE, &d, &dwhy) == 1 && d.s.in &&
+		   d.s.op == EVTOCD_OP_POP && d.s.f_vid == 1001 && !d.c.in,
+		   "downstream: S 1001 and no C-tag, the S-tag taken off");
+		why = evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u);
+		ok(!why && u.c.op == EVTOCD_OP_PUSH && !u.s.out,
+		   "stag8100 0: the C-tag push it always was");
+
+		/* Two tags on an untagged frame, both 0x8100: S outside C. */
+		build(e, 15, 4096, 0,  15, 4096, 0, 0,
+		      0, 3, 1001, EVTOCD_T_TPID_8100,  0, 100, EVTOCD_T_TPID_8100);
+		evtocd_decode(e, &t);
+		why = evtocd_plan_stag(&t, 0x8100, 0x8100, 1, &u);
+		ok(!why && u.s.op == EVTOCD_OP_PUSH && u.s.vid == 1001 && u.s.pri == 3 &&
+		   u.c.op == EVTOCD_OP_PUSH && u.c.vid == 100 && u.out_tags == 2,
+		   "stag8100: two 0x8100 tags on an untagged frame: S 1001 outside C 100");
+		ok(evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u) != 0,
+		   "stag8100 0: refused (two tags of one kind)");
+
+		/* An S-tag and a C-tag the router sent, matched on the S-VID
+		 * and passed: a plan on the S+C frame. */
+		build(e, 8, 1001, 0,  8, 4096, 0, 0,   0, 15, 4096, 0,  15, 4096, 0);
+		evtocd_decode(e, &t);
+		why = evtocd_plan_stag(&t, 0x8100, 0x8100, 1, &u);
+		ok(!why && u.s.in && u.s.out && u.s.op == EVTOCD_OP_PASS && u.s.f_vid == 1001 &&
+		   u.c.in && u.c.out && u.cmp == EVTOCD_CMP_S,
+		   "stag8100: S 1001 over a C-tag, passed: the outer 0x8100 tag is the S-tag");
+		/* The same with the S-tag replaced and the TPID copied from it:
+		 * 0x8100, the S-TPID, not 0x88a8. */
+		build(e, 8, 1001, 0,  8, 4096, 0, 0,
+		      1, 15, 4096, 0,  3, 2002, EVTOCD_T_TPID_COPY_OUTER);
+		evtocd_decode(e, &t);
+		why = evtocd_plan_stag(&t, 0x8100, 0x8100, 1, &u);
+		ok(!why && u.s.op == EVTOCD_OP_REWRITE && u.s.vid == 2002 && u.s.pri == 3 &&
+		   u.c.op == EVTOCD_OP_PASS,
+		   "stag8100: S 1001 replaced by S 2002, the TPID copied from the outer tag");
+
+		/* A C-VID translation: the tag the frame leaves with is the
+		 * outermost, so it goes up as the S-tag, the C-tag taken off. */
+		build(e, 15, 4096, 0,  8, 410, 0, 0,   1, 15, 4096, 0,  4, 1410, EVTOCD_T_TPID_8100);
+		evtocd_decode(e, &t);
+		why = evtocd_plan_stag(&t, 0x8100, 0x8100, 1, &u);
+		ok(!why && u.c.op == EVTOCD_OP_POP && u.c.f_vid == 410 && u.s.op == EVTOCD_OP_PUSH &&
+		   u.s.vid == 1410 && u.out_tags == 1,
+		   "stag8100: 410 -> 1410 goes up as S 1410, C 410 taken off");
+		ok(evtocd_plan_ds(&u, EVTOCD_DSMODE_INVERSE, &d, &dwhy) == 1 &&
+		   d.s.op == EVTOCD_OP_POP && d.s.f_vid == 1410 && d.c.op == EVTOCD_OP_PUSH &&
+		   d.c.vid == 410, "and comes back as C 410 from S 1410");
+
+		/* A rule that passes the router tag on alone, or keeps only the
+		 * inner of two: refused. */
+		build(e, 15, 4096, 0,  8, 7, 0, 0,   0, 15, 4096, 0,  15, 4096, 0);
+		evtocd_decode(e, &t);
+		why = evtocd_plan_stag(&t, 0x8100, 0x8100, 1, &u);
+		ok(why && str_eq(why, own_tag), "stag8100: C-VID 7 passed unchanged is refused, with the reason");
+		ok(!evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u), "stag8100 0: the same row is a plan");
+		build(e, 8, 1001, 0,  8, 4096, 0, 0,   1, 15, 4096, 0,  15, 4096, 0);
+		evtocd_decode(e, &t);
+		why = evtocd_plan_stag(&t, 0x8100, 0x8100, 1, &u);
+		ok(why && str_eq(why, own_tag), "stag8100: the S-tag taken off, the C-tag left alone: refused");
+
+		/* 0x88a8, anywhere: refused under the setting. */
+		build(e, 15, 4096, 0,  8, 100, 0, 0,
+		      0, 15, 4096, 0,  3, 200, EVTOCD_T_TPID_OUTPUT_DEI_0);
+		evtocd_decode(e, &t);
+		ok(!evtocd_plan_stag(&t, 0x8100, 0x88a8, 0, &u) && u.s.op == EVTOCD_OP_PUSH,
+		   "stag8100 0: an S-tag (Output TPID 0x88a8) pushed in front of C-VID 100");
+		why = evtocd_plan_stag(&t, 0x8100, 0x88a8, 1, &u);
+		ok(why && contains(why, "a 0x88a8 tag"), "stag8100: the same added 0x88a8 tag is refused");
+		build(e, 8, 200, 0,  8, 4096, 0, 0,   1, 15, 4096, 0,  15, 4096, 0);
+		evtocd_decode(e, &t);
+		ok(!evtocd_plan_stag(&t, 0x88a8, 0x8100, 0, &u),
+		   "stag8100 0: S-VID 200 (Input TPID 0x88a8) over a C-tag, popped");
+		why = evtocd_plan_stag(&t, 0x88a8, 0x8100, 1, &u);
+		ok(why && contains(why, "a 0x88a8 tag"), "stag8100: a filter on a 0x88a8 tag is refused");
+		build(e, 15, 4096, 0,  8, 200, EVTOCD_F_TPID_INPUT, 0,
+		      0, 15, 4096, 0,  15, 4096, 0);
+		evtocd_decode(e, &t);
+		why = evtocd_plan_stag(&t, 0x88a8, 0x8100, 1, &u);
+		ok(why && contains(why, "a 0x88a8 tag"), "stag8100: and so is a single tag named by Input TPID 0x88a8");
+
+		/* Three tags in either mode: a single-tagged frame given two. */
+		build(e, 15, 4096, 0,  8, 4096, 0, 0,
+		      0, 3, 1001, EVTOCD_T_TPID_8100,  0, 100, EVTOCD_T_TPID_8100);
+		evtocd_decode(e, &t);
+		ok(evtocd_plan_stag(&t, 0x8100, 0x8100, 1, &u) == evtocd_three_tags &&
+		   evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u) == evtocd_three_tags,
+		   "two tags added to a single-tagged frame: three tags, in either mode");
+
+		/* The #520 shape: a single-tag rule that adds VLAN 1001 with the
+		 * priority copied from a tag the filter does not name. The
+		 * S-tag priority cannot be copied (docs/SWITCH.md, "Extended
+		 * VLAN rules"), so even as a plain rule it is not a plan. */
+		build(e, 15, 4096, 0,  8, 4096, 0, 0,
+		      0, 15, 0, 0,  EVTOCD_T_PRI_COPY_INNER, 1001, EVTOCD_T_TPID_COPY_INNER);
+		evtocd_decode(e, &t);
+		why = evtocd_plan_stag(&t, 0x8100, 0x8100, 1, &u);
+		ok(why && str_eq(why, "an added priority copied from a tag whose priority the filter does not name"),
+		   "stag8100: #520 add 1001 with the priority copied: refused, the S-tag priority cannot be copied");
+	}
 
 	out_fmt("\n%s\n", failures ? "FAILURES" : "all ok");
 	out_flush();

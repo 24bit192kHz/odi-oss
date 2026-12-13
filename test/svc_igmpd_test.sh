@@ -35,6 +35,7 @@ cat > "$T/etc/scripts/flash" <<'EOF'
 case "$2" in
 IGMP_PON_DROP) echo "$2=${FAKE_DROP-}" ;;
 MLD_SNOOPING) echo "$2=${FAKE_MLD-}" ;;
+SVLAN_TPID_8100) echo "$2=${FAKE_S8100-}" ;;
 *) echo "$2=${FAKE_VALUE-}" ;;
 esac
 EOF
@@ -75,6 +76,13 @@ eq "modules.off parks" OFF "$(run 1)"
 rm -f "$T/etc/config/modules.off"
 rm -f "$T/bin/igmpd"
 eq "no binary parks" OFF "$(run 1)"
+touch "$T/bin/igmpd"; chmod +x "$T/bin/igmpd"
+# SVLAN_TPID_8100=1: igmpd takes the S-tag to be 0x88a8, so it is not run.
+eq "SVLAN_TPID_8100=1 parks even with IGMP_SNOOPING=1" OFF "$(FAKE_S8100=1 run 1)"
+eq "SVLAN_TPID_8100=0 leaves the daemon to IGMP_SNOOPING" \
+   "RUN igmpd 0 /var/log/services.log $T/bin/igmpd -w" "$(FAKE_S8100=0 run 1)"
+eq "SVLAN_TPID_8100=yes is read as off" \
+   "RUN igmpd 0 /var/log/services.log $T/bin/igmpd -w" "$(FAKE_S8100=yes run 1)"
 
 # The gate is a real key: flash knows it, and init has the entry.
 grep -q 'IGMP_SNOOPING' rootfs/skeleton/etc/scripts/flash && ok "flash lists IGMP_SNOOPING as an odi-only key" || no "flash lists IGMP_SNOOPING"

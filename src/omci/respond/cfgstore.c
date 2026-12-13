@@ -758,6 +758,12 @@ void cfg_show_vlan(void)
 		out(vlanCfg.manual ?
 		    "eapol       untagged both ways (VLAN_EAPOL_UNTAGGED)\n" :
 		    "eapol       VLAN_EAPOL_UNTAGGED set, no effect without the manual tag\n");
+	/* The switch side of SVLAN_TPID_8100 as the driver reports it, only
+	 * when it is on: a line without it prints what it always printed. */
+	if (stag8100_now() == 1)
+		out(cfg_olt_tagging() ?
+		    "svlan tpid  0x8100 (SVLAN_TPID_8100): an outer 0x8100 tag of the OLT rules is the S-tag\n" :
+		    "svlan tpid  0x8100 (SVLAN_TPID_8100), no rule planned with it: type 1 does not read the OLT rules\n");
 }
 
 /* What is safe to print. The serial is on the label and the OLT ranges on it,

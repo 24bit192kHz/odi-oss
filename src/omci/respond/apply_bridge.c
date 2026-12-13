@@ -9,6 +9,7 @@
 #include "omcid.h"
 #include "../extvlan.h"
 #include "../mcastvlan.h"
+#include "../procparse.h"
 
 int conn_dirty;
 
@@ -1356,12 +1357,49 @@ struct ev_drop {
 
 struct ev_ing {
 	int active, nrules, ndrops;
+	int nskip;               /* entries left out: they leave three tags */
+	uint8_t skip_entry;      /* the first of them, for the log */
+	uint16_t skip_inst;
 	struct ev_ctl ctl;
 	struct ev_rule rules[EV_RULES_MAX];
 	struct ev_drop drops[EV_DROPS_MAX];
 };
 
 static struct ev_ing ev_tab[8];
+
+/* The S-VLAN TPID setting as the switch driver reports it, read at every
+ * rebuild (bdgconn_plan()): 1 plans an outer 0x8100 tag as the S-tag
+ * (evtocd_plan_stag()). The driver applies it at the end of switch_init,
+ * before omcid starts, and a replay of the svlan verb clears it, so it is
+ * read when the rules are made, never kept from a start. */
+const char *omci_proc_path = "/proc/odi_omci";
+static int ev_s8100;
+
+int stag8100_now(void)
+{
+	char buf[512];
+	long fd = sys_open(omci_proc_path, O_RDONLY), n;
+
+	if (fd < 0)
+		return -1;
+	n = sys_read((int)fd, buf, sizeof buf);
+	sys_close((int)fd);
+	return n > 0 ? pp_stag8100(buf, (unsigned)n) : -1;
+}
+
+static void ev_note_s8100(int on)
+{
+	static int said;
+
+	/* Nothing is said while it is off and was never on, so a line without
+	 * the setting logs what it always logged. */
+	if (on == said)
+		return;
+	out_fmt("   ext vlan: S-VLAN TPID %s (stag8100 %d): %s\n", on ? "0x8100" : "0x88a8",
+		(long)on, on ? "an outer 0x8100 tag is planned as the S-tag" :
+			       "the S-tag is a 0x88a8 tag again");
+	said = on;
+}
 
 /* The first entry that was not a plan, of the table being read. */
 static const char *ev_bad_why;
@@ -1377,8 +1415,28 @@ static void ev_bad(const char *why, int entry, uint16_t inst)
 	ev_bad_inst = inst;
 }
 
-/* One class 171 instance's entries into `ev`. Returns the rules it added. */
-static int ev_read(const struct omci_class *c171, struct mib_row *r, struct ev_ing *ev)
+/* An entry left out because it leaves three tags (ev_read()), counted, the
+ * first kept for the log. */
+static void ev_skip3(struct ev_ing *ev, int entry, uint16_t inst)
+{
+	if (!ev->nskip) {
+		ev->skip_entry = (uint8_t)entry;
+		ev->skip_inst = inst;
+	}
+	ev->nskip++;
+}
+
+/* The entries of one class 171 instance into `ev`. Returns the rules it added.
+ * `skip3`: with the S-VLAN TPID at 0x8100, an entry that leaves three tags on
+ * the frame is left out and counted in ev->nskip instead of refusing the
+ * table. The classifier acts on two tag positions, so there is no rule for it
+ * (G.988 9.3.13 allows a third tag); the table categories are separate, so
+ * leaving it out changes only frames of its own category; and the UNI, not an
+ * S-VLAN uplink, is not expected to tell a router frame with two 0x8100 tags
+ * from one with a single tag (docs/SWITCH.md, "Extended VLAN rules"), so those
+ * frames would meet the single-tag rule of their outer tag anyway. */
+static int ev_read(const struct omci_class *c171, struct mib_row *r, struct ev_ing *ev,
+		   int skip3)
 {
 	uint16_t in_tpid = (uint16_t)row_u32(r, c171, 3), out_tpid = (uint16_t)row_u32(r, c171, 4);
 	uint8_t dsmode = (uint8_t)row_u32(r, c171, 5);
@@ -1411,6 +1469,9 @@ static int ev_read(const struct omci_class *c171, struct mib_row *r, struct ev_i
 			if (a.discard) {
 				if (dt == 1)
 					ev->ctl.skip_tagged = 1;
+			} else if (skip3 && ev_s8100 &&
+				   a.tags_in - a.tags_removed + a.tags_added > 2) {
+				ev_skip3(ev, place[i], r->inst);
 			} else if (!a.transparent) {
 				ev_bad("a default rule adds or removes tags", place[i], r->inst);
 			}
@@ -1440,7 +1501,11 @@ static int ev_read(const struct omci_class *c171, struct mib_row *r, struct ev_i
 			continue;
 		}
 		er = &ev->rules[ev->nrules];
-		why = evtocd_plan(&e, in_tpid, out_tpid, &er->u);
+		why = evtocd_plan_stag(&e, in_tpid, out_tpid, ev_s8100, &er->u);
+		if (why == evtocd_three_tags && skip3 && ev_s8100) {
+			ev_skip3(ev, place[i], r->inst);
+			continue;
+		}
 		if (why) {
 			ev_bad(why, place[i], r->inst);
 			continue;
@@ -1489,7 +1554,7 @@ static int ev_build(const int *ingress, const int *bport, const int *iphost, int
 
 	ev_bad_why = 0;
 	for (int g = 0; g < 8; g++)
-		ev_tab[g].active = 0;
+		ev_tab[g].active = ev_tab[g].nskip = 0;
 	if (!c171 || !cfg_olt_tagging())
 		return 0;
 	for (int g = 0; g < ning; g++) {
@@ -1498,10 +1563,10 @@ static int ev_build(const int *ingress, const int *bport, const int *iphost, int
 
 		if (iphost[g])
 			continue;
-		ev->nrules = ev->ndrops = 0;
+		ev->nrules = ev->ndrops = ev->nskip = 0;
 		ev->ctl.skip_untagged = ev->ctl.skip_tagged = 0;
 		for (int pass = 0; pass < 2 && !got; pass++) {
-			ev->nrules = ev->ndrops = 0;
+			ev->nrules = ev->ndrops = ev->nskip = 0;
 			ev->ctl.skip_untagged = ev->ctl.skip_tagged = 0;
 			for (int i = 0; i < MIB_ROWS; i++) {
 				struct mib_row *r = mib_row_at(i);
@@ -1509,7 +1574,7 @@ static int ev_build(const int *ingress, const int *bport, const int *iphost, int
 				if (!r || r->classId != OMCI_ME_EXT_VLAN_TAGGING_OP_CFG_DATA ||
 				    !ev_match(c171, r, (uint16_t)ingress[g], (uint16_t)bport[g], pass))
 					continue;
-				got += ev_read(c171, r, ev);
+				got += ev_read(c171, r, ev, 1);
 			}
 		}
 		/* A discard is an ACL rule, which decides before the classifier:
@@ -1534,8 +1599,10 @@ static int ev_build(const int *ingress, const int *bport, const int *iphost, int
 	}
 	/* Not one entry was a plan: that is not a table to apply, and the
 	 * reason olt_tag() found is the one to give. A table too long to read
-	 * is said here, as olt_tag() reads only the instances on the UNI. */
-	if (ev_bad_why && !anygood && ev_bad_why != EV_TOO_LONG)
+	 * is said here, as olt_tag() reads only the instances on the UNI.
+	 * With the S-VLAN TPID at 0x8100 olt_tag() is not asked, so the
+	 * reason is the one found here. */
+	if (ev_bad_why && !anygood && ev_bad_why != EV_TOO_LONG && !ev_s8100)
 		ev_bad_why = 0;
 	if (ev_bad_why) {
 		for (int g = 0; g < 8; g++)
@@ -1560,6 +1627,34 @@ static void ev_note_bad(void)
 	ev_said_why = ev_bad_why;
 	ev_said_entry = ev_bad_entry;
 	ev_said_inst = ev_bad_inst;
+}
+
+/* Say the entries a table that was not refused left out (ev_read(), skip3),
+ * once, and again only when what was left out changes. */
+static void ev_note_skip(int ning)
+{
+	static int said_n, said_entry = -1, said_inst = -1;
+	int n = 0, entry = -1, inst = -1, active = 0;
+
+	for (int g = 0; g < ning; g++) {
+		active |= ev_tab[g].active;
+		if (!ev_tab[g].nskip)
+			continue;
+		if (!n) {
+			entry = ev_tab[g].skip_entry;
+			inst = ev_tab[g].skip_inst;
+		}
+		n += ev_tab[g].nskip;
+	}
+	if (n == said_n && entry == said_entry && inst == said_inst)
+		return;
+	if (n)
+		out_fmt("   ext vlan 171/%04x entry %d: %d entr%s left out (%s), %s\n",
+			(long)inst, (long)entry, (long)n, n == 1 ? "y" : "ies", evtocd_three_tags,
+			active ? "the rest applied" : "nothing else to apply");
+	said_n = n;
+	said_entry = entry;
+	said_inst = inst;
 }
 
 /* ---- an IP host's table, on the host lane
@@ -1594,7 +1689,7 @@ static int lane_ev_build(struct ev_ing *ev, uint16_t iphost, uint16_t bport)
 	const struct omci_class *c171 = find_class(OMCI_ME_EXT_VLAN_TAGGING_OP_CFG_DATA);
 	int n = 0;
 
-	ev->active = ev->nrules = ev->ndrops = 0;
+	ev->active = ev->nrules = ev->ndrops = ev->nskip = 0;
 	ev->ctl.skip_untagged = ev->ctl.skip_tagged = 0;
 	ev_bad_why = 0;
 	if (!c171)
@@ -1607,9 +1702,12 @@ static int lane_ev_build(struct ev_ing *ev, uint16_t iphost, uint16_t bport)
 			continue;
 		type = row_u32(r, c171, 1);
 		point = row_u32(r, c171, 7);
+		/* No entry is left out on the lane: it carries what the
+		 * router sends, and a rule it cannot carry refuses the table
+		 * as before. */
 		if ((type == EXTVLAN_ASSOC_IP_HOST && point == iphost) ||
 		    (type == 0 && point == bport))
-			ev_read(c171, r, ev);
+			ev_read(c171, r, ev, 0);
 	}
 	ev->ndrops = 0;
 	ev->ctl.skip_untagged = ev->ctl.skip_tagged = 0;
@@ -2382,15 +2480,25 @@ static int bdgconn_plan(void)
 	olt_tagged_pass = 0;
 	for (int g = 0; g < 8; g++)
 		ev_tab[g].active = 0;
+	/* Read for every rebuild: a replay of the svlan verb can clear it
+	 * under a running omcid (procparse.h, pp_stag8100()). Only the class
+	 * 171 tables are planned by it. */
+	ev_s8100 = stag8100_now() == 1;
+	ev_note_s8100(ev_s8100);
 	if (mvid < 0) {
-		const char *why;
+		const char *why = 0;
 
-		mvid = olt_tag(&tag_pri, &why);
+		/* With the S-VLAN TPID at 0x8100 the one shape is planned with
+		 * the rest of the table, where its added tag is the S-tag that
+		 * the PON reads, not the C-tag of the manual rule. */
+		mvid = ev_s8100 ? -1 : olt_tag(&tag_pri, &why);
 		tag_from_olt = mvid >= 0;
 		if (mvid < 0) {
 			/* The one shape was not there; the whole table, entry by
 			 * entry, may still be. */
 			nev = ev_build(ingress, ingress_bport, ingress_iphost, ning);
+			if (!ev_bad_why)
+				ev_note_skip(ning);
 			if (nev)
 				olt_note(0);
 			else if (ev_bad_why)

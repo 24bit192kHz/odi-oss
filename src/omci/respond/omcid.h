@@ -246,6 +246,11 @@ int uni_link_state(void);
 extern const char *bridge_mac_path;
 /* The PON state number from gpon_proc_path, -1 when unreadable. */
 int onu_state_now(void);
+/* The file the switch driver reports the S-VLAN TPID setting in, the
+ * stag8100 line of /proc/odi_omci (-o, test only), and that line: 1 on and
+ * verified, 0 off, -1 not there (apply_bridge.c). */
+extern const char *omci_proc_path;
+int stag8100_now(void);
 uint32_t uptime_cs(void);
 /* ANI-G attribute 10/14 value of the DDM power word `type` (5 Tx, 6 Rx),
  * dBm in 0.002 dB steps; -1 when the driver cannot be read. */

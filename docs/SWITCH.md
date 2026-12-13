@@ -1103,7 +1103,9 @@ stock register table where the table says anything.
 | `CLASSIFY_SETUP` bits 1:0 apply to downstream frames too (value 2 drops those no row matches). We write 1 | other |
 
 A frame with two C-tags cannot be told from one with a single C-tag, so a rule
-on a double-C filter is refused by omcid before it gets here.
+on a double-C filter is refused by omcid before it gets here, except with the
+S-VLAN TPID at 0x8100, where the outer one is the S-tag
+([S-VLAN TPID 0x8100](#s-vlan-tpid-0x8100)).
 
 #### Shapes
 
@@ -1128,7 +1130,8 @@ read has measured.
 | one tag replaced, or one or both pushed | done; both pushed on an untagged frame is the measured row above, a replace together with a push of the other tag in the same row is **unproven** | |
 | pop and push of the same tag (a replace with the priority assigned, 0 included) | done, one row that rewrites the tag with the assigned priority (C-VID 410 priority 5 to 2002 priority 0: 100 of 100 left as 2002 priority 0); the row writes priority 0 as an assignment | measured by another implementation |
 | filter on the S-VID and the C-VID of one frame | refused: the classifier compares one tag per row | needs a second compare nobody has measured |
-| double C-tag (both 0x8100) | refused: a frame with two C-tags cannot be told from one with one | |
+| double C-tag (both 0x8100) | refused: a frame with two C-tags cannot be told from one with one. With `SVLAN_TPID_8100=1` the outer one is the S-tag and the row is planned as S over C ([S-VLAN TPID 0x8100](#s-vlan-tpid-0x8100)) | |
+| a tag added to a double-tagged frame, or two to a single-tagged one (three tags out) | refused; with `SVLAN_TPID_8100=1` left out, the rest of the table applied | the classifier acts on two tag positions |
 | filter or treatment TPID 0x9100, 0x9200 | refused | the second S-VLAN TPID register (0x0230c8) reads disabled; nothing says it can be used |
 | filter on the DEI bit, or an added tag with DEI 1 | refused | no DEI field in the classifier is known |
 | EtherType filter on untagged frames (IPoE 0x0800, PPPoE 0x8863 and 0x8864, ARP 0x0806, IPv6 0x86dd, EAPOL 0x888e) | done upstream: one row a value (PPPoE two) in the second layout, on template 0, no tag named; the way back is the inverse by VID. The untagged frames of every other EtherType (an entry with no EtherType, in a table that has some) are one row in the bottom region, after them | the measured EtherType slot, above |
@@ -1199,7 +1202,9 @@ C-tag and no S-tag; that a priority-tagged frame sets the C-tag flag is not
 measured.
 
 A table is applied whole: one entry in the refused rows leaves every frame as
-it comes and the log names the entry and the reason once.
+it comes and the log names the entry and the reason once. The one exception is
+the entries that leave three tags with `SVLAN_TPID_8100=1`, which are left out
+([S-VLAN TPID 0x8100](#s-vlan-tpid-0x8100)).
 
 The discards and the EtherType rows have their own descriptors (rule_gen
 `OMCI_VLAN_OPER_EXTVLAN_DROP`, and `ethertype` of a rule_gen 7 descriptor
@@ -1505,15 +1510,64 @@ otherwise, so `network.sh` need not be ordered against it. Apart from that, the 
 the defaults put back and a readback that fails.
 
 **What omcid reads.** The `stag8100` line of `/proc/odi_omci`
-(`pp_stag8100()` in `src/omci/procparse.h` parses it): `1` only with the
-setting on and both registers verified; `0` otherwise; no line on a driver
-without the setting, which is the same as `0`. omcid may plan an S-tag over a C-tag only on `1`, and must read it when it plans (at the OLT's provisioning), not once at start. **omcid does not do this yet**: nothing in `src/omci` calls `pp_stag8100()` (only its unit test does), and `extvlan.c` still refuses a rule that leaves two tags of one kind ("a rule that leaves two tags of one kind, or a C-tag outside an S-tag"), which is what a 0x8100 S-tag over a 0x8100 C-tag is. The switch side is in place; OMCI support for stacked 0x8100 tags is pending.
+(`pp_stag8100()` in `src/omci/procparse.h`): `1` only with the setting on and
+both registers verified; `0` otherwise; no line on a driver without the
+setting, which is the same as `0`. omcid reads it at every rebuild of the
+bridge rules (`bdgconn_plan()` in `src/omci/respond/apply_bridge.c`, which the
+OLT's provisioning, a respawn that resumes and the `apply.sh omci` reload all
+go through), never once at start, and says in its log when it goes to `1` (and
+back). Only on `1` does it plan the class 171 tables with
+`evtocd_plan_stag()` (`src/omci/extvlan.c`):
 
-**Limits.** Only for a line where both tags are 0x8100. With the TPID at
-0x8100 the PON port should also read a downstream frame with one 0x8100 tag
-as an S-tag (the reporter of #586 expects it, not measured), so a rule that
-adds a C-tag to untagged frames would not match downstream. IGMP snooping does not work with it: igmpd assumes 0x88a8 for
-the outer tag. The stick tags (`VLAN_MANU_MODE` 1) do not work with it.
+- of two 0x8100 tags a double-tag rule names, the outer one is the S-tag, so
+  the row matches and acts on S over C as on a 0x88a8 line;
+- a tag a rule adds that ends up outermost is the S-tag: in front of the
+  router's C-tag (the service of #586: S 1001 pushed, the C-tag kept), alone
+  on an untagged frame, or in place of a C-tag the rule takes off. Its
+  downstream rule takes an S-tag off. The PON port is an S-VLAN uplink, and
+  with the TPID at 0x8100 the downstream frames of a single 0x8100 tag were
+  discarded there when the rules took them as C-tagged (the measurement
+  above), so the outermost 0x8100 tag is taken to be read as the S-tag there;
+  that a lone S-tag comes back that way is not measured;
+- a rule that would leave three tags (a tag added to two, or two to one) is
+  left out instead of refusing the table, and the log says once how many and
+  the first entry. The classifier acts on two tag positions. G.988 9.3.13
+  allows a third tag (its table 9.3.13-2 inserts two tags in front of one) but
+  keeps the zero-, single- and double-tag rules apart, each for its own
+  frames, so leaving one out changes only the frames of its category; and the
+  UNI, not an S-VLAN uplink, is not expected to tell a router frame with two
+  0x8100 tags from one with one (the S-tag is recognised only on an uplink
+  port, and a second C-tag is payload), so those frames would meet the
+  single-tag rule of their outer tag either way (the G.988 rule that a single-tag rule does not apply to a
+  double-tagged frame cannot be kept here). A default rule
+  that would leave three tags is left out the same way;
+- a rule that names a 0x88a8 tag (Input or Output TPID 0x88a8 where the row
+  uses it), or that leaves the frame only a tag of its own (the router's tag
+  passed, or the inner of two kept), refuses the table as before: the first
+  is a tag the switch no longer reads, the second would go up as a C-tag and
+  come back as the single-tagged frames that were discarded;
+- a table of only an untagged add (the one shape that otherwise becomes the
+  manual add-tag rule) is planned with the rest, so its tag is an S-tag too.
+
+`stag8100 0`, or no line, plans exactly as before: the host suite runs the
+same table with no line and with `stag8100 0` and compares every descriptor
+and log line (`src/omci/vlan-test.sh`). `omcli vlan` prints an `svlan tpid`
+line while it is `1`. The rules a resumed omcid took over keep the plan they
+were made with until the next rebuild.
+
+**Limits.** Only for a line where both tags are 0x8100. The planning is
+checked in the host tests against the table the reporter of #586 described
+(rows, not captured bytes), not yet on such a line. IGMP snooping does not run
+with it: igmpd takes the outer tag to be 0x88a8 (the tags it reads, and the one
+it puts on a report when the rule adds an S-tag, `src/igmp/uplink.c`), so
+`svc-igmpd.sh` does not start it while `SVLAN_TPID_8100` is 1. The rules that do
+not come from class 171 (the stick tags, `VLAN_MANU_MODE` 1; the class 84
+pass-through rules; the class 78 tag; the class 309 multicast tag) are C-tag
+rules, built as without the setting, and the phone ports' host lane refuses an
+added S-tag. The table of the #520 line is not planned: its single-tag rule is
+the G.988 default rule with a treatment, which omcid refuses in any mode, and
+copies the priority of the router's tag into the added one, which the S-tag
+priority source is not known to do.
 
 ## Host port auto-negotiation
 

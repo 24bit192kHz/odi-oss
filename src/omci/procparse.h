@@ -110,9 +110,9 @@ static inline int pp_redirect_holder(const char *buf, unsigned len, unsigned typ
  * docs/SWITCH.md#s-vlan-tpid-0x8100), from the "stag8100" line of
  * /proc/odi_omci: 1 when the driver wrote the two registers and read them
  * back as written, 0 when the setting is off or did not take, -1 when there
- * is no such line (a driver without the setting, or a truncated read). A
- * caller (omcid has none yet) would plan an S-tag over a C-tag only on 1; -1 is "cannot tell" and
- * means the same as 0. */
+ * is no such line (a driver without the setting, or a truncated read).
+ * omcid plans an S-tag over a C-tag only on 1 (stag8100_now() in
+ * respond/apply_bridge.c); -1 is "cannot tell" and means the same as 0. */
 static inline int pp_stag8100(const char *buf, unsigned len)
 {
 	int at = pp_find_line(buf, len, "stag8100");

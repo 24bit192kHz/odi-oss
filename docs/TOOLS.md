@@ -149,8 +149,8 @@ their VLAN rules, over the odi_omci netlink command path into the
 daemon that decides whether the OLT sees a working ONU.
 
     omcid [-a] [-r] [-d] [-f] [-w units] [-c caps-hex] [-s state] [-g file]
-          [-l file] [-m file] [-n file] [-p file] [-t file] [-u file]
-          [-i file] [-j seconds] [-k pid]
+          [-o file] [-l file] [-m file] [-n file] [-p file] [-t file]
+          [-u file] [-i file] [-j seconds] [-k pid]
 
     -a          program the switch (apply mode); without it, dry run
     -r          restart: first remove every bridge connection a previous
@@ -165,6 +165,8 @@ daemon that decides whether the OLT sees a working ONU.
                 without re-registration")
     -g file     read the Alloc-IDs and the serial from this file instead
                 of /proc/odi_gpon/status (test only)
+    -o file     read the S-VLAN TPID line (`stag8100`) from this file
+                instead of /proc/odi_omci (test only)
     -l file     read the UNI link bit (0 or 1) from this file instead of
                 the odi_switch host_link parameter (test only)
     -m file     read the bridge MAC address of class 46 from this file

@@ -307,24 +307,42 @@ static uint8_t tpid_kind(uint16_t tpid)
 	return 0;
 }
 
+/* With the S-VLAN TPID at 0x8100 (odi_switch.stag8100) the switch has no
+ * TPID 0x88a8 left: a 0x8100 tag is a C-tag until its place makes it the
+ * S-tag (evtocd_plan_stag()), and a 0x88a8 one is not a tag it reads. */
+static const char S8100_88A8[] =
+	"a 0x88a8 tag, which the switch does not read while its S-VLAN TPID is 0x8100";
+
+static uint8_t tpid_kind_s(uint16_t tpid, int stag8100)
+{
+	return stag8100 && tpid == EVTOCD_TPID_S ? 0 : tpid_kind(tpid);
+}
+
+static const char *tpid_unknown(uint16_t tpid, int stag8100, const char *why)
+{
+	return stag8100 && tpid == EVTOCD_TPID_S ? S8100_88A8 : why;
+}
+
 /* The kind a filter's TPID field names. `dflt` is what a tag that does not
  * name its TPID is taken to be: the input TPID for the tag a frame has
  * first, since that is what InputTPID is for. */
 static const char *filter_kind(uint8_t code, uint16_t input_tpid, uint8_t dflt,
-			       uint8_t *kind)
+			       int stag8100, uint8_t *kind)
 {
 	switch (code) {
 	case EVTOCD_F_TPID_DO_NOT_FILTER:
 		if (!dflt)
-			return "the input TPID is not 0x8100 or 0x88a8";
+			return tpid_unknown(input_tpid, stag8100,
+					    "the input TPID is not 0x8100 or 0x88a8");
 		*kind = dflt;
 		return 0;
 	case EVTOCD_F_TPID_8100:
 		*kind = KIND_C;
 		return 0;
 	case EVTOCD_F_TPID_INPUT:
-		*kind = tpid_kind(input_tpid);
-		return *kind ? 0 : "the input TPID is not 0x8100 or 0x88a8";
+		*kind = tpid_kind_s(input_tpid, stag8100);
+		return *kind ? 0 : tpid_unknown(input_tpid, stag8100,
+						"the input TPID is not 0x8100 or 0x88a8");
 	case EVTOCD_F_TPID_INPUT_DEI_0:
 	case EVTOCD_F_TPID_INPUT_DEI_1:
 		return "a filter on the DEI bit";
@@ -383,13 +401,21 @@ static const struct evtag *copy_src(const struct evtag *tags, int n, int inner)
 	return inner ? &tags[1] : &tags[0];
 }
 
+const char evtocd_three_tags[] = "a rule that leaves three tags on the frame";
+
 const char *evtocd_plan(const struct evtocd_entry *e, uint16_t input_tpid,
 			uint16_t output_tpid, struct evtocd_plan *p)
+{
+	return evtocd_plan_stag(e, input_tpid, output_tpid, 0, p);
+}
+
+const char *evtocd_plan_stag(const struct evtocd_entry *e, uint16_t input_tpid,
+			     uint16_t output_tpid, int stag8100, struct evtocd_plan *p)
 {
 	struct evtag in[2], res[2];
 	struct evadd add[2];
 	struct evtocd_action a;
-	uint8_t in_dflt = tpid_kind(input_tpid);
+	uint8_t in_dflt = tpid_kind_s(input_tpid, stag8100);
 	int n, nadd, nres = 0;
 	const char *why;
 	struct evtocd_plane *pl[2];
@@ -418,9 +444,13 @@ const char *evtocd_plan(const struct evtocd_entry *e, uint16_t input_tpid,
 		n = 2;
 		if ((why = filter_tag(e->f_out_pri, e->f_out_vid, &in[0])) ||
 		    (why = filter_tag(e->f_in_pri, e->f_in_vid, &in[1])) ||
-		    (why = filter_kind(e->f_out_tpid, input_tpid, in_dflt, &in[0].kind)) ||
-		    (why = filter_kind(e->f_in_tpid, input_tpid, KIND_C, &in[1].kind)))
+		    (why = filter_kind(e->f_out_tpid, input_tpid, in_dflt, stag8100, &in[0].kind)) ||
+		    (why = filter_kind(e->f_in_tpid, input_tpid, KIND_C, stag8100, &in[1].kind)))
 			return why;
+		/* Two 0x8100 tags: with the S-VLAN TPID at 0x8100 the outer one
+		 * is the S-tag. */
+		if (stag8100 && in[0].kind == KIND_C && in[1].kind == KIND_C)
+			in[0].kind = KIND_S;
 		if (in[0].kind != KIND_S || in[1].kind != KIND_C)
 			return "a double-tag rule on two tags of one kind";
 		if ((in[0].vid >= 0 || in[0].pri >= 0) && (in[1].vid >= 0 || in[1].pri >= 0))
@@ -428,7 +458,7 @@ const char *evtocd_plan(const struct evtocd_entry *e, uint16_t input_tpid,
 	} else if (e->f_in_pri != EVTOCD_F_PRI_IGNORE_OTHER) {
 		n = 1;
 		if ((why = filter_tag(e->f_in_pri, e->f_in_vid, &in[0])) ||
-		    (why = filter_kind(e->f_in_tpid, input_tpid, in_dflt, &in[0].kind)))
+		    (why = filter_kind(e->f_in_tpid, input_tpid, in_dflt, stag8100, &in[0].kind)))
 			return why;
 	} else {
 		n = 0;
@@ -478,7 +508,9 @@ const char *evtocd_plan(const struct evtocd_entry *e, uint16_t input_tpid,
 
 			if (!s)
 				return "an added TPID copied from a tag the frame has not got";
-			tpid = s->kind == KIND_S ? EVTOCD_TPID_S : EVTOCD_TPID_C;
+			/* With the S-VLAN TPID at 0x8100 the S-tag is a 0x8100
+			 * tag too. */
+			tpid = s->kind == KIND_S && !stag8100 ? EVTOCD_TPID_S : EVTOCD_TPID_C;
 			break;
 		}
 		case EVTOCD_T_TPID_8100:
@@ -492,9 +524,10 @@ const char *evtocd_plan(const struct evtocd_entry *e, uint16_t input_tpid,
 		default:
 			return "an added tag with the DEI bit set";
 		}
-		add[j].kind = tpid_kind(tpid);
+		add[j].kind = tpid_kind_s(tpid, stag8100);
 		if (!add[j].kind)
-			return "an added tag whose TPID is not 0x8100 or 0x88a8";
+			return tpid_unknown(tpid, stag8100,
+					    "an added tag whose TPID is not 0x8100 or 0x88a8");
 
 		switch (t->vid_src) {
 		case EVTOCD_VID_ASSIGN:
@@ -547,8 +580,25 @@ const char *evtocd_plan(const struct evtocd_entry *e, uint16_t input_tpid,
 		res[nres++].kind = add[j].kind;
 	for (int i = e->remove_tags; i < n; i++) {
 		if (nres >= 2)
-			return "a rule that leaves three tags on the frame";
+			return evtocd_three_tags;
 		res[nres++] = in[i];
+	}
+	/* With the S-VLAN TPID at 0x8100 every tag here is a 0x8100 one (a
+	 * 0x88a8 tag was refused above), and which is the S-tag is a matter of
+	 * place. The PON port is an S-VLAN uplink: there, with the TPID at
+	 * 0x8100, downstream frames with one 0x8100 tag were discarded at
+	 * ingress on a line whose rules took them as C-tagged (docs/SWITCH.md,
+	 * "S-VLAN TPID 0x8100"), and the outermost 0x8100 tag is taken to be
+	 * read as the S-tag. So an added tag that ends up outermost is pushed
+	 * as the S-tag, in front of the router C-tag or alone on an untagged
+	 * frame, and its way back is an S-tag rule. A frame that leaves with
+	 * only a tag of its own (passed, or the inner one of two) would come
+	 * back to a C-tag rule, the case that was discarded: refused. */
+	if (stag8100 && nres) {
+		if (nadd && res[0].kind == KIND_C)
+			res[0].kind = add[0].kind = KIND_S;
+		else if (nres == 1 && res[0].kind == KIND_C)
+			return "a rule that leaves the frame one 0x8100 tag of its own, which with the S-VLAN TPID at 0x8100 is dropped on the way back";
 	}
 	if (nres == 2 && !(res[0].kind == KIND_S && res[1].kind == KIND_C))
 		return "a rule that leaves two tags of one kind, or a C-tag outside an S-tag";
@@ -635,7 +685,7 @@ const char *evtocd_drop(const struct evtocd_entry *e, uint16_t input_tpid,
 		return "a discard of untagged frames, which the ACL cannot tell from VID 0";
 	t.kind = 0;
 	if ((why = filter_tag(e->f_in_pri, e->f_in_vid, &t)) ||
-	    (why = filter_kind(e->f_in_tpid, input_tpid, tpid_kind(input_tpid), &t.kind)))
+	    (why = filter_kind(e->f_in_tpid, input_tpid, tpid_kind(input_tpid), 0, &t.kind)))
 		return why;
 	if (t.kind != KIND_C)
 		return "a discard of S-tagged frames";
