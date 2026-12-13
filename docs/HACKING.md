@@ -280,10 +280,11 @@ anything in `vmlinux`, and checks that the `CRUMBS_CORE=1` patches in
 `kernel/618/debug/` still apply (applied, not compiled). The job summary has the sizes, the spare bytes, the
 build time and the warnings. Nothing it builds is booted: a kernel change
 still needs a stick. A pull request `dependency-bump.yml` opens does not
-start it (a pull request created with `GITHUB_TOKEN` triggers no workflow),
-so when the kernel pin or the toolchain image pin moved, that job starts it
-on the bump branch itself (`gh workflow run kernel.yml`, which the same
-token may do). `make image-all`
+start it, nor `ci.yml` (a pull request created with `GITHUB_TOKEN` triggers no
+workflow), so that job starts `ci.yml` on the bump branch itself, and
+`kernel.yml` too when the kernel pin or the toolchain image pin moved
+(`gh workflow run`, which the same token may do: a `workflow_dispatch` is an
+exception to that rule). `make image-all`
 from a clean checkout measured about five and a half minutes on a hosted
 runner (2026-11-15), the kernel being a part of that.
 

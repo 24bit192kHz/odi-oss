@@ -55,6 +55,8 @@ trap 'rm -rf "$T"' EXIT
 pass=0 fail=0
 ok() { echo "ok    $1"; pass=$((pass + 1)); }
 no() { echo "FAIL  $1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/        /'; fail=$((fail + 1)); }
+# sedi EXPR FILE: sed -i without -i, which BSD and GNU sed spell differently.
+sedi() { sed "$1" "$2" > "$2.new" && mv "$2.new" "$2"; }
 t() { if [[ $3 =~ $2 ]]; then ok "$1"; else no "$1" "wanted /$2/, got: $3"; fi; }
 n() { if [[ $3 =~ $2 ]]; then no "$1" "did not want /$2/, got: $3"; else ok "$1"; fi; }
 # same NAME FILE: the write log is exactly FILE.
@@ -768,19 +770,19 @@ LOCK_S=1 KEEP_TICKS=2 sh "$S" keep > /dev/null 2>&1
 t "keeper, lock busy: nothing written, no event" "^serdes_back $" "$(st event) $(cat "$T/sdsset")"
 rm -rf "$LOCKDIR"
 # Not phase steady (a trial runs): hands off.
-sed -i 's/^phase=.*/phase=trial/' "$STATE"
+sedi 's/^phase=.*/phase=trial/' "$STATE"
 KEEP_TICKS=3 sh "$S" keep > /dev/null 2>&1
 t "keeper, a trial running: nothing written" "^$" "$(cat "$T/sdsset")"
-sed -i 's/^phase=.*/phase=steady/' "$STATE"
+sedi 's/^phase=.*/phase=steady/' "$STATE"
 # A fiber1g trial applied (phase trial, running fiber1g): hands off, and
 # still there for the revert to 2500basex. Not in phase steady, the running
 # mode is not looked at.
-sed -i 's/^phase=.*/phase=trial/; s/^running=.*/running=fiber1g/' "$STATE"
+sedi 's/^phase=.*/phase=trial/; s/^running=.*/running=fiber1g/' "$STATE"
 up=$(cut -d. -f1 "$T/uptime")
 KEEP_TICKS=3 sh "$S" keep > /dev/null 2>&1
 t "keeper, a fiber1g trial applied: nothing written, all its ticks run" "^$((up + 15)) $" \
 	"$(cut -d. -f1 "$T/uptime") $(cat "$T/sdsset")"
-sed -i 's/^phase=.*/phase=steady/; s/^running=.*/running=2500basex/' "$STATE"
+sedi 's/^phase=.*/phase=steady/; s/^running=.*/running=2500basex/' "$STATE"
 # iohook_at N CMD: CMD runs before the Nth command from now that goes
 # through the timeout stub (a register read or write, here).
 iohook_at() {
@@ -800,7 +802,7 @@ echo none > "$T/model"
 cat > "$T/bit17" <<EOF
 #!/bin/sh
 r=\$(sed -n 's/^0x214=//p' "$T/regs")
-sed -i "s/^0x214=.*/0x214=\$(printf '0x%x' \$(( r | 0x20000 )))/" "$T/regs"
+sed "s/^0x214=.*/0x214=\$(printf '0x%x' \$(( r | 0x20000 )))/" "$T/regs" > "$T/regs.new" && mv "$T/regs.new" "$T/regs"
 EOF
 chmod +x "$T/bit17"
 iohook_at 7 "$T/bit17"
@@ -810,7 +812,7 @@ t "keeper, one read back in sync: no serdes_back, still lost" "^serdes_lost 1$" 
 	"$(st event) $(grep -c 'event=serdes' "$T/kmsg")"
 [ "$(grep -c 'set 0x214 0x2[46]201f' "$T/sdsset")" -ge 2 ] && ok "  ... and re-latched again" ||
 	no "  ... and re-latched again" "$(cat "$T/sdsset")"
-sed -i 's/^event=.*/event=serdes_back/' "$STATE"
+sedi 's/^event=.*/event=serdes_back/' "$STATE"
 # Clear twice, then in sync by the re-latch's own read under the lock (the
 # host came back between the keeper's reads and the lock): nothing written.
 : > "$T/sdsset"
@@ -831,23 +833,23 @@ KEEP_TICKS=1 sh "$S" keep > /dev/null 2>&1
 rm -f "$T/iohook" "$T/iohook.run"
 t "keeper, a try between its load and its lock: nothing written, no serdes_lost" "^trial_started trial $" \
 	"$(st event) $(st phase) $(cat "$T/sdsset")$(grep serdes_lost "$T/kmsg")"
-sed -i 's/^phase=.*/phase=steady/; s/^event=.*/event=serdes_back/; s/^trial_[a-z]*=.*//' "$STATE"
+sedi 's/^phase=.*/phase=steady/; s/^event=.*/event=serdes_back/; s/^trial_[a-z]*=.*//' "$STATE"
 # Fiber 1G running (a boot watch fallback): ends at once, no switch back.
-sed -i 's/^running=.*/running=fiber1g/' "$STATE"
+sedi 's/^running=.*/running=fiber1g/' "$STATE"
 up=$(cut -d. -f1 "$T/uptime")
 KEEP_TICKS=5 sh "$S" keep > /dev/null 2>&1
 t "keeper, Fiber 1G running: ends after one tick, nothing written" "^$((up + 5)) $" \
 	"$(cut -d. -f1 "$T/uptime") $(cat "$T/sdsset")"
-sed -i 's/^running=.*/running=2500basex/' "$STATE"
+sedi 's/^running=.*/running=2500basex/' "$STATE"
 # The key no longer 2500basex (a confirmed fiber1g trial): ends at once.
 setkey ""
-sed -i 's/^setting=.*/setting=fiber1g/' "$STATE"
+sedi 's/^setting=.*/setting=fiber1g/' "$STATE"
 KEEP_TICKS=5 sh "$S" keep > /dev/null 2>&1
 t "keeper, HOST_SERDES no longer 2500basex: nothing written" "^$" "$(cat "$T/sdsset")"
 [ ! -f "$KEEP_PID" ] && ok "  ... and its pid file gone" || no "  ... and its pid file gone"
 # One keeper at a time.
 setkey 2500basex
-sed -i 's/^setting=.*/setting=2500basex/' "$STATE"
+sedi 's/^setting=.*/setting=2500basex/' "$STATE"
 echo $$ > "$KEEP_PID"
 out=$(KEEP_TICKS=3 sh "$S" keep 2>&1)
 t "keeper: a second one leaves at once" "already" "$out"

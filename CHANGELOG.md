@@ -5,6 +5,34 @@ listed here.
 
 ## Unreleased
 
+- Tests: host_serdes_test no longer uses a bare `sed -i`, which BSD sed (macOS)
+  reads as a backup suffix, so `make test-host` fails on a Mac; it uses a
+  `sedi` helper as identity_test does. `make lint` now refuses a bare
+  `sed -i` (any `-i` with no suffix glued to it: `-i EXPR`, `-i -e`, `-i -E`,
+  `-ri`) in `test/*.sh` and `tools/`.
+
+- Docs: KERNEL.md names the writer of each replay table: the `rcS` step loop
+  and `rcS.pon` for the sdkinit verbs on `/proc/odi_init`, and `omci_start()`
+  in `rcs-lib.sh` (a `switch_init` write to `/proc/odi_omci`) for modload.
+
+- CI: the weekly dependency-bump job now starts `ci.yml` on its bump branch
+  (a `workflow_dispatch`, which the workflow token may send), as it already did
+  for `kernel.yml`. The pull request it opens gets no `pull_request` run,
+  because a pull request created with `GITHUB_TOKEN` triggers no workflow, so
+  it had only the checks the bump job itself ran. No secret is added. The
+  dispatch also starts the jobs `ci.yml` gates on a tag or a dispatch (`full`,
+  `reproducible`), so a bump pull request costs that build time. Not
+  exercised yet: the next scheduled run, or a manual run of the workflow,
+  shows it.
+
+- Tests: apply_test.sh `respawn_run` no longer takes an optional action
+  argument that no caller passes, which shellcheck 0.10.0 reported as SC2120
+  (the 0.11.0 CI version did not).
+
+- Tests: tz_test skips the open-failure case when it runs as root, as dns_test
+  does: root opens a file in a read-only directory, so the case measured
+  nothing (the suite had failed that case on the root-run build host).
+
 - Docs: QUALIFICATION.md gives the version of the RTL9302C switch report on
   pull request #556 (v1.20.0) and what its diagnostics bundle shows: the lane
   in sync at 11 s of uptime in `2500basex`, 1 s after the boot watch started,

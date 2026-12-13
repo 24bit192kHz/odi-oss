@@ -378,9 +378,12 @@ built by `image/build.sh` from their text under `tools/regtrace/tables/`
 (`replayblob.py build`), and are loaded with
 `request_firmware()` when a trigger needs one, then released: nothing
 stays resident, which gave back about 484 KB of RAM and 8.5 KB of uImage.
-Every trigger comes after the root filesystem is mounted: the sdkinit and
-modload replays run from rcS writes to `/proc/odi_init` and
-`/proc/odi_omci`, and the GPON init runs once, at the first activation of
+Every trigger comes after the root filesystem is mounted: the sdkinit
+replays run from the `odi_init` step loop of `rcS` (one verb written to
+`/proc/odi_init` per step) and the PON steps of `rcS.pon`, the modload
+replay runs from `omci_start()` in `rcs-lib.sh`, which writes `switch_init`
+to `/proc/odi_omci` (`odi_switch_boot_init()` in `odi_switch.c` loads the
+file), and the GPON init runs once, at the first activation of
 a boot (it is loaded in process context before the GPON lock is taken).
 Later re-activations take their own path and do not reload it.
 `modload.bin` holds exactly what a boot replays: the selection that used
