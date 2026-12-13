@@ -419,8 +419,12 @@ Transparent is the stock firmware's own meaning of mode 0 ("no manual
 tag"), so both slots of a stick agree on it and no odi-only key is needed:
 a second key would only raise the question of which of two wins. The VID
 stays in `VLAN_MANU_TAG_VID`, so switching back is one value. `omcli vlan`
-prints the mode in force on its `handling` line, and omcid's start-up line
-says `manual vlan off (transparent)`.
+prints the mode in force on its `handling` line: `stick tags` (type 1, mode 1,
+a VID and a priority), `OLT rules` (any type but 1; the mode and the VID are
+not used, and the `vlan mode` line says so) or `transparent` (type 1 with mode
+0, or mode 1 without a VID or a priority). It shows the configured mode: the
+rules built from what the OLT sent are in `omcli services`. omcid's start-up line
+says `manual vlan off (OLT rules)` or `manual vlan off (transparent)` the same way.
 
 What passes in transparent mode is still what the OLT provisioned. On a line
 whose OLT sends class 84 VLAN filters, their forward operation (FwdOp, G.988

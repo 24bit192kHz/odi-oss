@@ -311,7 +311,8 @@ int main(int argc, char **argv)
 	cfg_load_report();
 	out_fmt("store: loid %s, manual vlan %s, identity report %s\n",
 		ident.loid[0] ? "set" : "none",
-		vlanCfg.manual ? "on" : "off (transparent)",
+		vlanCfg.manual ? "on" :
+		cfg_olt_tagging() ? "off (OLT rules)" : "off (transparent)",
 		report.on ? "on" : "off");
 	cfg_load_unknown_me();
 	out_fmt("unknown entities: %s\n", unknown_me_ok

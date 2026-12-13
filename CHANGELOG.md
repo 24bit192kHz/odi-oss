@@ -5,6 +5,17 @@ listed here.
 
 ## Unreleased
 
+- `omcli vlan` and the omcid start-up line say which VLAN handling is in
+  force. With `VLAN_CFG_TYPE` other than 1 the OLT's rules are in charge, but
+  the `handling` line said `transparent` and the `vlan mode` line said
+  `manual tagging on` for a stored `VLAN_MANU_MODE` of 1, which that type
+  ignores. Now `handling` is `stick tags`, `OLT rules` or `transparent` by the
+  same gates the bridge builder uses, and `vlan mode` says `not used` when the
+  type is not 1; a stored mode other than 0 and 1 reads `manual tagging off`,
+  as the builder treats it. The line points to `omcli services` for the rules
+  the OLT provisioned. `src/omci/vlan-test.sh` covers type 0, 1 and 2 with
+  mode 0 and 1, type 1 with mode 2, and type 1 mode 1 without a priority. Refs #526.
+
 - Releases: confd v1.22.0. The web UI gains the time zone setting
   (`POSIX_TZ_STRING`, Config > Services) beside the NTP server, applied at once
   through `apply.sh tz`. The asset hashes in src/release-sha256.txt are the

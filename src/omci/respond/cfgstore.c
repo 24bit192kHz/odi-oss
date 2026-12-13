@@ -712,8 +712,14 @@ void cfg_show_vlan(void)
 {
 	if (!vlanCfg.loaded)
 		cfg_load_vlan();
-	out_fmt("vlan mode   %d (manual tagging %s)\n", (long)vlanCfg.mode,
-		vlanCfg.mode ? "on" : "off");
+	/* The mode only means something with type 1: with any other type the
+	 * stock firmware reads the OLT, and a stored mode 1 does nothing. */
+	if (vlanCfg.type == VLAN_CFG_TYPE_MANUAL)
+		out_fmt("vlan mode   %d (manual tagging %s)\n", (long)vlanCfg.mode,
+			vlanCfg.mode == VLAN_MANU_MODE_TAG ? "on" : "off");
+	else
+		out_fmt("vlan mode   %d (not used: VLAN_CFG_TYPE is not 1)\n",
+			(long)vlanCfg.mode);
 	out_fmt("vlan type   %d\n", (long)vlanCfg.type);
 	if (vlanCfg.vid < 0)
 		out("vlan vid    (not in the store)\n");
@@ -725,13 +731,22 @@ void cfg_show_vlan(void)
 			(long)vlanCfg.vid, (long)vlanCfg.pri);
 	else
 		out("manual tag  not applied (needs type 1, mode 1, a vid and a pri)\n");
-	/* The two ways a service can carry its VLAN (docs/SETTINGS.md,
-	 * "VLAN handling"): the stick adds the manual tag to untagged frames,
-	 * or it adds none and the router tags, every tag passing through as
-	 * the OLT provisioned it (FwdOp of class 84 still applies). */
+	/* Where a service gets its VLAN (docs/SETTINGS.md, "VLAN handling"), by
+	 * the same gates the builder uses: the manual tag (type 1, mode 1, a
+	 * vid and a pri), else the OLT rules (any type but 1: class 171, or
+	 * class 78 when there is none), else transparent (type 1 without a
+	 * manual tag: the OLT is not read, the router tags, FwdOp of class 84
+	 * still applies). This is the configured mode: whether the OLT has sent
+	 * a rule that can be applied is in omcli services and the omcid log. */
 	if (vlanCfg.manual)
 		out_fmt("handling    stick tags: vid %d added to untagged frames\n",
 			(long)vlanCfg.vid);
+	else if (cfg_olt_tagging())
+		out("handling    OLT rules: the tagging the OLT provisions (class 171, "
+		    "or class 78) applies; none provisioned is transparent (omcli services)\n");
+	else if (vlanCfg.mode == VLAN_MANU_MODE_TAG)
+		out("handling    transparent: mode 1 needs a vid and a pri to tag; "
+		    "no tag added or removed, the OLT rules are not read with type 1\n");
 	else
 		out("handling    transparent: no tag added or removed, the router tags\n");
 	if (vlanCfg.nfwdop < 0)
