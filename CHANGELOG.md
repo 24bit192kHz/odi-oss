@@ -5,6 +5,15 @@ listed here.
 
 ## Unreleased
 
+- Releases: confd v1.23.0 and metricsd v1.13.0. The web UI shows the device
+  name on the sign-in page too (`docs/SETTINGS.md`, `ODI_DEVICE_NAME`, said it
+  keeps the fixed text there) and no longer flashes the default name first,
+  refuses a management VLAN the OLT uses for a service (except the one the
+  stick keeps suspended) and shows when it is suspended. metricsd bounds
+  every child it runs for its whole life (a child that closed its output and
+  hung held a scrape forever) and reaps one that outlived its kill. The asset
+  hashes in src/release-sha256.txt are the release SHA256SUMS, checked by
+  `make releases`; source.tar.gz is the GitHub tag archive.
 - Docs: `docs/SETTINGS.md` (MIB reset) and `docs/KERNEL.md` (driver table)
   still said rcS writes the PON verbs (`gponsn`, `gponpw`, `gponact`); the
   `once` entry `rcS.pon` writes them since the PON steps left rcS.
@@ -18,7 +27,7 @@ listed here.
   exist, called `VLAN_MANU_MODE` 0 transparent whatever `VLAN_CFG_TYPE`
   says (with a type other than 1 the OLT's class 171 rule applies; so in
   `docs/COMPARISON.md`), and said metricsd bounds every child's whole run,
-  which the pinned v1.12.0 does for one of them only. `docs/TOOLS.md` gave
+  which metricsd v1.12.0 (the pin until this release) does for one of them only. `docs/TOOLS.md` gave
   a short list of what a metricsd scrape reads and runs.
 - Docs: `src/diag/README.md` listed nine of the eleven commands the exporter
   sends (`pon get transceiver limits` and `monitoring-type` too; they are
@@ -126,7 +135,7 @@ listed here.
 - Docs: `docs/SETTINGS.md`, `docs/COMPARISON.md` and `docs/QUALIFICATION.md`
   said the pinned confd (named as v1.19.0) does not read `login=` or
   `exit_at=`, so the web UI opened `admin` / `admin` on every safe-mode boot
-  and showed no countdown. The image pins confd v1.22.0, and confd reads both
+  and showed no countdown. The image pins confd v1.23.0 (v1.22.0 until this release), and confd reads both
   since v1.20.0: the saved login holds on a safe mode the stick entered by
   itself, and the banner says when the boot reboots and offers Acknowledge
   with no record too. What an older confd does is still said.
