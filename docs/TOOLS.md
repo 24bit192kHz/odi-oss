@@ -149,8 +149,8 @@ their VLAN rules, over the odi_omci netlink command path into the
 daemon that decides whether the OLT sees a working ONU.
 
     omcid [-a] [-r] [-d] [-f] [-w units] [-c caps-hex] [-s state] [-g file]
-          [-l file] [-m file] [-n file] [-p file] [-t file] [-u file]
-          [-i file] [-j seconds] [-k pid]
+          [-o file] [-l file] [-m file] [-n file] [-p file] [-t file]
+          [-u file] [-i file] [-j seconds] [-k pid]
 
     -a          program the switch (apply mode); without it, dry run
     -r          restart: first remove every bridge connection a previous
@@ -165,6 +165,8 @@ daemon that decides whether the OLT sees a working ONU.
                 without re-registration")
     -g file     read the Alloc-IDs and the serial from this file instead
                 of /proc/odi_gpon/status (test only)
+    -o file     read the S-VLAN TPID line (`stag8100`) from this file
+                instead of /proc/odi_omci (test only)
     -l file     read the UNI link bit (0 or 1) from this file instead of
                 the odi_switch host_link parameter (test only)
     -m file     read the bridge MAC address of class 46 from this file
@@ -2234,6 +2236,7 @@ that `--full` keeps the identifiers but still no secret; and that the
 | `/etc/scripts/host-serdes.sh status` | the host SerDes mode state (above) | yes: read-only |
 | `/etc/scripts/host-autoneg.sh status` | the host-port auto-negotiation state (above) | yes: read-only |
 | `/etc/scripts/host-pause.sh boot\|apply\|status` | PAUSE toward the host (`HOST_PAUSE`, `docs/SETTINGS.md`): `apply` is `apply.sh pause` (writes `odi_switch.host_pause` `Y` for 1, `N` otherwise); `boot` is run by `network.sh` after the host SerDes mode and writes only for 1; `status` is the key and the parameter | `status` yes: read-only; `apply` yes |
+| `/etc/scripts/svlan-tpid.sh boot\|status` | the S-VLAN TPID 0x8100 setting (`SVLAN_TPID_8100`, `docs/SETTINGS.md`): `boot` is run by `network.sh` and writes `odi_switch.stag8100` `Y` only for 1; `status` is the key, the parameter and the driver readback (`stag8100` in `/proc/odi_omci`) | `status` yes: read-only |
 | `/etc/scripts/mcast-drop.sh status\|apply` | the GPON multicast filter bit (`GPON_MCAST_DROP`, `docs/SETTINGS.md`): `status` is the key and bit 0 of `0x704080` as the chip holds it; `apply` is `apply.sh mcast` (read-modify-write, read back; exit 1 when it could not be confirmed) | `status` yes; `apply` writes the word |
 | `/etc/scripts/sfp-host-ddm.sh status\|apply` | the host-side SFP EEPROM (`SFP_HOST_DDM`, `docs/SETTINGS.md`): `status` is the key, the kernel request and its state; `apply` is `apply.sh sfp` (on or off from the key, waits up to 10 s for the kernel). The boot runs `sfp-host-ddm.sh boot` as a PON step | `status` yes: read-only; `apply` yes |
 | `/etc/scripts/safe-mode.sh status` | the safe mode: this boot, the record, the boot count | yes: read-only |

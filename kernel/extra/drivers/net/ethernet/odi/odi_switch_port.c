@@ -325,6 +325,84 @@ void odi_sw_sa_moved_apply(void)
 		   (unsigned int)odi_reg_read(ODI_SW_SA_MOVED_OFF));
 }
 
+/* A line whose S-tag and C-tag both carry TPID 0x8100 (odi-oss #586). The
+ * switch recognises an S-tag by the primary S-VLAN TPID, and only on a port
+ * in S-VLAN uplink mode. With the primary TPID at 0x8100 and the UNI out
+ * of uplink mode, the UNI sees the host tag as a C-tag and the classifier
+ * can put an S-tag in front of it (and take it off downstream) with the
+ * TPID the OLT uses. The PON port stays an uplink. Opt-in: on a line with
+ * one 0x8100 tag, every downstream frame was dropped at the PON port with
+ * the TPID at 0x8100, whatever the uplink bit.
+ *
+ * Not touched when off, except to put back what a previous setting or an
+ * earlier run left: a register that already holds the default is not
+ * written. The UNI is switch port 0 (ODI_SW_HOST_PORT).
+ */
+/* SVLAN_TPID_CFG (0x0230cc, not a named register in regnames.txt). The low half is the primary S-VLAN TPID (0x88a8
+ * on a stick that has not been touched), the high half the second TPID
+ * (reads 0x8100, disabled: 0x0230c8 reads 0). Only the primary is written.
+ */
+#define ODI_SW_SVLAN_TPID_CFG_OFF	0x230ccU
+#define ODI_SW_SVLAN_TPID_PRIMARY_MASK	0xffffU
+#define ODI_SW_STAG_TPID_DEFAULT	0x88a8U
+#define ODI_SW_STAG_TPID_8100		0x8100U
+/* The PON port, switch port 2: it must stay an S-VLAN uplink. */
+#define ODI_SW_STAG_PON_PORT		2U
+
+bool odi_sw_stag8100;
+bool odi_sw_stag8100_active;
+
+void odi_sw_stag8100_apply(void)
+{
+	uint32_t tpid0 = odi_reg_read(ODI_SW_SVLAN_TPID_CFG_OFF);
+	uint32_t up0 = odi_reg_read(ODI_SW_SVLAN_UPLINK_PORTS_BASE);
+	uint32_t want_tpid = (tpid0 & ~ODI_SW_SVLAN_TPID_PRIMARY_MASK) |
+			     (odi_sw_stag8100 ? ODI_SW_STAG_TPID_8100 : ODI_SW_STAG_TPID_DEFAULT);
+	uint32_t want_up = ODI_SW_SVLAN_UPLINK_PORTS_UPLINK_SET(up0, ODI_SW_HOST_PORT,
+								odi_sw_stag8100 ? 0U : 1U);
+	uint32_t tpid, up;
+
+	/* The PON port has to be an uplink for this setting to mean anything.
+	 * After the svlan verb of /proc/odi_init, SVLAN_UPLINK_PORTS is 0 and
+	 * the UNI bit would already read as wanted, so the readback below would
+	 * pass with the PON port not an uplink. Only a switch_init replay sets
+	 * the uplink bits again; until then nothing is written. */
+	if (odi_sw_stag8100 && !(up0 & (1U << ODI_SW_STAG_PON_PORT))) {
+		odi_sw_stag8100_active = false;
+		ODI_SW_WARN("S-VLAN TPID 0x8100 not applied: SVLAN_UPLINK_PORTS 0x%x has the PON port out of uplink mode (run switch_init); registers untouched\n",
+			    (unsigned int)up0);
+		return;
+	}
+
+	if (odi_sw_stag8100) {
+		if (tpid0 != want_tpid)
+			odi_reg_write(ODI_SW_SVLAN_TPID_CFG_OFF, want_tpid);
+		if (up0 != want_up)
+			odi_reg_write(ODI_SW_SVLAN_UPLINK_PORTS_BASE, want_up);
+	} else {
+		if (up0 != want_up)
+			odi_reg_write(ODI_SW_SVLAN_UPLINK_PORTS_BASE, want_up);
+		if (tpid0 != want_tpid)
+			odi_reg_write(ODI_SW_SVLAN_TPID_CFG_OFF, want_tpid);
+	}
+	tpid = odi_reg_read(ODI_SW_SVLAN_TPID_CFG_OFF);
+	up = odi_reg_read(ODI_SW_SVLAN_UPLINK_PORTS_BASE);
+	if (tpid == want_tpid && up == want_up) {
+		odi_sw_stag8100_active = odi_sw_stag8100;
+		if (tpid0 != want_tpid || up0 != want_up)
+			ODI_SW_LOG("S-VLAN TPID 0x8100 %s: SVLAN_TPID_CFG 0x%08x -> 0x%08x, SVLAN_UPLINK_PORTS 0x%x -> 0x%x\n",
+				   odi_sw_stag8100 ? "on" : "off (defaults put back)", (unsigned int)tpid0,
+				   (unsigned int)tpid, (unsigned int)up0, (unsigned int)up);
+		return;
+	}
+	/* The readback differs: undo, and say the setting did not take. */
+	odi_sw_stag8100_active = false;
+	odi_reg_write(ODI_SW_SVLAN_UPLINK_PORTS_BASE, up0);
+	odi_reg_write(ODI_SW_SVLAN_TPID_CFG_OFF, tpid0);
+	ODI_SW_WARN("S-VLAN TPID 0x8100 not applied: SVLAN_TPID_CFG read 0x%08x (wanted 0x%08x), SVLAN_UPLINK_PORTS 0x%x (wanted 0x%x); both put back\n",
+		    (unsigned int)tpid, (unsigned int)want_tpid, (unsigned int)up, (unsigned int)want_up);
+}
+
 bool odi_sw_host_autoneg = true;
 
 /* Only the AUTONEG bit of the PCS control word moves; speed (1000) and

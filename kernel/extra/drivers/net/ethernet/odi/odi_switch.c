@@ -208,6 +208,10 @@ int odi_switch_boot_init(void)
 	odi_replay_fw_release(&fw);
 	/* After the replay, which writes SA_MOVED back to 0 (move). */
 	odi_sw_sa_moved_apply();
+	/* The replay sets every port an S-VLAN uplink again, so the S-VLAN
+	 * TPID setting goes after it (odi_switch.stag8100).
+	 */
+	odi_sw_stag8100_apply();
 	/* The management VLAN (odi_switch.mgmt_vlan, as network.sh set it
 	 * before this): after the ACL clean of the platform step and the
 	 * replay, before omcid starts. A failure is logged and leaves the
@@ -250,6 +254,38 @@ static const struct kernel_param_ops odi_switch_host_pause_param_ops = {
 };
 module_param_cb(host_pause, &odi_switch_host_pause_param_ops, &odi_sw_host_pause, 0644);
 MODULE_PARM_DESC(host_pause, "send PAUSE frames to the host when the switch is congested (default: no, the switch drops)");
+
+/* odi_switch.stag8100: the S-VLAN TPID 0x8100 and the UNI out of S-VLAN
+ * uplink mode, for a line whose two tags both use TPID 0x8100
+ * (odi_sw_stag8100_apply()). Off by default, and then nothing is written.
+ * On the command line, or written before the switch_init write of
+ * /proc/odi_omci, it is stored and applied at the end of that init, after
+ * the module-load replay; written to
+ * /sys/module/odi_switch/parameters/stag8100 after it, it is applied at
+ * once. Either way /proc/odi_omci "stag8100" says whether it took.
+ */
+static int odi_switch_stag8100_param_set(const char *val, const struct kernel_param *kp)
+{
+	bool on;
+	int rc;
+
+	rc = kstrtobool(val, &on);
+	if (rc)
+		return rc;
+	mutex_lock(&odi_switch_lock);
+	odi_sw_stag8100 = on;
+	if (odi_switch_platform_done)
+		odi_sw_stag8100_apply();
+	mutex_unlock(&odi_switch_lock);
+	return 0;
+}
+
+static const struct kernel_param_ops odi_switch_stag8100_param_ops = {
+	.set = odi_switch_stag8100_param_set,
+	.get = param_get_bool,
+};
+module_param_cb(stag8100, &odi_switch_stag8100_param_ops, &odi_sw_stag8100, 0644);
+MODULE_PARM_DESC(stag8100, "S-VLAN TPID 0x8100 and the UNI not an S-VLAN uplink, for a line whose S-tag and C-tag both use TPID 0x8100 (default: no; untouched)");
 
 /* odi_switch.pon_isolate: the PON port isolated from the CPU side, both
  * ways (the default), or left open as the reset value and the stock image
