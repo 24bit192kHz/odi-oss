@@ -5,6 +5,12 @@ listed here.
 
 ## Unreleased
 
+- Docs: QUALIFICATION.md gives the version of the RTL9302C switch report on
+  pull request #556 (v1.20.0) and what its diagnostics bundle shows: the lane
+  in sync at 11 s of uptime in `2500basex`, 1 s after the boot watch started,
+  and four drops in the boot before, two in each mode, each back after about
+  48 s with the stick up.
+
 - Docs: QUALIFICATION.md adds #554, an HSGQ v08 in a MikroTik RB5009 on
   OpenWrt at 2.5G on v1.19.0: the board, the host, `2500basex`, the
   host-side diagnostics and the reporter's line.
