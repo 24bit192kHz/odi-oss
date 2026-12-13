@@ -2045,6 +2045,12 @@ static uint8_t uc_vids[MCV_VIDMAP_BYTES];
  * svc_vids_publish() also counts as VLANs of the OLT. */
 static uint16_t mc_ani[32];
 static int mc_nani;
+/* The rule mcast_vid_install() applied in this rebuild (OMCI_MCAST_VID), for
+ * svc_vids_publish(); mcast_vid_on is 0 when none was. It is not in uc_vids:
+ * mcast_vid_install() reads uc_vids to see whether a unicast rule owns the
+ * VID. */
+static struct mcv_rule mcast_vid_rule;
+static int mcast_vid_on;
 static struct mcv_out mcv, mcv_said;
 static int mcv_said_valid;
 
@@ -2341,6 +2347,13 @@ static void svc_vids_publish(void)
 			svc[mcv.rule[k].vid >> 3] |= (uint8_t)(1u << (mcv.rule[k].vid & 7));
 		mcv_mark(svc, &mcv.rule[k].vr);
 	}
+	/* The OMCI_MCAST_VID rule, when it was applied: its VID is the one the
+	 * stream reaches the host port on. */
+	if (mcast_vid_on) {
+		if (mcast_vid_rule.vid >= 1 && mcast_vid_rule.vid <= 4094)
+			svc[mcast_vid_rule.vid >> 3] |= (uint8_t)(1u << (mcast_vid_rule.vid & 7));
+		mcv_mark(svc, &mcast_vid_rule.vr);
+	}
 	for (int k = 0; k < mcv.nskip; k++)
 		if (mcv.skip[k].vid >= 1 && mcv.skip[k].vid <= 4094)
 			svc[mcv.skip[k].vid >> 3] |= (uint8_t)(1u << (mcv.skip[k].vid & 7));
@@ -2433,6 +2446,88 @@ void bdgconn_rebuild(void)
 	}
 }
 
+/* OMCI_MCAST_VID: the multicast GEM an OLT creates (class 281) and never
+ * attaches to a bridge port of TP type 6. Nothing above then builds a rule
+ * for it, the switch has no row for its frames and drops them (its
+ * classifier has no GEM match: a row compares tags, never the GEM port).
+ * With the key set, each such class 281 instance gets one downstream-only
+ * connection to every UNI-side ingress, matching the key VID alone and
+ * forwarding the frames as they come, plus the VLAN row of that VID with the
+ * UNI and PON ports as members (the driver writes both from the one
+ * descriptor, as for the multicast tag rules). Nothing goes upstream, the CPU
+ * port is in neither the rule nor the row, and a class 281 that a TP type 6
+ * port points to is left to the rules of that port. A key set to a VID that a
+ * unicast rule of the line also names is not applied: that rule already owns
+ * the VID. Returns how many descriptors were installed. */
+static int mcast_vid_bad_said;
+/* The VID a unicast rule owned at the last rebuild, 0 for none: the line is
+ * said once per VID, and again when the key names another VID a unicast rule
+ * also owns. */
+static int mcast_vid_skip_said;
+
+static int mcast_vid_install(const struct omci_class *c47, const struct omci_class *c281,
+			     const struct omci_class *c268, const int *ingress,
+			     const int *ingress_iphost, int ning)
+{
+	struct mcv_rule rule;
+	int vid = cfg_mcast_vid(), added = 0, skipped = 0;
+
+	if (!vid) {
+		if (cfg_mcast_vid_bad() && !mcast_vid_bad_said)
+			out("   mcast: OMCI_MCAST_VID is not a VID 2 to 4094, ignored\n");
+		mcast_vid_bad_said = cfg_mcast_vid_bad();
+		mcast_vid_skip_said = 0;
+		return 0;
+	}
+	mcast_vid_bad_said = 0;
+	mcv_vid_pass((unsigned)vid, &rule);
+	for (int i = 0; i < MIB_ROWS; i++) {
+		struct mib_row *m = mib_row_at(i), *ctp;
+		uint32_t port, dir;
+		int bridged = 0;
+
+		if (!m || m->classId != OMCI_ME_MCAST_GEM_IW_TP)
+			continue;
+		for (int k = 0; k < MIB_ROWS && !bridged; k++) {
+			struct mib_row *r = mib_row_at(k);
+
+			bridged = r && r->classId == OMCI_ME_MAC_BRIDGE_PORT_CFG_DATA &&
+				  row_u32(r, c47, 3) == 6 &&
+				  row_u32(r, c47, 4) == m->inst;
+		}
+		if (bridged)
+			continue;
+		ctp = mib_find(OMCI_ME_GEM_PORT_CTP, (uint16_t)row_u32(m, c281, 1));
+		if (!ctp)
+			continue;
+		port = row_u32(ctp, c268, 1);
+		dir = row_u32(ctp, c268, 3);
+		if (!(dir & OMCI_DIR_DS))
+			continue;
+		if (uc_vids[vid >> 3] >> (vid & 7) & 1u) {
+			if (mcast_vid_skip_said != vid && !skipped)
+				out_fmt("   mcast: OMCI_MCAST_VID %d is a VLAN of a unicast rule of "
+					"the line, not applied\n", (long)vid);
+			skipped = vid;
+			continue;
+		}
+		out_fmt("   [%s] 281/%04x gem %d rule %s vid %d pri %d\n",
+			apply_hw ? "hw" : "dry", (long)m->inst, (long)port,
+			rule.kind, (long)rule.vid, -1L);
+		for (int g = 0; g < ning; g++) {
+			if (ingress_iphost[g])
+				continue;
+			if (bdgconn_add(ingress[g], (uint16_t)port, OMCI_DIR_DS, &rule.vr) >= 0) {
+				added++;
+				mcast_vid_rule = rule;
+				mcast_vid_on = 1;
+			}
+		}
+	}
+	mcast_vid_skip_said = skipped;
+	return added;
+}
+
 static int bdgconn_plan(void)
 {
 	const struct omci_class *c47 = find_class(OMCI_ME_MAC_BRIDGE_PORT_CFG_DATA);
@@ -2446,6 +2541,7 @@ static int bdgconn_plan(void)
 
 	for (unsigned i = 0; i < sizeof uc_vids; i++)
 		uc_vids[i] = 0;
+	mcast_vid_on = 0;
 	if (!c47 || !c266 || !c268 || !c281 || !c84)
 		return -1;
 	for (int i = 0; i < MIB_ROWS && ning < 8; i++) {
@@ -2788,6 +2884,7 @@ static int bdgconn_plan(void)
 			}                        /* targets of this bridge port */
 		}
 	}
+	added += mcast_vid_install(c47, c281, c268, ingress, ingress_iphost, ning);
 	plan_ning = ning;
 	plan_added = added;
 	return 0;

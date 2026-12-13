@@ -407,7 +407,7 @@ t "and returns at once" "applying in one second" "$out"
 # be woken, rather than selecting an unrelated first match. No real pid
 # is signalled: the shell builtin is replaced in the child shell.
 respawn_run() {
-    env PATH="$T/bin:$PATH" APPLY_SCRIPT="$A" APPLY_ACTION="${1:-igmp}" bash -c '
+    env PATH="$T/bin:$PATH" APPLY_SCRIPT="$A" APPLY_ACTION=igmp bash -c '
         pidof() { printf "%s\n" "${DAEMON_PIDS:-}"; }
         pgrep() { printf "%s\n" "${OFF_PIDS:-}"; }
         kill() {

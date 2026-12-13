@@ -382,6 +382,102 @@ fi
 stop_omcid
 rm -f "$ODI"
 
+# ------------------------------------------------ OMCI_MCAST_VID, latched
+# A multicast GEM no TP type 6 port points to (the ISP2 session without that
+# port): the key is held with the VLAN keys, an edit changes nothing until the
+# reload, and the reload rebuilds in place (no re-registration), adding the
+# rule, then taking it out again when the key is cleared.
+clean_state
+store 1 10 0
+log=/tmp/rl-mcv.log
+start_omcid "$log" -g /tmp/rl-gpon-isp2
+grep -v '^#' "$FIX/omci-session-isp2.txt" | awk 'substr($0, 9, 8) == "002f0ffe" { next } { print }' > /tmp/rl-mcv-session.txt
+$Q cli/build/omcli --inject-file /tmp/rl-mcv-session.txt > /tmp/rl-inject.txt 2>&1
+settle "$log" 1
+mcv_n() { grep -c '\] 281/8ffe gem 4094 rule mcast-vid vid 2104 ' "$log" | tr -d ' '; }
+check "MCAST_VID: no key, no rule" "0" "$(mcv_n)"
+printf 'OMCI_MCAST_VID=2104\n' > "$ODI"
+$Q cli/build/omcli --inject-file /tmp/rl-mcv-session.txt > /tmp/rl-inject.txt 2>&1
+settled "$log"
+check "MCAST_VID set, no reload: a rebuild by the OLT builds no rule" "0" "$(mcv_n)"
+got=$($Q cli/build/omcli vlan 2>&1)
+check "MCAST_VID set, no reload: omcli vlan shows the stored VID" \
+	"mcast vid   2104 (OMCI_MCAST_VID: an unbridged multicast GEM, that VID only)" \
+	"$(printf '%s\n' "$got" | grep '^mcast vid')"
+check "MCAST_VID set, no reload: omcli vlan names the key not applied" \
+	"not applied OMCI_MCAST_VID (apply.sh omci)" "$(printf '%s\n' "$got" | grep '^not applied')"
+old_id=$(st id)
+kill -HUP "$pid"
+wait_done "$old_id" 15 || bad "MCAST_VID set: the reload did not finish"
+check_grep "MCAST_VID set: the reload sees it and rebuilds in place" \
+	"event=reload changed=vlan action=rebuild keys=OMCI_MCAST_VID\$" "$log"
+check "MCAST_VID set: the reload builds the rule" "1" "$(mcv_n)"
+check "MCAST_VID set: omcli vlan has nothing left to apply" "" \
+	"$($Q cli/build/omcli vlan 2>&1 | grep '^not applied')"
+printf 'OMCI_MCAST_VID=\n' > "$ODI"
+old_id=$(st id)
+done_n=$(grep -c 'event=reload_done' "$log")
+kill -HUP "$pid"
+wait_done "$old_id" 15 || bad "MCAST_VID cleared: the reload did not finish"
+wait_count "$log" 'event=reload_done' $((done_n + 1)) 15 || bad "MCAST_VID cleared: no end line of the reload"
+check "MCAST_VID cleared: the reload sees it" \
+	"event=reload changed=vlan action=rebuild keys=OMCI_MCAST_VID" \
+	"$(grep 'event=reload ' "$log" | tail -n 1)"
+# Empty to an invalid value: the VID stays 0, but the reload must still see the
+# edit and rebuild, since the rebuild is what says the value is ignored.
+printf 'OMCI_MCAST_VID=abc\n' > "$ODI"
+old_id=$(st id)
+done_n=$(grep -c 'event=reload_done' "$log")
+kill -HUP "$pid"
+wait_done "$old_id" 15 || bad "MCAST_VID invalid: the reload did not finish"
+wait_count "$log" 'event=reload_done' $((done_n + 1)) 15 || bad "MCAST_VID invalid: no end line of the reload"
+check "MCAST_VID empty to invalid: the reload sees it" \
+	"event=reload changed=vlan action=rebuild keys=OMCI_MCAST_VID" \
+	"$(grep 'event=reload ' "$log" | tail -n 1)"
+check "MCAST_VID invalid: said once that it is ignored" "1" \
+	"$(grep -c 'OMCI_MCAST_VID is not a VID 2 to 4094, ignored' "$log" | tr -d ' ')"
+check "MCAST_VID invalid: no rule" "1" "$(mcv_n)"
+check "MCAST_VID invalid: omcli vlan says it is ignored" \
+	"mcast vid   OMCI_MCAST_VID is not a VID 2 to 4094, ignored" \
+	"$($Q cli/build/omcli vlan 2>&1 | grep '^mcast vid')"
+# The bounds as omcli vlan reads the stored key, with no reload: 2 and 4094 are
+# VIDs, 1 and 4095 are not.
+for v in 2 4094; do
+	printf 'OMCI_MCAST_VID=%s\n' "$v" > "$ODI"
+	check "OMCI_MCAST_VID=$v: omcli vlan takes it" \
+		"mcast vid   $v (OMCI_MCAST_VID: an unbridged multicast GEM, that VID only)" \
+		"$($Q cli/build/omcli vlan 2>&1 | grep '^mcast vid')"
+done
+for v in 1 4095; do
+	printf 'OMCI_MCAST_VID=%s\n' "$v" > "$ODI"
+	check "OMCI_MCAST_VID=$v: omcli vlan says it is ignored" \
+		"mcast vid   OMCI_MCAST_VID is not a VID 2 to 4094, ignored" \
+		"$($Q cli/build/omcli vlan 2>&1 | grep '^mcast vid')"
+done
+printf 'OMCI_MCAST_VID=abc\n' > "$ODI"
+# A VID a unicast rule owns (the manual tag, VID 10): not applied, said once;
+# then the manual tag and the key move to 11 in one edit: said again, for 11.
+owned_n() { grep -c "OMCI_MCAST_VID $1 is a VLAN of a unicast rule of the line, not applied" "$log" | tr -d ' '; }
+printf 'OMCI_MCAST_VID=10\n' > "$ODI"
+old_id=$(st id)
+done_n=$(grep -c 'event=reload_done' "$log")
+kill -HUP "$pid"
+wait_done "$old_id" 15 || bad "MCAST_VID 10: the reload did not finish"
+wait_count "$log" 'event=reload_done' $((done_n + 1)) 15 || bad "MCAST_VID 10: no end line of the reload"
+check "MCAST_VID on the manual VID 10: said once that it is not applied" "1" "$(owned_n 10)"
+check "MCAST_VID on the manual VID 10: no rule" "1" "$(mcv_n)"
+store 1 11 0
+printf 'OMCI_MCAST_VID=11\n' > "$ODI"
+old_id=$(st id)
+done_n=$(grep -c 'event=reload_done' "$log")
+kill -HUP "$pid"
+wait_done "$old_id" 15 || bad "MCAST_VID 11: the reload did not finish"
+wait_count "$log" 'event=reload_done' $((done_n + 1)) 15 || bad "MCAST_VID 11: no end line of the reload"
+check "MCAST_VID moved with the manual VID to 11: said for 11 too" "1" "$(owned_n 11)"
+check "and not again for 10" "1" "$(owned_n 10)"
+stop_omcid
+rm -f "$ODI"
+
 # ------------------------------------------------ 2. identity: re-register
 clean_state
 store 1 11 0 "$(val GPON_PLOAM_PASSWD 3132333435)

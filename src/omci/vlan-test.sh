@@ -1564,6 +1564,93 @@ check "VLAN from the OLT: the downstream half keeps priority 5" \
 check "VLAN from the OLT: nothing said about the manual tag" \
 	"$(grep -c "$SAID" /tmp/omcid-171-anypri-olt.log)" "0"
 
+# ---- OMCI_MCAST_VID (odi.conf) ------------------------------------------------
+# A multicast GEM (class 281) that no bridge port of TP type 6 points to has no
+# rule, and its frames are dropped. With the key set it gets one downstream-only
+# rule on its VID alone, tag kept (docs/SETTINGS.md, "OMCI_MCAST_VID"). The
+# session is ISP2 without the class 47 instance 0ffe, the TP type 6 port that
+# bridges its multicast GEM (class 281 instance 8ffe, GEM port 4094).
+mcv_session() {
+	grep -v '^#' "$FIX/omci-session-isp2.txt" |
+		awk 'substr($0, 9, 8) == "002f0ffe" { next } { print }'
+}
+# mcv_run <name> <unbridged|bridged> [odi.conf line]
+mcv_run() {
+	if [ -n "${3:-}" ]; then printf '%s\n' "$3" > /var/config/odi.conf; else rm -f /var/config/odi.conf; fi
+	if [ "$2" = bridged ]; then grep -v '^#' "$FIX/omci-session-isp2.txt" > /tmp/s-mcv.txt
+	else mcv_session > /tmp/s-mcv.txt; fi
+	tci_store isp2 1
+	run171 "mcv-$1" /tmp/s-mcv.txt
+}
+# The 281 rule lines of the last rebuild.
+mcv_lines() {
+	awk '/\] 281\/[0-9a-f]+ gem [0-9]+ rule / { sub(/.*\] /, ""); cur = cur $0 "\n" }
+	     /bridge connections rebuilt/ { last = cur; cur = "" }
+	     END { printf "%s", last }' "$1"
+}
+# Every descriptor of the last rebuild, all 160 bytes of each (dryblock keeps
+# only the headers on a busybox awk without interval expressions).
+mcv_dry() {
+	awk '/\[dry\] serv|^   [0-9a-f][0-9a-f][0-9a-f]  / { cur = cur $0 "\n" }
+	     /bridge connections rebuilt/ { last = cur; cur = "" }
+	     END { printf "%s", last }' "$1"
+}
+mcv_count() { mcv_dry "$1" | grep -c '\[dry\] serv'; }
+
+# (a) key unset, class 281 unbridged: no extra rule, nothing said.
+mcv_run unset unbridged
+check "unbridged multicast GEM, key unset: no OMCI_MCAST_VID rule" "$(mcv_lines /tmp/omcid-171-mcv-unset.log)" ""
+check "key unset: nothing said about the key" "$(grep -c 'OMCI_MCAST_VID' /tmp/omcid-171-mcv-unset.log)" "0"
+mcv_run empty unbridged "OMCI_MCAST_VID="
+check "key empty: every descriptor as with no key" \
+	"$(mcv_dry /tmp/omcid-171-mcv-empty.log)" "$(mcv_dry /tmp/omcid-171-mcv-unset.log)"
+check "key empty: nothing said about the key" "$(grep -c 'OMCI_MCAST_VID' /tmp/omcid-171-mcv-empty.log)" "0"
+
+# (d) invalid values are ignored whole, and said once.
+for bad in 0 1 4095 abc 02104 21040 -5 " 2104"; do
+	mcv_run bad unbridged "OMCI_MCAST_VID=$bad"
+	check "OMCI_MCAST_VID='$bad': every descriptor as with no key" \
+		"$(mcv_dry /tmp/omcid-171-mcv-bad.log)" "$(mcv_dry /tmp/omcid-171-mcv-unset.log)"
+	check "OMCI_MCAST_VID='$bad': no rule" "$(mcv_lines /tmp/omcid-171-mcv-bad.log)" ""
+	check "OMCI_MCAST_VID='$bad': said once that it is ignored" \
+		"$(grep -c 'OMCI_MCAST_VID is not a VID 2 to 4094, ignored' /tmp/omcid-171-mcv-bad.log)" "1"
+done
+
+# (b) key 2104, unbridged: one downstream-only rule per UNI-side ingress.
+mcv_run on unbridged "OMCI_MCAST_VID=2104"
+check "unbridged multicast GEM, key 2104: one rule, on the multicast GEM, VID 2104 only" \
+	"$(mcv_lines /tmp/omcid-171-mcv-on.log)" "281/8ffe gem 4094 rule mcast-vid vid 2104 pri -1"
+check "and the unicast rules are the ones of before" \
+	"$(rebuild /tmp/omcid-171-mcv-on.log 0)" "$(rebuild /tmp/omcid-171-mcv-unset.log 0)"
+check "exactly one descriptor more than with no key" \
+	"$(( $(mcv_count /tmp/omcid-171-mcv-on.log) - $(mcv_count /tmp/omcid-171-mcv-unset.log) ))" "1"
+check "and nothing else changed: the descriptors before it are byte for byte the same" \
+	"$(mcv_dry /tmp/omcid-171-mcv-unset.log)" \
+	"$(mcv_dry /tmp/omcid-171-mcv-on.log | head -n $((11 * $(mcv_count /tmp/omcid-171-mcv-unset.log))))"
+# The new descriptor (the last): service 1, uni_mask 5 as for every rule of this
+# ingress (the driver drops the PON bit and takes the UNI alone), the downstream
+# flow, dir 2 at +32, rule_gen 7 at +36, the filter with C-VID 2104 (0x838)
+# tagged (inner_mode 0xa: tagged + VID) and no S-tag (outer_mode 4), both tag
+# actions pass (4).
+got=$(mcv_dry /tmp/omcid-171-mcv-on.log | awk '/\[dry\] serv/ { n++; w = "" } { w = w $0 "\n" } END { printf "%s", w }')
+check "its header: downstream, on the multicast GEM, ingress the VEIP" \
+	"$(printf '%s' "$got" | head -1 | sed 's/serv [0-9]* //')" "   [dry] ingress 0601 gem 4094 dir 2"
+check "its descriptor: downstream, rule_gen 7, C-VID 2104 tagged, no S-tag, tags passed" \
+	"$(printf '%s' "$got" | awk '/^   0[0-4]0  / { print $2 }')" \
+"00000001000000000000000100000005
+00000000000000000000000000000001
+00000002000000070000000800001000
+00000000000000080000083800000000
+000000040000000a0000000000000004"
+
+# (c) the OLT does bridge the multicast GEM (TP type 6): the key does nothing.
+mcv_run bridged bridged
+mcv_run bridgedon bridged "OMCI_MCAST_VID=2104"
+check "bridged multicast GEM, key 2104: no OMCI_MCAST_VID rule" "$(mcv_lines /tmp/omcid-171-mcv-bridgedon.log)" ""
+check "bridged multicast GEM, key 2104: every descriptor as with no key" \
+	"$(mcv_dry /tmp/omcid-171-mcv-bridgedon.log)" "$(mcv_dry /tmp/omcid-171-mcv-bridged.log)"
+rm -f /var/config/odi.conf
+
 # ---- the OLT's class 78 drives the tagging (issue #530) --------------------
 #
 # An OLT that sends no class 171 on the UNI can name the tag in class 78 (VLAN
@@ -1811,6 +1898,32 @@ check "multicast replace 4000 -> 100: both VIDs are in the list" \
 	"$(listed /tmp/omcid-guard-rep.log 1 | tr ',' '\n' | grep -c '^100$\|^4000$')" "2"
 check "MGMT_VLAN 100 on the VID the replace rule writes: suspended" \
 	"$(grep -c '^event=mgmt_vlan vid=100 action=suspended ' /tmp/omcid-guard-rep.log)" "1"
+
+# g. OMCI_MCAST_VID: the rule it applies is a VLAN of the OLT as much as the
+#    others (the stream reaches the host port on it), so MGMT_VLAN equal to it
+#    is suspended. Not listed when the key is unset, invalid, or the GEM is
+#    bridged (no rule applied).
+tci_store isp2 1
+mcv_session > /tmp/s-guard-mcv.txt
+grep -v '^#' "$FIX/omci-session-isp2.txt" > /tmp/s-guard-mcvb.txt
+echo "OMCI_MCAST_VID=2104" > /var/config/odi.conf
+guard mcv 2104 /tmp/s-guard-mcv.txt
+check "OMCI_MCAST_VID 2104 applied: the VID is in the list" \
+	"$(listed /tmp/omcid-guard-mcv.log 1 | tr ',' '\n' | grep -c '^2104$')" "1"
+check "MGMT_VLAN 2104 on the OMCI_MCAST_VID rule: suspended" \
+	"$(grep -c '^event=mgmt_vlan vid=2104 action=suspended ' /tmp/omcid-guard-mcv.log)" "1"
+guard mcvb 2104 /tmp/s-guard-mcvb.txt
+check "OMCI_MCAST_VID 2104, GEM bridged (no rule): not in the list" \
+	"$(listed /tmp/omcid-guard-mcvb.log 1 | tr ',' '\n' | grep -c '^2104$')" "0"
+check "and MGMT_VLAN 2104 is not suspended" "$(grep -c '^event=mgmt_vlan vid=2104 action=suspended ' /tmp/omcid-guard-mcvb.log)" "0"
+echo "OMCI_MCAST_VID=4095" > /var/config/odi.conf
+guard mcvbad 4095 /tmp/s-guard-mcv.txt
+rm -f /var/config/odi.conf
+guard mcvoff 2104 /tmp/s-guard-mcv.txt
+check "OMCI_MCAST_VID invalid: the list is the one of the key unset" \
+	"$(listed /tmp/omcid-guard-mcvbad.log 1)" "$(listed /tmp/omcid-guard-mcvoff.log 1)"
+check "and with the key unset the list holds the unicast VIDs only" \
+	"$(listed /tmp/omcid-guard-mcvoff.log 1 | tr ',' '\n' | grep -c '^2104$')" "0"
 
 # ---- the S-VLAN TPID at 0x8100 (SVLAN_TPID_8100) -----------------------------
 #

@@ -931,7 +931,7 @@ uint32_t cli_vlan(void)
 		if (clash)
 			out_fmt("mgmt vlan   %d suspended: the OLT uses VLAN %d for a service (MGMT_VLAN is kept, and applies again when the OLT stops using it)\n",
 				(long)clash, (long)clash);
-		show_not_applied(&live, CFGD_VLAN | CFGD_FWDOP | CFGD_EAPOL);
+		show_not_applied(&live, CFGD_VLAN | CFGD_FWDOP | CFGD_EAPOL | CFGD_MCAST_VID);
 		vlanCfg = live.vlan;
 	}
 	return OMCLI_OK;
