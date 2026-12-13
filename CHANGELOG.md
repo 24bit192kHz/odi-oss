@@ -9,9 +9,8 @@ listed here.
   pull request #556 (v1.20.0) and what its diagnostics bundle shows: the lane
   in sync at 11 s of uptime in `2500basex`, 1 s after the boot watch started,
   and four drops in the retained end of the boot before (4 KB of a boot of
-  5.8 days), two in each mode, each back after 48 s
-  by the keeper's own clock (the outage itself within about 5 s of that) with
-  the stick up.
+  5.8 days), two in each mode, each back after 48 s by the keeper clock (the
+  outage itself within about 5 s of that) with the stick up.
 
 - Docs: QUALIFICATION.md adds #554, an HSGQ v08 in a MikroTik RB5009 on
   OpenWrt at 2.5G on v1.19.0: the board, the host, `2500basex`, the
