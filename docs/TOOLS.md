@@ -453,7 +453,7 @@ here.
 ### `metricsd` -- the Prometheus exporter
 
 The separate odi-sfp-exporter project, fetched as a release. `metricsd [port]`,
-default 9100, any path answers. One scrape (the pinned v1.12.0) forks one
+default 9100, any path answers. One scrape (the pinned v1.13.0) forks one
 `diag` batch (optics, ONU state, alarms, per-port MIB counters), `omcicli
 dump srvflow` and `omcicli provision` (skipped when the first timed out),
 `omcicli mib get 131` (the OLT-G) only once per registration and again
