@@ -2065,6 +2065,18 @@ check "stag8100 0, the #29 table: the add-tag rule, as before" \
 	"$(rebuild /tmp/omcid-171-qinq1s0.log 0)" "47/0ffe gem 4094 rule manual-pass vid 100 pri 0
 47/1002 gem 657 rule manual-add vid 100 pri 0"
 
+# On Router tags (VLAN_CFG_TYPE 1, the manual modes) the class 171 tables are
+# not read, so the setting plans nothing there: the log says that, and not that
+# an outer 0x8100 tag is planned as the S-tag (omcli vlan says the same).
+store 1 1
+run171s qinqt1 1 /tmp/s171-qinq1s.txt
+check "stag8100 1 on VLAN_CFG_TYPE 1: said once as set and not used" \
+	"$(grep -c 'ext vlan: S-VLAN TPID 0x8100 (stag8100 1): set, but no class 171 rule is planned with it: VLAN_CFG_TYPE 1 does not read the OLT rules' \
+		/tmp/omcid-171-qinqt1.log)" "1"
+check "and it does not say a tag is planned as the S-tag" \
+	"$(grep -c 'is planned as the S-tag' /tmp/omcid-171-qinqt1.log)" "0"
+store 0 0
+
 # The #520 table, as that OLT sent it at OMCC 160: the double- and single-tag
 # default rules add VLAN 1001 (priority and TPID copied), and untagged frames
 # get VLAN 101. The double-tag default leaves three tags and is left out under

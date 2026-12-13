@@ -1390,15 +1390,19 @@ int stag8100_now(void)
 static void ev_note_s8100(int on)
 {
 	static int said;
+	/* 0 off, 1 on and read, 2 on while VLAN_CFG_TYPE 1 means the class 171
+	 * tables are not read (cfg_olt_tagging()), so nothing is planned with it. */
+	int state = on ? (cfg_olt_tagging() ? 1 : 2) : 0;
 
 	/* Nothing is said while it is off and was never on, so a line without
 	 * the setting logs what it always logged. */
-	if (on == said)
+	if (state == said)
 		return;
 	out_fmt("   ext vlan: S-VLAN TPID %s (stag8100 %d): %s\n", on ? "0x8100" : "0x88a8",
-		(long)on, on ? "an outer 0x8100 tag is planned as the S-tag" :
-			       "the S-tag is a 0x88a8 tag again");
-	said = on;
+		(long)on, state == 1 ? "an outer 0x8100 tag is planned as the S-tag" :
+			  state == 2 ? "set, but no class 171 rule is planned with it: VLAN_CFG_TYPE 1 does not read the OLT rules" :
+				       "the S-tag is a 0x88a8 tag again");
+	said = state;
 }
 
 /* The first entry that was not a plan, of the table being read. */

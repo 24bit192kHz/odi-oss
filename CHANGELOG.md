@@ -5,6 +5,12 @@ listed here.
 
 ## Unreleased
 
+- OMCI: with `SVLAN_TPID_8100=1` and the stick on Router tags
+  (`VLAN_CFG_TYPE` 1, the manual modes), the omcid log no longer says that an
+  outer 0x8100 tag is planned as the S-tag, which nothing is in that mode (the
+  class 171 tables are not read); it says the setting is on and no class 171
+  rule is planned with it, as `omcli vlan` already did. Refs #588.
+
 - Switch and OMCI: opt-in support for a line whose OLT stacks two tags that
   both use TPID 0x8100 (an outer S-VLAN, an inner C-VLAN, no 0x88a8), with
   the router sending only the inner tag. The new odi-only key
