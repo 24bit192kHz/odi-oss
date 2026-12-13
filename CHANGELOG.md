@@ -437,8 +437,10 @@ listed here.
   `network.sh vlan-status` and `omcli vlan` say so, and omcid logs
   `event=mgmt_vlan` once per change (docs/TOOLS.md). Host tests:
   `odi_switch_mgmt_test` (the driver), `network_vlan_test.sh`, `vlan-test.sh`
-  (omcid); **the driver and omcid parts have not run on a stick yet**.
-  Refs #457.
+  (omcid). On the ISP2 test stick: the service VID asked for was held out
+  with no PON drops, a free VID was taken, and a service VID published by
+  omcid suspended the rules and kept the key, also across `network.sh vlan`
+  and `addr` runs; releasing it brought the rules back. Refs #457.
 - `omcli vlan` and the omcid start-up line say which VLAN handling is in
   force. With `VLAN_CFG_TYPE` other than 1 the OLT's rules are in charge, but
   the `handling` line said `transparent` and the `vlan mode` line said
