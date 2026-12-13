@@ -5,6 +5,10 @@ listed here.
 
 ## Unreleased
 
+- Tests: apply_test.sh `respawn_run` no longer takes an optional action
+  argument that no caller passes, which shellcheck 0.10.0 reported as SC2120
+  (the 0.11.0 CI version did not).
+
 - Tests: tz_test skips the open-failure case when it runs as root, as dns_test
   does: root opens a file in a read-only directory, so the case measured
   nothing (the suite had failed that case on the root-run build host).
