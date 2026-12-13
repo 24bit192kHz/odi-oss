@@ -18,9 +18,13 @@ listed here.
   out of the untag set, against every later write of it (the boot sweep, both
   passes of every cmd 51, a service leaving), and gives the row back exactly
   as the boot or the provisioning left it when the VLAN goes off or moves, or
-  while a service of the OLT holds the VID. Only that bit of that row changes;
-  no other traffic is tagged differently. Host tests: the order of the row and
-  the rules (`test/odi_switch_mgmt_test.c`), and the row against the boot
+  once the service list omcid writes at the end of a rebuild says a service
+  of the OLT holds the VID (between that rebuild's cmd 51 and the list, the
+  service's row has the host port out of its untag set too, as its frames
+  from the host are still trapped then). Only that bit of that row changes;
+  outside that window no other traffic is tagged differently. Host tests:
+  the order of the row and the rules (`test/odi_switch_mgmt_test.c`), and
+  the row against the boot
   sweep, cmd 51 before and after the VLAN, a MIB reset, a service taking
   the VID and a row read or write that times out
   (`test/odi_switch_mgmt_row_test.c`, new). On the ISP2
