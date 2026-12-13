@@ -1196,8 +1196,13 @@ omcli uses omcid's own queue and commands:
                                          every managed entity, the ONU's own
                                          and the OLT's, with the values a Get
                                          returns; ends with an `N rows` line.
-                                         Credentials the OLT provisioned are
-                                         masked, see below
+                                         A table attribute (an address list,
+                                         an ACL, VLAN tagging rules) comes
+                                         after the others: its name, then
+                                         each row on its own numbered line,
+                                         in the order a Get-Next returns
+                                         them. Credentials the OLT
+                                         provisioned are masked, see below
     omcli voip [--secrets | --secrets-list]
                                          the phone lines the OLT provisioned,
                                          one block per POTS port; see below

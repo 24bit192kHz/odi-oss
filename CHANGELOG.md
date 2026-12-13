@@ -5,6 +5,21 @@ listed here.
 
 ## Unreleased
 
+- Docs: SETTINGS.md says ME 7 reports image 0 active and committed on a trial
+  boot too, while `sw_commit` still names the other slot; it does not follow
+  `sw_commit`, so the OLT sees no change at commit or fall-back. The `live`
+  suite now checks the trial-boot case (slot record with `uncommitted=1`).
+
+- omcid: `omcli mib` (and `omcicli mib get` for the classes it does not print
+  in the stock shape) lists every row of a table attribute, one numbered line
+  each, after the other attributes. It printed only the last row the OLT
+  wrote, so a multicast GEM interworking TP (class 281) whose IPv4 address
+  table held seven rows, the 224/4 range and one per group, showed only the
+  last group, and a deleted row still showed (as the delete). The store and
+  what the OLT reads back (Get, Get-Next) were already right; the `tables`
+  suite now replays that OLT's frames and checks the store, the walk and the
+  dump. Refs #593
+
 - Switch and OMCI: opt-in support for a line whose OLT stacks two tags that
   both use TPID 0x8100 (an outer S-VLAN, an inner C-VLAN, no 0x88a8), with
   the router sending only the inner tag. The new odi-only key

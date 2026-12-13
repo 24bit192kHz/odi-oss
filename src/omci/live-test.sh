@@ -233,6 +233,13 @@ start respond/build/omcid /tmp/live-s.log -g /tmp/live-gpon -l /tmp/live-link
 check "running and committed slot 1: image 0 is still active and committed" \
       "$(attr 7 0 2)$(attr 7 0 3)$(attr 7 1 2)$(attr 7 1 3)" "01010000"
 stop
+# A trial boot: slot 1 runs, sw_commit still names slot 0 (slot-state.sh
+# writes uncommitted=1). The flags do not move.
+printf 'running=1\nsw_active=1\nprimary_sw_commit=0\nuncommitted=1\n' > /var/run/odi-slot
+start respond/build/omcid /tmp/live-u.log -g /tmp/live-gpon -l /tmp/live-link
+check "trial boot of slot 1, sw_commit on slot 0: image 0 is still active and committed" \
+      "$(attr 7 0 2)$(attr 7 0 3)$(attr 7 1 2)$(attr 7 1 3)" "01010000"
+stop
 rm -f /var/run/odi-slot
 start respond/build/omcid /tmp/live-t.log -g /tmp/live-gpon -l /tmp/live-link
 check "no slot record: image 0 is active and committed" \

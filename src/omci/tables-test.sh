@@ -10,7 +10,9 @@
 # Covered: class 309's dynamic ACL (write, replace by key, delete by key,
 # clear, the row part masked under OMCC version 0xA0), class 281's IPv4
 # address table (add, replace by key, delete by zero addresses) and the
-# multicast flag of its CTP's downstream flow following it, class 310's
+# multicast flag of its CTP's downstream flow following it, the same table
+# as one OLT writes it (a row per group) read back through Get-Next and
+# `omcli mib`, class 310's
 # service package table, class 49's MAC filter table, a full table pool and
 # a full wide-row pool answering the Set with result 9, and a respawn that
 # resumes the rows from the snapshot.
@@ -220,6 +222,52 @@ check "extra port: also withdraws the deleted CTP own flow" \
 send "$log" 0058 46 0119 0005 ""                        # Delete 281/5
 send "$log" 0059 44 010c 0005 "0fff00000200000000"      # CTP 5 again
 
+# ----------------------- class 281, one IPv4 row per group, as an OLT sent it
+# The frames of an OLT that writes the 224/4 row and then one row per joined
+# group, each under its own secondary key, all on GEM 4095. Every group Set
+# names attribute 10 too (mask 00c0), though the 24-byte IPv6 row does not
+# fit in the 18 bytes left after the IPv4 one: attribute 9 is stored, 10 is
+# not. The contents are the frames as captured, on 281/6 instead of 281/1.
+send "$log" 0f10 44 0119 0006 "0005"
+G0=0fff0000e0000000efffffff
+G1=0fff0003effffffaeffffffa
+G2=0fff000fe0000174e0000174
+G3=0fff0002effffffbeffffffb
+G4=0fff0010e0e0e0dfe0e0e0df
+G5=0fff0011e06f6f01e06f6f01
+G6=0fff0009e00001bbe00001bb
+send "$log" 0f11 48 0119 0006 "0080$G0"
+send "$log" 0f12 48 0119 0006 "00c0${G1}0fff000308380a8a"
+send "$log" 0f13 48 0119 0006 "00c0${G2}0fff000f08380a8a"
+send "$log" 0f14 48 0119 0006 "00c0${G3}0fff000208380a8a"
+send "$log" 0f15 48 0119 0006 "00c0${G4}0fff001008380a8a"
+send "$log" 0f16 48 0119 0006 "00c0${G5}0fff001108380a8a"
+send "$log" 0f17 48 0119 0006 "00c0${G6}0fff000908380a8a"
+check "281 captured: every group Set is answered success" \
+      "$(for t in 0f11 0f12 0f13 0f14 0f15 0f16 0f17; do answer "$log" $t | cut -c1-2; done | tr -d '\n')" \
+      "00000000000000"
+check "281 captured: the store keeps all seven rows, newest first" \
+      "$(table "$log" b10 0119 0006 0080)" "$G6$G5$G4$G3$G2$G1$G0"
+check "281 captured: the IPv6 table stays empty (its row did not fit)" \
+      "$(table "$log" b11 0119 0006 0040)" ""
+# omcli mib prints the rows the store holds, not the last one written.
+want="    IPv4MCastAddrTable
+       0  $G6
+       1  $G5
+       2  $G4
+       3  $G3
+       4  $G2
+       5  $G1
+       6  $G0
+    IPv6MCastAddrTable"
+check "281 captured: omcli mib lists every row of the table" \
+      "$($Q cli/build/omcli mib 281 6 2>&1 | sed -n '/^    IPv4MCastAddrTable/,/^[0-9]* rows*$/p' | sed '$d')" \
+      "$want"
+send "$log" 0f18 48 0119 0006 "0080$(pad 0fff0011 12)"
+check "281 captured: a delete leaves its row out of the dump, not printed as zeros" \
+      "$($Q cli/build/omcli mib 281 6 2>&1 | grep -c -e "$G5" -e '0fff00110000000000000000')" "0"
+send "$log" 0f19 46 0119 0006 ""                        # Delete 281/6
+
 # ------------------------------------------- class 310, service packages
 P1=$(pad 000100190002000f4240 20)
 P2=$(pad 000200640004000186a0 20)
@@ -237,6 +285,8 @@ send "$log" 0061 48 0031 0099 "80000280665544332211"
 send "$log" 0062 48 0031 0099 "80000180aabbccddeeff"
 check "49 MAC filter: rows keyed by index, an add replaces" \
       "$(table "$log" b0b 0031 0099 8000)" "0180aabbccddeeff0280665544332211"
+check "49 MAC filter: omcli mib lists both rows, as the walk returns them" \
+      "$($Q cli/build/omcli mib 49 153 2>&1 | grep -c -e '^       0  0180aabbccddeeff$' -e '^       1  0280665544332211$')" "2"
 send "$log" 0063 48 0031 0099 "80000200665544332211"
 check "49 MAC filter: a remove takes the index out" \
       "$(table "$log" b0c 0031 0099 8000)" "0180aabbccddeeff"
