@@ -605,11 +605,13 @@ routes() {
 # the service frames of that VID from the host port and drop them from the
 # PON. omcid tells the switch driver the VIDs of the services after every
 # rebuild of the bridge connections (odi_switch.service_vids), and this reads
-# that list: a VID in it is refused here, and the driver itself keeps the rules
-# out while a service holds the VID (odi_switch.mgmt_vlan_clash), whatever set
-# the VLAN. The list is empty at boot, before omcid has run, and after an omcid
-# restart until it has rebuilt, so the driver is the guard that does not
-# depend on this check running at the right time.
+# that list: a VID in it is refused here (but not the one the switch already
+# holds, see vlan_parse), and the driver itself keeps the rules out while a
+# service holds the VID (odi_switch.mgmt_vlan_clash), whatever set the VLAN.
+# The list is empty at boot, before omcid has run, and after that it is what
+# omcid wrote last (it stays in the driver when omcid restarts, until the new
+# omcid has rebuilt), so the driver is the guard that does not depend on this
+# check running at the right time.
 VLAN_DEV=${VLAN_DEV:-mgmt}
 VLAN_PARENT=${VLAN_PARENT:-eth0.2}
 VLAN_PARAM=${VLAN_PARAM:-/sys/module/odi_switch/parameters/mgmt_vlan}

@@ -5,6 +5,10 @@ listed here.
 
 ## Unreleased
 
+- Docs and comments of the management VLAN guard corrected: the list in
+  `odi_switch.service_vids` is not emptied when omcid restarts (it stays as
+  omcid last wrote it until the new omcid has rebuilt), and the VID the switch
+  already keeps out is not refused by `network.sh` (nor by the web UI). Refs #457.
 - The VIDs omcid publishes in `odi_switch.service_vids` now include the VLAN a
   multicast replace rule writes, not only the one it matches. A profile that
   rewrites VLAN 4000 to 100 puts the stream on the host port on 100, but only

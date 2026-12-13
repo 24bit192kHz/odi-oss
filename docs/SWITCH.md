@@ -2448,9 +2448,12 @@ away from the services, the last one independent of the other two:
   multicast profile, both the one a multicast rule matches and the one a
   replace rule writes. `[hw] service VIDs: ...` in its log says what it wrote.
 - `network.sh` (and so `apply.sh mgmt-vlan`) and the web UI refuse a
-  `MGMT_VLAN` in that list ("VLAN 2 is used by the OLT for a service").
-  The list is only what omcid last said: empty at boot, before omcid has
-  provisioned anything, and after an omcid restart until it has rebuilt.
+  `MGMT_VLAN` in that list ("VLAN 2 is used by the OLT for a service"),
+  except the VID the switch already holds out (`mgmt_vlan_clash`): that is the
+  saved setting, and it is left alone. The list is only what omcid last said:
+  empty at boot, before omcid has provisioned anything, and after that the
+  last one written, which stays in the driver when omcid restarts until the
+  new omcid has rebuilt.
 - The driver keeps the rules out while the VID asked for is in the list
   (`odi_sw_mgmt_apply()`): if it is on when a service takes the VID the rules
   go out (valid bit first, as always), and if the VID is in the list when it
