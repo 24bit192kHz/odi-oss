@@ -502,7 +502,14 @@ GEM port. A second VID is not supported.
 
 If the OLT does attach the multicast GEM to the bridge, the key does nothing.
 It also does nothing when a unicast rule of the line names the same VID: omcid
-says so once, since that rule already carries the VID.
+says so once (`OMCI_MCAST_VID <vid> is a VLAN of a unicast rule of the line, not
+applied` in its log; `omcli vlan` still shows the key), since that rule already
+carries the VID. An OLT may name the VID only once joins reach it: on the line
+of #593, about 4 s after the IGMP proxy of the router started, the OLT added a
+bridge port of TP type 5 on the internet GEM with a VLAN filter of the stream
+VID, so the stick then had a rule of that VID both ways, and the key stood down
+at that rebuild. The key's rule comes back at the rebuild that follows the
+removal of such a port.
 
 A VID the key applied counts as a VLAN of the OLT for the management VLAN
 (`MGMT_VLAN`): omcid lists it in `odi_switch.service_vids` like the VLANs of the

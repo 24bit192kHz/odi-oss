@@ -563,8 +563,10 @@ listed here.
   GEM to the UNI that matches that VID alone and forwards the frames with the
   tag unchanged, and the VLAN row of the VID with the UNI and PON ports as
   members; the CPU port is in neither, and nothing goes upstream. A class 281
-  the OLT bridges is left alone, and with the key unset the switch is
-  programmed exactly as before. VID 1 is refused like 0 (the switch derives a
+  the OLT bridges is left alone, and so is a VID a unicast rule of the line
+  names (said once in the omcid log), which an OLT may add only once joins
+  reach it (#593); with the key unset the switch is programmed exactly as
+  before. VID 1 is refused like 0 (the switch derives a
   VLAN row only for VIDs 2 to 4094), and a value that is not a VID is ignored
   whole, logged once. Applied by `apply.sh omci` as a rebuild in place, no
   re-registration; a change of the key to or from an invalid value is seen by
