@@ -5,6 +5,14 @@ listed here.
 
 ## Unreleased
 
+- Releases: confd v1.23.0 and metricsd v1.13.0. The web UI shows the device
+  name on the sign-in page and no longer flashes the default name first,
+  refuses a management VLAN the OLT uses for a service (except the one the
+  stick keeps suspended) and shows when it is suspended. metricsd bounds
+  every child it runs for its whole life (a child that closed its output and
+  hung held a scrape forever) and reaps one that outlived its kill. The asset
+  hashes in src/release-sha256.txt are the release SHA256SUMS, checked by
+  `make releases`; source.tar.gz is the GitHub tag archive.
 - Docs: `docs/SETTINGS.md` (MIB reset) and `docs/KERNEL.md` (driver table)
   still said rcS writes the PON verbs (`gponsn`, `gponpw`, `gponact`); the
   `once` entry `rcS.pon` writes them since the PON steps left rcS.
