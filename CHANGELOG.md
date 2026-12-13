@@ -68,6 +68,8 @@ listed here.
   `OMCI_CUSTOM_MCAST`. The list of what makes the ONU re-register left out
   `OMCI_FIXED_ME`, `OMCI_PRIVATE_ME`, `OMCI_VEIP`, `OMCI_POTS_PORTS`,
   `OMCI_POTS_SLOT_ID`, `OMCI_VEIP_SLOT_ID` and bit 64 of `OMCI_CUSTOM_ME`.
+  The header of `apply.sh` left out bit 64 of `OMCI_CUSTOM_ME` from that
+  list too (comment only).
   The apply classes table did not name `apply.sh mgmt-vlan` (LIVE) or
   `apply.sh igmp` (SERVICE RESTART), which the keys it governs use.
 - Releases: confd v1.22.0. The web UI gains the time zone setting
