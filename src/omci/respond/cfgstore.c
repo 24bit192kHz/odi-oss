@@ -642,6 +642,7 @@ static int cfg_num(const char *path, const char *key, int missing)
 static void fwdop_load(const char *cs);
 static int eapol_load(void);
 static void mcast_vid_load(void);
+static int cfg_num_str(const char *s, int n, int max);
 
 void cfg_load_vlan_from(const char *cs)
 {
@@ -705,33 +706,27 @@ int cfg_eapol_untagged(void)
 	return vlanCfg.eapol;
 }
 
-/* OMCI_MCAST_VID in CFG_ODI_PATH, odi-only: a decimal VID 2 to 4094, no sign,
- * no spaces. Empty or absent is off. Anything else is ignored whole (0, 1, 4095,
- * text, a longer number) and flagged for the plan to say so once. Held in
- * vlanCfg with the other bridge keys, so a rebuild keeps the value omcid runs
- * with and an edited file takes effect on the reload (cfg_snap_diff()). */
+/* OMCI_MCAST_VID in CFG_ODI_PATH, odi-only: a decimal VID 2 to 4094, digits
+ * only (no sign, no spaces), read as the other numeric keys of this file are
+ * (cfg_num_str()): leading zeros are allowed, so 0210 and 02104 are 210 and
+ * 2104. Empty or absent is off. Anything else is ignored whole (0, 1, 4095,
+ * text, a number past 4094, a value longer than the buffer) and flagged for
+ * the plan to say so once. Held in vlanCfg with the other bridge keys, so a
+ * rebuild keeps the value omcid runs with and an edited file takes effect on
+ * the reload (cfg_snap_diff()). */
 static void mcast_vid_load(void)
 {
 	char v[8];
 	int n = cfg_odi_get(CFG_ODI_PATH, "OMCI_MCAST_VID", v, sizeof v);
-	int vid = 0;
+	int vid;
 
 	vlanCfg.mcast_vid = 0;
 	vlanCfg.mcast_vid_bad = 0;
 	if (n <= 0)
 		return;
-	if (n > 4) {
-		vlanCfg.mcast_vid_bad = 1;
-		return;
-	}
-	for (int i = 0; i < n; i++) {
-		if (v[i] < '0' || v[i] > '9') {
-			vlanCfg.mcast_vid_bad = 1;
-			return;
-		}
-		vid = vid * 10 + (v[i] - '0');
-	}
-	if (vid < 2 || vid > 4094)
+	/* cfg_odi_get() cuts the value at the buffer; a longer one is not read. */
+	vid = n < (int)sizeof v ? cfg_num_str(v, n, 4094) : -1;
+	if (vid < 2)
 		vlanCfg.mcast_vid_bad = 1;
 	else
 		vlanCfg.mcast_vid = (uint16_t)vid;

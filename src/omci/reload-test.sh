@@ -448,6 +448,14 @@ for v in 2 4094; do
 		"mcast vid   $v (OMCI_MCAST_VID: an unbridged multicast GEM, that VID only)" \
 		"$($Q cli/build/omcli vlan 2>&1 | grep '^mcast vid')"
 done
+# Leading zeros read as the other numeric keys read them.
+for pair in 0210:210 02104:2104; do
+	v=${pair%%:*}
+	printf 'OMCI_MCAST_VID=%s\n' "$v" > "$ODI"
+	check "OMCI_MCAST_VID=$v: omcli vlan takes it, leading zeros dropped" \
+		"mcast vid   ${pair##*:} (OMCI_MCAST_VID: an unbridged multicast GEM, that VID only)" \
+		"$($Q cli/build/omcli vlan 2>&1 | grep '^mcast vid')"
+done
 for v in 1 4095; do
 	printf 'OMCI_MCAST_VID=%s\n' "$v" > "$ODI"
 	check "OMCI_MCAST_VID=$v: omcli vlan says it is ignored" \

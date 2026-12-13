@@ -1607,13 +1607,23 @@ check "key empty: every descriptor as with no key" \
 check "key empty: nothing said about the key" "$(grep -c 'OMCI_MCAST_VID' /tmp/omcid-171-mcv-empty.log)" "0"
 
 # (d) invalid values are ignored whole, and said once.
-for bad in 0 1 4095 abc 02104 21040 -5 " 2104"; do
+for bad in 0 1 4095 abc 21040 -5 " 2104" 0000 000000002104; do
 	mcv_run bad unbridged "OMCI_MCAST_VID=$bad"
 	check "OMCI_MCAST_VID='$bad': every descriptor as with no key" \
 		"$(mcv_dry /tmp/omcid-171-mcv-bad.log)" "$(mcv_dry /tmp/omcid-171-mcv-unset.log)"
 	check "OMCI_MCAST_VID='$bad': no rule" "$(mcv_lines /tmp/omcid-171-mcv-bad.log)" ""
 	check "OMCI_MCAST_VID='$bad': said once that it is ignored" \
 		"$(grep -c 'OMCI_MCAST_VID is not a VID 2 to 4094, ignored' /tmp/omcid-171-mcv-bad.log)" "1"
+done
+
+# (d2) leading zeros are read as the other numeric keys read them: 0210 and
+# 02104 are 210 and 2104, whatever their length up to the buffer.
+for z in "0210:210" "02104:2104" "002104:2104"; do
+	mcv_run zero unbridged "OMCI_MCAST_VID=${z%%:*}"
+	check "OMCI_MCAST_VID=${z%%:*}: one rule, VID ${z##*:}" \
+		"$(mcv_lines /tmp/omcid-171-mcv-zero.log)" "281/8ffe gem 4094 rule mcast-vid vid ${z##*:} pri -1"
+	check "OMCI_MCAST_VID=${z%%:*}: nothing said about the key being ignored" \
+		"$(grep -c 'OMCI_MCAST_VID is not a VID' /tmp/omcid-171-mcv-zero.log)" "0"
 done
 
 # (b) key 2104, unbridged: one downstream-only rule per UNI-side ingress.
