@@ -17,6 +17,10 @@ listed here.
   of the board row, and the "Host port SerDes mode" section of SETTINGS.md
   says which hosts linked with auto-negotiation off and the one that linked
   with it on.
+  Two sentences of that text are corrected: the #545 shaper setting of #554
+  was applied by the reporter's router at run time, not by hand, and the
+  RB5009 of #554 is the only report that names phylink, not the one phylink
+  host tried (the RTL9302C report does not say which driver runs its port).
 
 - Releases: confd v1.23.0 and metricsd v1.13.0. The web UI shows the device
   name on the sign-in page too (`docs/SETTINGS.md`, `ODI_DEVICE_NAME`, said it
