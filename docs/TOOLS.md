@@ -149,8 +149,8 @@ their VLAN rules, over the odi_omci netlink command path into the
 daemon that decides whether the OLT sees a working ONU.
 
     omcid [-a] [-r] [-d] [-f] [-w units] [-c caps-hex] [-s state] [-g file]
-          [-l file] [-m file] [-n file] [-p file] [-t file] [-u file]
-          [-i file] [-j seconds] [-k pid]
+          [-o file] [-l file] [-m file] [-n file] [-p file] [-t file]
+          [-u file] [-i file] [-j seconds] [-k pid]
 
     -a          program the switch (apply mode); without it, dry run
     -r          restart: first remove every bridge connection a previous
@@ -165,6 +165,8 @@ daemon that decides whether the OLT sees a working ONU.
                 without re-registration")
     -g file     read the Alloc-IDs and the serial from this file instead
                 of /proc/odi_gpon/status (test only)
+    -o file     read the S-VLAN TPID line (`stag8100`) from this file
+                instead of /proc/odi_omci (test only)
     -l file     read the UNI link bit (0 or 1) from this file instead of
                 the odi_switch host_link parameter (test only)
     -m file     read the bridge MAC address of class 46 from this file
@@ -258,7 +260,7 @@ switch off the report keys do not count) and does the least that applies:
 | what changed | what omcid does | the ONU |
 |---|---|---|
 | nothing | logs `event=reload changed=none` | untouched |
-| only `VLAN_CFG_TYPE`, `VLAN_MANU_MODE`, `VLAN_MANU_TAG_VID`, `VLAN_MANU_TAG_PRI`, `VLAN_EAPOL_UNTAGGED`, `RTK_DEVINFO_SPECVER`, bit 1 of `OMCI_CUSTOM_MCAST` | tears the bridge connections down and builds them again from the MIB it holds, by the same `bdgconn_rebuild()` the first build uses | stays in O5, nothing re-ranged |
+| only `VLAN_CFG_TYPE`, `VLAN_MANU_MODE`, `VLAN_MANU_TAG_VID`, `VLAN_MANU_TAG_PRI`, `VLAN_EAPOL_UNTAGGED`, `OMCI_MCAST_VID`, `RTK_DEVINFO_SPECVER`, bit 1 of `OMCI_CUSTOM_MCAST` | tears the bridge connections down and builds them again from the MIB it holds, by the same `bdgconn_rebuild()` the first build uses | stays in O5, nothing re-ranged |
 | `GPON_SN`, `GPON_PLOAM_PASSWD`, the LOID keys, `OMCI_SW_VER1/2`, `GPON_ONU_MODEL`, `OMCC_VER`, `OMCI_VENDOR_PRODUCT_CODE`, `ONU_HW_VERSION`, `ONU_VENDOR_ID`, the identity switch, `OMCI_UNKNOWN_ME_OK`, `OMCI_FIXED_ME`, `OMCI_PRIVATE_ME`, `OMCI_VEIP`, `OMCI_POTS_PORTS`, `OMCI_POTS_SLOT_ID` (with ports), `OMCI_VEIP_SLOT_ID` (with `OMCI_CUSTOM_ME`), bit 64 of `OMCI_CUSTOM_ME` (with or without VLAN keys) | writes `gpondeact` to `/proc/odi_init`, clears its MIB as a MIB reset does (`event=mib_reset side=local`), holds three seconds, hands the driver the serial number (`gponsn`, only if it changed) and the password (`gponpw`), writes `gponact`, and waits for O5 and the services | deactivated and ranged again; the process is never restarted |
 
 The re-registration is a state machine advanced by the main loop, so no step
@@ -2239,6 +2241,7 @@ that `--full` keeps the identifiers but still no secret; and that the
 | `/etc/scripts/host-serdes.sh status` | the host SerDes mode state (above) | yes: read-only |
 | `/etc/scripts/host-autoneg.sh status` | the host-port auto-negotiation state (above) | yes: read-only |
 | `/etc/scripts/host-pause.sh boot\|apply\|status` | PAUSE toward the host (`HOST_PAUSE`, `docs/SETTINGS.md`): `apply` is `apply.sh pause` (writes `odi_switch.host_pause` `Y` for 1, `N` otherwise); `boot` is run by `network.sh` after the host SerDes mode and writes only for 1; `status` is the key and the parameter | `status` yes: read-only; `apply` yes |
+| `/etc/scripts/svlan-tpid.sh boot\|status` | the S-VLAN TPID 0x8100 setting (`SVLAN_TPID_8100`, `docs/SETTINGS.md`): `boot` is run by `network.sh` and writes `odi_switch.stag8100` `Y` only for 1; `status` is the key, the parameter and the driver readback (`stag8100` in `/proc/odi_omci`) | `status` yes: read-only |
 | `/etc/scripts/mcast-drop.sh status\|apply` | the GPON multicast filter bit (`GPON_MCAST_DROP`, `docs/SETTINGS.md`): `status` is the key and bit 0 of `0x704080` as the chip holds it; `apply` is `apply.sh mcast` (read-modify-write, read back; exit 1 when it could not be confirmed) | `status` yes; `apply` writes the word |
 | `/etc/scripts/sfp-host-ddm.sh status\|apply` | the host-side SFP EEPROM (`SFP_HOST_DDM`, `docs/SETTINGS.md`): `status` is the key, the kernel request and its state; `apply` is `apply.sh sfp` (on or off from the key, waits up to 10 s for the kernel). The boot runs `sfp-host-ddm.sh boot` as a PON step | `status` yes: read-only; `apply` yes |
 | `/etc/scripts/safe-mode.sh status` | the safe mode: this boot, the record, the boot count | yes: read-only |

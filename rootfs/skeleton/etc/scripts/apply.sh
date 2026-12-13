@@ -44,7 +44,7 @@
 #                          - only the VLAN keys (VLAN_CFG_TYPE, VLAN_MANU_MODE,
 #                            VLAN_MANU_TAG_VID, VLAN_MANU_TAG_PRI,
 #                            VLAN_EAPOL_UNTAGGED, OMCI_CUSTOM_MCAST bit 1,
-#                            RTK_DEVINFO_SPECVER): rebuilds
+#                            RTK_DEVINFO_SPECVER, OMCI_MCAST_VID): rebuilds
 #                            the bridge connections in place from the MIB it
 #                            holds. LIVE: the fibre stays in O5, nothing is
 #                            re-ranged;
@@ -112,7 +112,8 @@
 #
 #     apply.sh igmp      SERVICE RESTART. Restarts igmpd so it re-reads
 #                        IGMP_SNOOPING, IGMP_PON_DROP and MLD_SNOOPING (read
-#                        in svc-igmpd.sh), the
+#                        in svc-igmpd.sh, which also keeps it off for
+#                        SVLAN_TPID_8100), the
 #                        same way as ntp below. The switch goes back to
 #                        flooding for the moment the daemon is gone: its
 #                        lease on the switch is its open /dev/odi_sw.

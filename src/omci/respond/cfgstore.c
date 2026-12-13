@@ -641,6 +641,7 @@ static int cfg_num(const char *path, const char *key, int missing)
 
 static void fwdop_load(const char *cs);
 static int eapol_load(void);
+static void mcast_vid_load(void);
 
 void cfg_load_vlan_from(const char *cs)
 {
@@ -656,6 +657,7 @@ void cfg_load_vlan_from(const char *cs)
 		&& vlanCfg.vid >= 0 && pri >= 0;
 	fwdop_load(cs);
 	vlanCfg.eapol = (uint8_t)eapol_load();
+	mcast_vid_load();
 	vlanCfg.loaded = 1;
 }
 
@@ -701,6 +703,52 @@ int cfg_eapol_untagged(void)
 	if (!vlanCfg.loaded)
 		cfg_load_vlan();
 	return vlanCfg.eapol;
+}
+
+/* OMCI_MCAST_VID in CFG_ODI_PATH, odi-only: a decimal VID 2 to 4094, no sign,
+ * no spaces. Empty or absent is off. Anything else is ignored whole (0, 1, 4095,
+ * text, a longer number) and flagged for the plan to say so once. Held in
+ * vlanCfg with the other bridge keys, so a rebuild keeps the value omcid runs
+ * with and an edited file takes effect on the reload (cfg_snap_diff()). */
+static void mcast_vid_load(void)
+{
+	char v[8];
+	int n = cfg_odi_get(CFG_ODI_PATH, "OMCI_MCAST_VID", v, sizeof v);
+	int vid = 0;
+
+	vlanCfg.mcast_vid = 0;
+	vlanCfg.mcast_vid_bad = 0;
+	if (n <= 0)
+		return;
+	if (n > 4) {
+		vlanCfg.mcast_vid_bad = 1;
+		return;
+	}
+	for (int i = 0; i < n; i++) {
+		if (v[i] < '0' || v[i] > '9') {
+			vlanCfg.mcast_vid_bad = 1;
+			return;
+		}
+		vid = vid * 10 + (v[i] - '0');
+	}
+	if (vid < 2 || vid > 4094)
+		vlanCfg.mcast_vid_bad = 1;
+	else
+		vlanCfg.mcast_vid = (uint16_t)vid;
+}
+
+int cfg_mcast_vid(void)
+{
+	if (!vlanCfg.loaded)
+		cfg_load_vlan();
+	return vlanCfg.mcast_vid;
+}
+
+int cfg_mcast_vid_bad(void)
+{
+	if (!vlanCfg.loaded)
+		cfg_load_vlan();
+	return vlanCfg.mcast_vid_bad;
 }
 
 void cfg_load_vlan(void)
@@ -754,10 +802,21 @@ void cfg_show_vlan(void)
 	for (int k = 0; k < vlanCfg.nfwdop; k++)
 		out_fmt("fwdop       84/%04x built as 0x%02x (RTK_DEVINFO_SPECVER)\n",
 			(long)vlanCfg.fwdop[k].inst, (long)vlanCfg.fwdop[k].code);
+	if (vlanCfg.mcast_vid)
+		out_fmt("mcast vid   %d (OMCI_MCAST_VID: an unbridged multicast GEM, that VID only)\n",
+			(long)vlanCfg.mcast_vid);
+	else if (vlanCfg.mcast_vid_bad)
+		out("mcast vid   OMCI_MCAST_VID is not a VID 2 to 4094, ignored\n");
 	if (vlanCfg.eapol)
 		out(vlanCfg.manual ?
 		    "eapol       untagged both ways (VLAN_EAPOL_UNTAGGED)\n" :
 		    "eapol       VLAN_EAPOL_UNTAGGED set, no effect without the manual tag\n");
+	/* The switch side of SVLAN_TPID_8100 as the driver reports it, only
+	 * when it is on: a line without it prints what it always printed. */
+	if (stag8100_now() == 1)
+		out(cfg_olt_tagging() ?
+		    "svlan tpid  0x8100 (SVLAN_TPID_8100): an outer 0x8100 tag of the OLT rules is the S-tag\n" :
+		    "svlan tpid  0x8100 (SVLAN_TPID_8100), no rule planned with it: type 1 does not read the OLT rules\n");
 }
 
 /* What is safe to print. The serial is on the label and the OLT ranges on it,
@@ -1615,6 +1674,11 @@ unsigned cfg_snap_diff(const struct cfg_snap *o, const struct cfg_snap *n)
 		m |= CFGD_CUSTOM_MCAST;
 	if (o->vlan.eapol != n->vlan.eapol)
 		m |= CFGD_EAPOL;
+	/* The flag too: an unset key and an invalid value both leave the VID at 0,
+	 * and the rebuild is what says once that the value is ignored. */
+	if (o->vlan.mcast_vid != n->vlan.mcast_vid ||
+	    o->vlan.mcast_vid_bad != n->vlan.mcast_vid_bad)
+		m |= CFGD_MCAST_VID;
 	if (o->vlan.nfwdop != n->vlan.nfwdop)
 		m |= CFGD_FWDOP;
 	for (int k = 0; k < n->vlan.nfwdop && k < o->vlan.nfwdop; k++)
@@ -1665,6 +1729,7 @@ void cfg_diff_names(unsigned mask, char *out, int max)
 		{ CFGD_CUSTOM_MCAST, "OMCI_CUSTOM_MCAST" },
 		{ CFGD_FWDOP, "RTK_DEVINFO_SPECVER" },
 		{ CFGD_EAPOL, "VLAN_EAPOL_UNTAGGED" },
+		{ CFGD_MCAST_VID, "OMCI_MCAST_VID" },
 	};
 	int o = 0;
 

@@ -969,6 +969,15 @@ if [ -f "$HOST_PAUSE_SH" ]; then
 	sh "$HOST_PAUSE_SH" boot > /dev/null 2>&1 || echo "network: host-pause.sh boot failed" >&2
 fi
 
+# The S-VLAN TPID 0x8100 setting (SVLAN_TPID_8100, docs/SETTINGS.md): only
+# hands the key to the driver, which writes the registers after the
+# switch_init replay and reads them back. Nothing is written unless the key
+# is 1; bounded and returns at once.
+SVLAN_TPID_SH=${SVLAN_TPID_SH:-/etc/scripts/svlan-tpid.sh}
+if [ -f "$SVLAN_TPID_SH" ]; then
+	sh "$SVLAN_TPID_SH" boot > /dev/null 2>&1 || echo "network: svlan-tpid.sh boot failed" >&2
+fi
+
 # The resolver (DNS_SERVERS, docs/SETTINGS.md): /etc/resolv.conf is written
 # here, before any service that resolves a name (ntpd, syslogd) starts, as
 # init runs the respawn entries only after rcS. Bounded and returns at once;

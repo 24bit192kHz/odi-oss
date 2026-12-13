@@ -132,6 +132,17 @@ int odi_switch_sdkinit_verb(const char *verb)
 	}
 	odi_replay_fw_release(&fw);
 
+	/* The svlan records write SVLAN_UPLINK_PORTS as 0 (every port out of
+	 * uplink mode, as before the module-load replay of switch_init sets
+	 * them). That undoes what odi_sw_stag8100_apply() verified, so the
+	 * "stag8100" line of /proc/odi_omci must stop saying 1: the next
+	 * switch_init, or a write of the parameter after it, applies the
+	 * setting and verifies it again. */
+	if (id == ODI_SDKINIT_SVLAN && odi_sw_stag8100_active) {
+		odi_sw_stag8100_active = false;
+		ODI_SDKINIT_LOG("sdkinit verb svlan: SVLAN_UPLINK_PORTS rewritten, S-VLAN TPID 0x8100 no longer verified\n");
+	}
+
 	/* Known to this table, with nothing recorded for it: done when the
 	 * phase writes nothing (trunk, gpio), a gap otherwise. A later
 	 * capture with records for trunk replays them like any other verb.

@@ -189,6 +189,7 @@ test-host:
 	bash test/host_serdes_test.sh
 	bash test/sfp_host_ddm_test.sh
 	bash test/host_pause_test.sh
+	bash test/svlan_tpid_test.sh
 	bash test/dns_test.sh
 	bash test/tz_test.sh
 	bash test/mcast_drop_test.sh
@@ -450,6 +451,18 @@ lint:
 		exit 1; \
 	fi
 	@echo "no private-workspace references: clean"
+	@# A bare sed -i takes the next word as a backup suffix on BSD sed (macOS),
+	@# so a host-side test that uses it fails there. Use a sedi helper
+	@# (sed to a temporary file, then mv) as test/identity_test.sh does, or
+	@# sed -i.bak and delete the backup. test/qemu and rootfs_chroot_inner.sh
+	@# run on Linux or busybox only and are not checked.
+	@# The pattern takes any -i with no suffix glued to it (-i EXPR, -i -e, -i -E,
+	@# -ri), on a line that is not a comment.
+	@if git grep -n -E '^[^#]*sed( +-[A-Za-z]+)* +-[A-Za-z]*i +' -- 'test/*.sh' ':!test/rootfs_chroot_inner.sh' ':!test/qemu' tools; then \
+		echo "lint: a bare sed -i above is not portable to BSD sed -- use sedi (see test/identity_test.sh)" >&2; \
+		exit 1; \
+	fi
+	@echo "no bare sed -i in host-side tests: clean"
 	@# Paths that exist on one machine only, or in private material: a home
 	@# directory in any spelling, /root/ outside the documented remote
 	@# build directory and the container paths of the test harnesses, the

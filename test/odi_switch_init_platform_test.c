@@ -385,12 +385,98 @@ static void test_sa_moved(void)
 	CHECK(n == 1 && odi_reg_read(0x1c000U) == 0x00000011U, "already set: no further write");
 }
 
+/* Registers 0x0230cc and 0x0230c4 as a stick reads them: primary TPID
+ * 0x88a8 with the disabled second TPID 0x8100 above it, every port an
+ * S-VLAN uplink. */
+static void seed_svlan(void)
+{
+	odi_mock_reset();
+	odi_reg_write(0x230ccU, 0x810088a8U);
+	odi_reg_write(0x230c4U, 0xfU);
+}
+
+static unsigned int count_w(uint32_t addr)
+{
+	unsigned int i, n = 0;
+
+	for (i = 0; i < odi_mock.log_n; i++)
+		if (odi_mock.log[i].kind == 'W' && odi_mock.log[i].addr == addr)
+			n++;
+	return n;
+}
+
+/* A read-hook that makes the TPID register read back wrong, as a write
+ * the hardware did not take. */
+static void tpid_reads_default(uint32_t off)
+{
+	if (off == 0x230ccU)
+		odi_mock.regs[odi_mock_slot(0x230ccU)] = 0x810088a8U;
+}
+
+/* odi_switch.stag8100 (docs/SWITCH.md#s-vlan-tpid-0x8100). */
+static void test_stag8100(void)
+{
+	odi_sw_stag8100 = false;
+	odi_sw_stag8100_active = false;
+	seed_svlan();
+	odi_sw_stag8100_apply();
+	CHECK(count_w(0x230ccU) == 1 && count_w(0x230c4U) == 1 && !odi_sw_stag8100 && !odi_sw_stag8100_active,
+	      "off, defaults in the registers: nothing written (only the two seed writes), not active");
+
+	seed_svlan();
+	odi_sw_stag8100 = true;
+	odi_sw_stag8100_apply();
+	CHECK(odi_reg_read(0x230ccU) == 0x81008100U, "on: primary TPID 0x8100, the second TPID half kept");
+	CHECK(odi_reg_read(0x230c4U) == 0xeU, "on: the UNI (port 0) out of uplink mode, the other ports kept");
+	CHECK(odi_sw_stag8100_active, "on: active after the readback");
+
+	odi_mock_reset();
+	odi_sw_stag8100 = true;
+	odi_reg_write(0x230ccU, 0x81008100U);
+	odi_reg_write(0x230c4U, 0xeU);
+	odi_sw_stag8100_apply();
+	CHECK(count_w(0x230ccU) == 1 && count_w(0x230c4U) == 1 && odi_sw_stag8100_active,
+	      "on again: registers already set, no further write, still active");
+
+	/* The replay of switch_init sets every port an uplink again; the apply
+	 * after it puts the UNI out once more. */
+	odi_reg_write(0x230c4U, 0xfU);
+	odi_sw_stag8100_apply();
+	CHECK(odi_reg_read(0x230c4U) == 0xeU && odi_sw_stag8100_active, "uplink bits set again by a replay: cleared again");
+
+	odi_sw_stag8100 = false;
+	odi_sw_stag8100_apply();
+	CHECK(odi_reg_read(0x230ccU) == 0x810088a8U && odi_reg_read(0x230c4U) == 0xfU,
+	      "turned off: both registers back to their defaults");
+	CHECK(!odi_sw_stag8100_active, "turned off: not active");
+
+	/* Off after a warm restart that kept the registers: put back. */
+	seed_svlan();
+	odi_reg_write(0x230ccU, 0x81008100U);
+	odi_reg_write(0x230c4U, 0xeU);
+	odi_sw_stag8100_apply();
+	CHECK(odi_reg_read(0x230ccU) == 0x810088a8U && odi_reg_read(0x230c4U) == 0xfU && !odi_sw_stag8100_active,
+	      "off with stale registers from an earlier run: defaults put back");
+
+	/* A setting that does not read back is undone and not reported active. */
+	seed_svlan();
+	odi_sw_stag8100 = true;
+	odi_mock_read_hook = tpid_reads_default;
+	odi_sw_stag8100_apply();
+	odi_mock_read_hook = NULL;
+	CHECK(!odi_sw_stag8100_active, "readback differs: not active");
+	CHECK(odi_reg_read(0x230ccU) == 0x810088a8U && odi_reg_read(0x230c4U) == 0xfU,
+	      "readback differs: both registers put back as they were");
+	odi_sw_stag8100 = false;
+}
+
 int main(void)
 {
 	test_sequence();
 	test_cf_cfg_preserves_other_fields();
 	test_l3_off();
 	test_sa_moved();
+	test_stag8100();
 
 	if (failures) {
 		fprintf(stderr, "%d check(s) failed\n", failures);

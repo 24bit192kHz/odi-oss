@@ -20,6 +20,73 @@ listed here.
   suite now replays that OLT's frames and checks the store, the walk and the
   dump. Refs #593
 
+- Switch and OMCI: opt-in support for a line whose OLT stacks two tags that
+  both use TPID 0x8100 (an outer S-VLAN, an inner C-VLAN, no 0x88a8), with
+  the router sending only the inner tag. The new odi-only key
+  `SVLAN_TPID_8100=1` (read at boot, REBOOT class, off by default, left off by
+  a safe-mode boot) sets the kernel parameter `odi_switch.stag8100`: the
+  switch primary S-VLAN TPID (`SVLAN_TPID_CFG`) becomes 0x8100 and the host
+  port is taken out of S-VLAN uplink mode (`SVLAN_UPLINK_PORTS`). The driver
+  writes them at the end of `switch_init`, after the module-load replay that
+  sets every port an uplink again (so a later `switch_init` keeps them), reads
+  both back, and puts them back as found if they do not read as written.
+  `/proc/odi_omci` has a new line `stag8100 <0|1>`, 1 only when the setting is
+  on and verified. omcid reads that line at every rebuild of the bridge rules
+  (the OLT's provisioning, a rebuild a resumed omcid had pending,
+  `apply.sh omci`) and, only on 1, plans the class 171 tables with an outer
+  0x8100 tag as the S-tag: of two 0x8100 tags a rule names the outer is the
+  S-tag, and a tag a rule adds
+  that ends up outermost is pushed as the S-tag (the reported service: VLAN
+  1001 pushed in front of the router's VLAN 7, and taken off downstream). A
+  rule that would leave three tags is left out, said once in the omcid log,
+  and the rest of the table applied, where before the whole table was refused;
+  a rule that names a 0x88a8 tag, or that leaves the frame only a tag of its
+  own, still refuses it, and so does a tag pushed as the S-tag with its
+  priority from the DSCP (refused on an S-tag in any mode). With 0, or no line, every rule is what it was (the
+  host suite compares the descriptors). `omcli vlan` prints an `svlan tpid`
+  line while it is on, and omcid takes `-o file` in place of `/proc/odi_omci`
+  for the tests. Replaying the `svlan` verb of `/proc/odi_init` (it writes
+  `SVLAN_UPLINK_PORTS` as 0) puts the line back to `stag8100 0`, and writing
+  the parameter again does not bring it back until `switch_init` has set the
+  PON port an uplink again (the driver requires that bit before it sets the
+  flag). Off, nothing is written. Only for such lines: on a single-tagged line
+  every downstream frame was dropped with the TPID at 0x8100. igmpd is not
+  started while the key is 1, or while the driver still reports the setting
+  on (`svc-igmpd.sh`), since it takes the outer tag to be 0x88a8; the stick
+  tags and the other C-tag rules do not suit such a line. Checked in the host
+  tests against the table the reporter described, not yet on such a line.
+  The #520 table is not planned: its single-tag rule is a default rule that
+  adds a tag, and copies a priority into an S-tag. `IGMP_SNOOPING` in
+  SETTINGS.md and `apply.sh igmp` name the gate. Refs #586.
+
+- Tests: host_serdes_test no longer uses a bare `sed -i`, which BSD sed (macOS)
+  reads as a backup suffix, so `make test-host` fails on a Mac; it uses a
+  `sedi` helper as identity_test does. `make lint` now refuses a bare
+  `sed -i` (any `-i` with no suffix glued to it: `-i EXPR`, `-i -e`, `-i -E`,
+  `-ri`) in `test/*.sh` and `tools/`.
+
+- Docs: KERNEL.md names the writer of each replay table: the `rcS` step loop
+  and `rcS.pon` for the sdkinit verbs on `/proc/odi_init`, and `omci_start()`
+  in `rcs-lib.sh` (a `switch_init` write to `/proc/odi_omci`) for modload.
+
+- CI: the weekly dependency-bump job now starts `ci.yml` on its bump branch
+  (a `workflow_dispatch`, which the workflow token may send), as it already did
+  for `kernel.yml`. The pull request it opens gets no `pull_request` run,
+  because a pull request created with `GITHUB_TOKEN` triggers no workflow, so
+  it had only the checks the bump job itself ran. No secret is added. The
+  dispatch also starts the jobs `ci.yml` gates on a tag or a dispatch (`full`,
+  `reproducible`), so a bump pull request costs that build time. Not
+  exercised yet: the next scheduled run, or a manual run of the workflow,
+  shows it.
+
+- Tests: apply_test.sh `respawn_run` no longer takes an optional action
+  argument that no caller passes, which shellcheck 0.10.0 reported as SC2120
+  (the 0.11.0 CI version did not).
+
+- Tests: tz_test skips the open-failure case when it runs as root, as dns_test
+  does: root opens a file in a read-only directory, so the case measured
+  nothing (the suite had failed that case on the root-run build host).
+
 - Docs: QUALIFICATION.md gives the version of the RTL9302C switch report on
   pull request #556 (v1.20.0) and what its diagnostics bundle shows: the lane
   in sync at 11 s of uptime in `2500basex`, 1 s after the boot watch started,
@@ -569,6 +636,27 @@ listed here.
   defaults at the first boot of this image) and how to make it hold the
   identity set afterwards (`identity.sh replace --yes`, or the web UI).
   Refs #590
+
+- OMCI: new odi-only key `OMCI_MCAST_VID` (a VID 2 to 4094, off by default)
+  for an OLT that creates the multicast GEM (class 281) and never attaches it
+  to the bridge with a MAC bridge port of TP type 6: omcid had no rule for
+  that GEM, so its frames were dropped at the PON port. With the key set, and
+  only for such a class 281, omcid adds one downstream-only rule from that
+  GEM to the UNI that matches that VID alone and forwards the frames with the
+  tag unchanged, and the VLAN row of the VID with the UNI and PON ports as
+  members; the CPU port is in neither, and nothing goes upstream. A class 281
+  the OLT bridges is left alone, and so is a VID a unicast rule of the line
+  names (said once in the omcid log), which an OLT may add only once joins
+  reach it (#593); with the key unset the switch is programmed exactly as
+  before. VID 1 is refused like 0 (the switch derives a
+  VLAN row only for VIDs 2 to 4094), and a value that is not a VID is ignored
+  whole, logged once. Applied by `apply.sh omci` as a rebuild in place, no
+  re-registration; a change of the key to or from an invalid value is seen by
+  that reload too. The VID of an applied rule is published to
+  `odi_switch.service_vids` with the other VLANs of the OLT, so `MGMT_VLAN`
+  equal to it is suspended by the management VLAN guard; it is not listed
+  with the key unset or invalid, with the GEM bridged, or when a unicast rule
+  owns the VID (that rule lists it). Refs #593, Refs #457
 
 - OMCI: the private WAN connection class 249 (`WANConfigCataDeti`, which
   some vendor firmware acts on and omcid only stores) is now one of the

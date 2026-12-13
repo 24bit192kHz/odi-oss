@@ -107,6 +107,32 @@ void odi_sw_pon_isolate_apply(void);
  */
 void odi_sw_sa_moved_apply(void);
 
+/* Whether the S-VLAN TPID is 0x8100 and the UNI is not an S-VLAN uplink
+ * port, for a line whose two tags both carry TPID 0x8100
+ * (docs/SWITCH.md#s-vlan-tpid-0x8100). false (the default) leaves both
+ * registers as the boot sets them. The kernel parameter
+ * odi_switch.stag8100 (odi_switch.c) sets it.
+ */
+extern bool odi_sw_stag8100;
+
+/* Whether the registers held what odi_sw_stag8100 asks for when
+ * odi_sw_stag8100_apply() last read them back: true only with
+ * odi_sw_stag8100 set and both registers verified. The one fact omcid may
+ * rely on to plan an S-tag over a C-tag (/proc/odi_omci, "stag8100"), once it
+ * does; the svlan verb of odi_init clears it (odi_switch_sdkinit.c).
+ */
+extern bool odi_sw_stag8100_active;
+
+/* Writes the primary S-VLAN TPID (SVLAN_TPID_CFG) and the UNI bit of
+ * SVLAN_UPLINK_PORTS to what odi_sw_stag8100 asks for (0x8100 and clear, or
+ * 0x88a8 and set), only where a register differs, reads both back and sets
+ * odi_sw_stag8100_active. A readback that differs puts both registers back
+ * as they were and logs it. Run after the module-load replay, which sets
+ * every port an uplink again, and on a change of the parameter. Idempotent;
+ * the caller holds odi_switch_lock.
+ */
+void odi_sw_stag8100_apply(void);
+
 /* Whether the host port runs the 1000BASE-X auto-negotiation (clause 37)
  * with the host: true (the default, what the stock image and every host
  * seen so far run) or false, the PCS forced to 1000BASE-X full duplex for a

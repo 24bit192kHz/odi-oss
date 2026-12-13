@@ -537,6 +537,11 @@ static int odi_omci_proc_show(struct seq_file *seq, void *v)
 			seq_printf(seq, " type=%u pid=%u", odi_omci_regs[i].type, odi_omci_regs[i].pid);
 	spin_unlock_irqrestore(&odi_omci_reg_lock, flags);
 	seq_printf(seq, "\n");
+	/* 1 only when odi_switch.stag8100 is on and both registers read back
+	 * as written: the signal omcid plans an S-tag over a C-tag on, read
+	 * at every rebuild of its rules (src/omci/respond/apply_bridge.c).
+	 */
+	seq_printf(seq, "stag8100 %u\n", READ_ONCE(odi_sw_stag8100_active) ? 1U : 0U);
 	seq_printf(seq, "frames_delivered %u\n", odi_omci_cnt_frames_delivered);
 	seq_printf(seq, "dropped_unregistered %u\n", odi_omci_cnt_dropped_unregistered);
 	seq_printf(seq, "unicast_fail %u\n", odi_omci_cnt_unicast_fail);

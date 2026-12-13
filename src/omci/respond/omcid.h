@@ -246,6 +246,11 @@ int uni_link_state(void);
 extern const char *bridge_mac_path;
 /* The PON state number from gpon_proc_path, -1 when unreadable. */
 int onu_state_now(void);
+/* The file the switch driver reports the S-VLAN TPID setting in, the
+ * stag8100 line of /proc/odi_omci (-o, test only), and that line: 1 on and
+ * verified, 0 off, -1 not there (apply_bridge.c). */
+extern const char *omci_proc_path;
+int stag8100_now(void);
 uint32_t uptime_cs(void);
 /* ANI-G attribute 10/14 value of the DDM power word `type` (5 Tx, 6 Rx),
  * dBm in 0.002 dB steps; -1 when the driver cannot be read. */
@@ -847,6 +852,11 @@ struct onu_vlan_cfg {
 	uint8_t manual;                      /* type 1, mode 1, vid and pri present */
 	uint8_t loaded;
 	uint8_t eapol;                       /* VLAN_EAPOL_UNTAGGED=1 in odi.conf */
+	/* OMCI_MCAST_VID in odi.conf: the VID of an unbridged multicast GEM,
+	 * 2 to 4094, 0 off. mcast_vid_bad: the key is set to something else
+	 * and is ignored (said once, by the plan). */
+	uint16_t mcast_vid;
+	uint8_t mcast_vid_bad;
 	/* RTK_DEVINFO_SPECVER, the stock FwdOp override (cfgstore.c): class 84
 	 * instance and the code to build it with. nfwdop -1: malformed, off. */
 	int nfwdop;
@@ -984,6 +994,7 @@ struct cfg_snap {
 #define CFGD_CUSTOM_MCAST (1u << 23)
 #define CFGD_FWDOP        (1u << 24)
 #define CFGD_EAPOL        (1u << 25)
+#define CFGD_MCAST_VID    (1u << 27)
 /* VLAN class: the four keys that pick how a connection is tagged. */
 #define CFGD_VLAN_TYPE  (1u << 12)
 #define CFGD_VLAN_MODE  (1u << 13)
@@ -1067,6 +1078,12 @@ int cfg_olt_tagging(void);
  * untagged under the manual tag. Whether it applies is up to the caller, which
  * needs cfg_manual_vid() >= 0. */
 int cfg_eapol_untagged(void);
+/* OMCI_MCAST_VID (odi.conf), loaded with the VLAN keys: the VID 2 to 4094 of
+ * the frames of a multicast GEM the OLT never attached to the bridge, 0 when
+ * off. cfg_mcast_vid_bad() is 1 when the key is set to anything else (it is
+ * then ignored whole). */
+int cfg_mcast_vid(void);
+int cfg_mcast_vid_bad(void);
 uint32_t cfg_fwdop(uint16_t inst, uint32_t olt_code);
 void cfg_load_report(void);
 void cfg_load_report_from(const char *cs, const char *hs, const char *sw,
