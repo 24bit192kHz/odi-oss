@@ -852,6 +852,14 @@ speaks. `HOST_SERDES` picks another:
   below). So auto-negotiation off is what that router needs, not a
   property of the lane, and it is a setting that works there, not an
   explanation.
+  What has been seen on hosts, from reports (`docs/QUALIFICATION.md`, "Host
+  side"): the MikroTik RB5009 of the measurement above, and an RTL9302C switch
+  on OpenWrt ([pull request #556](https://github.com/AndreZiviani/odi-oss/pull/556#issuecomment-7667186713), for both
+  `2500basex` and `hisgmii`), linked with their own auto-negotiation off and
+  the speed forced to 2.5G, and that reporter writes that with it on the port
+  did not come up properly after a full power-cycle; the one exception on
+  file is the OpenWrt RB5009 of #554, which linked at 2500baseX with
+  auto-negotiation on and came back after a warm reboot.
 - `hisgmii`: HiSGMII (3.125 Gbaud), the MAC forced to 1000 Mb/s, the
   1000BASE-X PCS powered down and the port forced. This is the mode the
   stock firmware calls `LAN_SDS_MODE` 4 ("2500Mbps HiSGMII PHY"); it is not
@@ -892,10 +900,7 @@ port mode from that page (Linux phylink and its SFP driver, for example)
 may run its port at 1000BASE-X whatever `HOST_SERDES` says; a host whose
 port mode is set by hand (a router SFP port forced to 2.5G, as in the
 measurement above) is not affected. This is a caution, not a measured
-failure: the one phylink host that has been tried against `2500basex`, an
-OpenWrt router with the `mvpp2` driver (#554), linked at 2.5G
-while its `ethtool -m` read the 1300 MBd page of the board; whether phylink
-took the mode from that page or from the router configuration is not known.
+failure. The only report that names phylink is a MikroTik RB5009 on OpenWrt 25.12 (`mvpp2`, phylink) with an HSGQ v08 ([#554](https://github.com/AndreZiviani/odi-oss/issues/554)); the report of the RTL9302C switch on OpenWrt does not say which driver runs its port. It read `HSGQ` / `HSGQ-XPON-Stick` at 1300 MBd (1000BASE-LX) from the module and still linked at 2500baseX with auto-negotiation on. The report does not say whether the host selected 2.5G itself or was told to; mainline Linux (`drivers/net/phy/sfp.c`, 6.18.63) has a quirk that adds 2500baseX for exactly that vendor and model string pair, which would explain it, but whether the OpenWrt kernel carries it was not checked. So the caution stands for a module that reports any other vendor and model.
 
 The HSGQ XPON stick is the same board as far as this image can see (the
 same U-Boot, environment and flash layout), and its stock firmware runs

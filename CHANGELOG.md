@@ -5,6 +5,23 @@ listed here.
 
 ## Unreleased
 
+- Docs: QUALIFICATION.md adds #554, an HSGQ v08 in a MikroTik RB5009 on
+  OpenWrt at 2.5G on v1.19.0: the board, the host, `2500basex`, the
+  host-side diagnostics and the reporter's line.
+  The phylink row (a Linux host that picks its mode from the module EEPROM)
+  is Community-reported now, with what is and is not known about why that
+  host chose 2.5G, and SETTINGS.md no longer says no Linux host was tried.
+  A report on pull request #556 (an RTL9302C switch on OpenWrt, an HSGQ v08
+  in `2500basex` and `hisgmii`, auto-negotiation off and the speed forced to
+  2.5G) is a new Host side row and part of the evidence of both SerDes rows and
+  of the board row, and the "Host port SerDes mode" section of SETTINGS.md
+  says which hosts linked with auto-negotiation off and the one that linked
+  with it on.
+  Two sentences of that text are corrected: the #545 shaper setting of #554
+  was applied by the reporter's router at run time, not by hand, and the
+  RB5009 of #554 is the only report that names phylink, not the one phylink
+  host tried (the RTL9302C report does not say which driver runs its port).
+
 - Releases: confd v1.23.0 and metricsd v1.13.0. The web UI shows the device
   name on the sign-in page too (`docs/SETTINGS.md`, `ODI_DEVICE_NAME`, said it
   keeps the fixed text there) and no longer flashes the default name first,
