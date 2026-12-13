@@ -365,7 +365,8 @@ fuzz-omci-replay:
 	$(MAKE) -s -C src/omci/fuzz replay
 
 # The rcS action trace: what rcS executes and writes under /proc, for
-# three flag sets, against test/fixtures/rcs-trace-*.txt. Not part of `test`:
+# four flag sets (none, breadcrumbs, confirm-arp, confirm-arp-empty), against
+# test/fixtures/rcs-trace-*.txt. Not part of `test`:
 # it needs a built busybox and a container allowed to ptrace.
 test-rcs:
 	bash test/rcs_trace_test.sh
