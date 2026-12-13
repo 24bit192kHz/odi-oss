@@ -11,6 +11,12 @@ listed here.
   The phylink row (a Linux host that picks its mode from the module EEPROM)
   is Community-reported now, with what is and is not known about why that
   host chose 2.5G, and SETTINGS.md no longer says no Linux host was tried.
+  A report on pull request #556 (an RTL9302C switch on OpenWrt, an HSGQ v08
+  in `2500basex` and `hisgmii`, auto-negotiation off and the speed forced to
+  2.5G) is a new Host side row and part of the evidence of both SerDes rows and
+  of the board row, and the "Host port SerDes mode" section of SETTINGS.md
+  says which hosts linked with auto-negotiation off and the one that linked
+  with it on.
 
 - Releases: confd v1.23.0 and metricsd v1.13.0. The web UI shows the device
   name on the sign-in page too (`docs/SETTINGS.md`, `ODI_DEVICE_NAME`, said it
