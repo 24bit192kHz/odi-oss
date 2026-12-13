@@ -5,6 +5,16 @@ listed here.
 
 ## Unreleased
 
+- CI: the weekly dependency-bump job now starts `ci.yml` on its bump branch
+  (a `workflow_dispatch`, which the workflow token may send), as it already did
+  for `kernel.yml`. The pull request it opens gets no `pull_request` run,
+  because a pull request created with `GITHUB_TOKEN` triggers no workflow, so
+  it had only the checks the bump job itself ran. No secret is added. The
+  dispatch also starts the jobs `ci.yml` gates on a tag or a dispatch (`full`,
+  `reproducible`), so a bump pull request costs that build time. Not
+  exercised yet: the next scheduled run, or a manual run of the workflow,
+  shows it.
+
 - Tests: apply_test.sh `respawn_run` no longer takes an optional action
   argument that no caller passes, which shellcheck 0.10.0 reported as SC2120
   (the 0.11.0 CI version did not).

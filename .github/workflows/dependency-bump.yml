@@ -122,16 +122,22 @@ jobs:
 
       # The pull request above starts no workflow (see "Kernel pin: fetch and
       # verify"), but a workflow_dispatch sent with GITHUB_TOKEN does start
-      # one. kernel.yml then builds the bumped kernel on the bump branch, the
-      # build a pull request that changes kernel/ gets by itself. Only the
+      # one. ci.yml runs on the bump branch first: the same jobs a pull
+      # request gets (cppcheck, the sanitizer run, diag, qemu), which this job
+      # does not run, plus the tag-only jobs, which a dispatch also starts.
+      # Its checks attach to the head commit of the branch, so they show on
+      # the pull request. kernel.yml then builds the bumped kernel, the build
+      # a pull request that changes kernel/ gets by itself. Only the
       # two pins of its paths filter that tools/bump-deps.sh rewrites are
       # looked at; a bump of busybox alone compiles no kernel.
-      - name: Start kernel.yml on the bump branch
+      - name: Start ci.yml and kernel.yml on the bump branch
         if: steps.diff.outputs.changed == '1'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           branch=$(git rev-parse --abbrev-ref HEAD)
+          gh workflow run ci.yml --ref "$branch"
+          echo "dependency-bump: ci.yml started on $branch"
           if git diff --quiet HEAD~1 HEAD -- kernel/618/fetch.sh toolchain/images.env; then
             echo "dependency-bump: kernel and toolchain pins unchanged, no kernel build"
           else
