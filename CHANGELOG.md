@@ -5,6 +5,16 @@ listed here.
 
 ## Unreleased
 
+- omcid: `omcli mib` (and `omcicli mib get` for the classes it does not print
+  in the stock shape) lists every row of a table attribute, one numbered line
+  each, after the other attributes. It printed only the last row the OLT
+  wrote, so a multicast GEM interworking TP (class 281) whose IPv4 address
+  table held seven rows, the 224/4 range and one per group, showed only the
+  last group, and a deleted row still showed (as the delete). The store and
+  what the OLT reads back (Get, Get-Next) were already right; the `tables`
+  suite now replays that OLT's frames and checks the store, the walk and the
+  dump. Refs #593
+
 - Docs: QUALIFICATION.md gives the version of the RTL9302C switch report on
   pull request #556 (v1.20.0) and what its diagnostics bundle shows: the lane
   in sync at 11 s of uptime in `2500basex`, 1 s after the boot watch started,
