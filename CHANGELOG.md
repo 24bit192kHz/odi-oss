@@ -60,6 +60,33 @@ listed here.
   suite now replays that OLT's frames and checks the store, the walk and the
   dump. Refs #593
 
+- OMCI: `OMCI_MCAST_VID`, and the multicast tag control of a profile (ME 309
+  attribute 16), no longer stand down for a VID that an extended VLAN discard
+  names. A discard is an upstream ACL row on the UNI ports with no downstream
+  row and no VLAN row, so there is nothing for the multicast rule to share a
+  row with. A unicast rule that names the VID in a filter or a tag it adds
+  still stands them down, now written up in SETTINGS.md with the reason. The
+  VLAN list kept off the management VLAN still counts a discarded VID. Refs #596.
+
+- OMCI: `OMCI_MCAST_VID` reads leading zeros as the other numeric keys of
+  omcid do: `0210` is 210 and `02104` is 2104, where `0210` was accepted and
+  `02104` refused for its length. A value past 4094, with a sign or a space, or
+  of more than 7 characters (zeros included) is still ignored whole. Refs #596.
+
+- Docs and tests: with `SVLAN_TPID_8100=1`, a class 171 default row that passes
+  its frames builds no rule, as without the setting, and is not refused as an
+  explicit single-tag pass row is: a default names no frame, and refusing it
+  would refuse every table that passes what it does not name. The tagged
+  frames no row names get the port forward-all rule (class 84 plan), which SETTINGS.md already
+  says do not suit such a line. A host test pins the #586 table with passing
+  defaults. Refs #588.
+
+- OMCI: with `SVLAN_TPID_8100=1` and the stick on Router tags
+  (`VLAN_CFG_TYPE` 1, the manual modes), the omcid log no longer says that an
+  outer 0x8100 tag is planned as the S-tag, which nothing is in that mode (the
+  class 171 tables are not read); it says the setting is on and no class 171
+  rule is planned with it, as `omcli vlan` already did. Refs #588.
+
 - Switch and OMCI: opt-in support for a line whose OLT stacks two tags that
   both use TPID 0x8100 (an outer S-VLAN, an inner C-VLAN, no 0x88a8), with
   the router sending only the inner tag. The new odi-only key

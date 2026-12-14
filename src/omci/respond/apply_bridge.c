@@ -1390,15 +1390,19 @@ int stag8100_now(void)
 static void ev_note_s8100(int on)
 {
 	static int said;
+	/* 0 off, 1 on and read, 2 on while VLAN_CFG_TYPE 1 means the class 171
+	 * tables are not read (cfg_olt_tagging()), so nothing is planned with it. */
+	int state = on ? (cfg_olt_tagging() ? 1 : 2) : 0;
 
 	/* Nothing is said while it is off and was never on, so a line without
 	 * the setting logs what it always logged. */
-	if (on == said)
+	if (state == said)
 		return;
 	out_fmt("   ext vlan: S-VLAN TPID %s (stag8100 %d): %s\n", on ? "0x8100" : "0x88a8",
-		(long)on, on ? "an outer 0x8100 tag is planned as the S-tag" :
-			       "the S-tag is a 0x88a8 tag again");
-	said = on;
+		(long)on, state == 1 ? "an outer 0x8100 tag is planned as the S-tag" :
+			  state == 2 ? "set, but no class 171 rule is planned with it: VLAN_CFG_TYPE 1 does not read the OLT rules" :
+				       "the S-tag is a 0x88a8 tag again");
+	said = state;
 }
 
 /* The first entry that was not a plan, of the table being read. */
@@ -1882,6 +1886,8 @@ static int ev_add_out(int n, const struct ev_rule *er, const struct evtocd_plan 
 	return n;
 }
 
+static const char ev_discard_kind[] = "ext-vlan discard";
+
 static int ev_add_drop(int n, const struct ev_drop *dr, int pri)
 {
 	struct ev_out *o;
@@ -1896,7 +1902,7 @@ static int ev_add_drop(int n, const struct ev_drop *dr, int pri)
 	o->pri = pri;
 	o->inst = dr->inst;
 	o->entry = dr->entry;
-	o->kind = "ext-vlan discard";
+	o->kind = ev_discard_kind;
 	return n + 1;
 }
 
@@ -2041,13 +2047,28 @@ static int ev_for_port(const struct ev_ing *ev, uint16_t bp, unsigned pmask,
  * rebuild named, which is why the plan is made when the multicast ports'
  * pass begins. */
 static uint8_t uc_vids[MCV_VIDMAP_BYTES];
+/* The same, without the VIDs only an extended VLAN discard names. A discard
+ * is an upstream ACL row on the UNI ports: it has no downstream row and no
+ * VLAN row (bdgconn_derive() is not asked for it, SWITCH.md "Extended VLAN
+ * rules"), so a multicast rule on its VID has nothing to share a row with.
+ * The multicast tag plan and OMCI_MCAST_VID read this one; the management
+ * VLAN list (svc_vids_publish()) reads uc_vids, where a discarded VID is
+ * still a VLAN of the OLT. */
+static uint8_t uc_row_vids[MCV_VIDMAP_BYTES];
+
+static void uc_mark(const struct omci_vlan_oper *vr, int discard)
+{
+	mcv_mark(uc_vids, vr);
+	if (!discard)
+		mcv_mark(uc_row_vids, vr);
+}
 /* The VLAN (ANI) of the profile's access control rows of this rebuild, which
  * svc_vids_publish() also counts as VLANs of the OLT. */
 static uint16_t mc_ani[32];
 static int mc_nani;
 /* The rule mcast_vid_install() applied in this rebuild (OMCI_MCAST_VID), for
  * svc_vids_publish(); mcast_vid_on is 0 when none was. It is not in uc_vids:
- * mcast_vid_install() reads uc_vids to see whether a unicast rule owns the
+ * mcast_vid_install() reads uc_row_vids to see whether a unicast rule owns the
  * VID. */
 static struct mcv_rule mcast_vid_rule;
 static int mcast_vid_on;
@@ -2081,7 +2102,7 @@ static void mcast_tag_plan(void)
 	in.force_strip = (custom_mcast & CUSTOM_MCAST_DS_UNTAGGED) != 0 ||
 			 mcast_tagstrip();
 	in.ani = ani;
-	in.unicast = uc_vids;
+	in.unicast = uc_row_vids;
 	if (mcast_ds_tag_input(in.tci, ani, 32, &in.nani)) {
 		mc_nani = in.nani;
 		mcv_vid0_strip = mcv_vid0_strips(in.tci, in.force_strip);
@@ -2123,7 +2144,7 @@ static int eapol_install(const int *ingress, const int *ingress_bridge,
 		out_fmt("   [%s] 47/%04x gem %d rule %s vid %d pri %d\n",
 			apply_hw ? "hw" : "dry", (long)eapol_at.bp, (long)eapol_at.port,
 			rules[k].kind, (long)rules[k].vid, (long)rules[k].pri);
-		mcv_mark(uc_vids, &rules[k].vr);
+		uc_mark(&rules[k].vr, 0);
 		for (int g = 0; g < ning; g++) {
 			if (ingress_bridge[g] != eapol_at.bridge)
 				continue;
@@ -2504,7 +2525,7 @@ static int mcast_vid_install(const struct omci_class *c47, const struct omci_cla
 		dir = row_u32(ctp, c268, 3);
 		if (!(dir & OMCI_DIR_DS))
 			continue;
-		if (uc_vids[vid >> 3] >> (vid & 7) & 1u) {
+		if (uc_row_vids[vid >> 3] >> (vid & 7) & 1u) {
 			if (mcast_vid_skip_said != vid && !skipped)
 				out_fmt("   mcast: OMCI_MCAST_VID %d is a VLAN of a unicast rule of "
 					"the line, not applied\n", (long)vid);
@@ -2540,7 +2561,7 @@ static int bdgconn_plan(void)
 	int ning = 0, added = 0, mvid, nev = 0;
 
 	for (unsigned i = 0; i < sizeof uc_vids; i++)
-		uc_vids[i] = 0;
+		uc_vids[i] = uc_row_vids[i] = 0;
 	mcast_vid_on = 0;
 	if (!c47 || !c266 || !c268 || !c281 || !c84)
 		return -1;
@@ -2806,7 +2827,7 @@ static int bdgconn_plan(void)
 				apply_hw ? "hw" : "dry", (long)r->inst, (long)port,
 				rules[k].kind, (long)rules[k].vid, (long)rules[k].pri);
 			if (tpType != 6)
-				mcv_mark(uc_vids, &rules[k].vr);
+				uc_mark(&rules[k].vr, 0);
 			for (int g = 0; g < ning; g++) {
 				/* Only ingresses of the SAME bridge. Two bridges are
 				 * covered only by the ISP2 fixture in QEMU; every stick
@@ -2854,9 +2875,9 @@ static int bdgconn_plan(void)
 					out_fmt("   [%s] 47/%04x gem %d rule %s vid %d pri %d\n",
 						apply_hw ? "hw" : "dry", (long)r->inst, (long)port,
 						o->kind, (long)o->vid, (long)o->pri);
-					mcv_mark(uc_vids, &o->us);
+					uc_mark(&o->us, o->kind == ev_discard_kind);
 					if (o->has_ds)
-						mcv_mark(uc_vids, &o->ds);
+						uc_mark(&o->ds, 0);
 					id = bdgconn_add(ingress[g], (uint16_t)port, OMCI_DIR_US, &o->us);
 					if (id >= 0)
 						added++;
@@ -2876,7 +2897,7 @@ static int bdgconn_plan(void)
 					out_fmt("   [%s] 47/%04x gem %d rule %s vid %d pri %d\n",
 						apply_hw ? "hw" : "dry", (long)r->inst, (long)port,
 						rest[k].kind, (long)rest[k].vid, (long)rest[k].pri);
-					mcv_mark(uc_vids, &rest[k].vr);
+					uc_mark(&rest[k].vr, 0);
 					added += bp_install(ingress[g], (uint16_t)port, dir,
 							    &rest[k], split_pmask, unmarked);
 				}

@@ -1607,7 +1607,7 @@ check "key empty: every descriptor as with no key" \
 check "key empty: nothing said about the key" "$(grep -c 'OMCI_MCAST_VID' /tmp/omcid-171-mcv-empty.log)" "0"
 
 # (d) invalid values are ignored whole, and said once.
-for bad in 0 1 4095 abc 02104 21040 -5 " 2104"; do
+for bad in 0 1 4095 abc 21040 -5 " 2104" 0000 000000002104; do
 	mcv_run bad unbridged "OMCI_MCAST_VID=$bad"
 	check "OMCI_MCAST_VID='$bad': every descriptor as with no key" \
 		"$(mcv_dry /tmp/omcid-171-mcv-bad.log)" "$(mcv_dry /tmp/omcid-171-mcv-unset.log)"
@@ -1615,6 +1615,44 @@ for bad in 0 1 4095 abc 02104 21040 -5 " 2104"; do
 	check "OMCI_MCAST_VID='$bad': said once that it is ignored" \
 		"$(grep -c 'OMCI_MCAST_VID is not a VID 2 to 4094, ignored' /tmp/omcid-171-mcv-bad.log)" "1"
 done
+
+# (d2) leading zeros are read as the other numeric keys read them: 0210 and
+# 02104 are 210 and 2104, whatever their length up to the buffer.
+for z in "0210:210" "02104:2104" "002104:2104"; do
+	mcv_run zero unbridged "OMCI_MCAST_VID=${z%%:*}"
+	check "OMCI_MCAST_VID=${z%%:*}: one rule, VID ${z##*:}" \
+		"$(mcv_lines /tmp/omcid-171-mcv-zero.log)" "281/8ffe gem 4094 rule mcast-vid vid ${z##*:} pri -1"
+	check "OMCI_MCAST_VID=${z%%:*}: nothing said about the key being ignored" \
+		"$(grep -c 'OMCI_MCAST_VID is not a VID' /tmp/omcid-171-mcv-zero.log)" "0"
+done
+
+# (e) a VID the OLT table only discards (an upstream ACL row on the UNI ports:
+# no downstream row, no VLAN row) is not a VLAN a unicast rule owns: the key
+# is applied. A translation that names the same VID is one, and stands it down.
+DROP2104=f8000000841c0000c00f8000000f8000
+TRANS2104=f8000000841c0000400f800000082c14
+mcv_table() { # <name> <entry>...: the unbridged session, type 0, the entries and the default discards
+	n=$1; shift
+	printf 'OMCI_MCAST_VID=2104\n' > /var/config/odi.conf
+	# shellcheck disable=SC2086
+	sessionx 8100 8100 "$@" "$DEF1" "$DEF2" | awk 'substr($0, 9, 8) == "002f0ffe" { next } { print }' > "/tmp/s171-$n.txt"
+	store 0 0
+	run171 "$n" "/tmp/s171-$n.txt"
+}
+mcv_table mcv-drop "$DROP2104"
+check "a discard of VID 2104 is in the table (an ACL rule)" \
+	"$(rebuild /tmp/omcid-171-mcv-drop.log 0 | grep -c 'ext-vlan discard vid 2104')" "1"
+check "OMCI_MCAST_VID 2104 beside a discard of 2104: the key is applied" \
+	"$(mcv_lines /tmp/omcid-171-mcv-drop.log)" "281/8ffe gem 4094 rule mcast-vid vid 2104 pri -1"
+check "and nothing is said about a unicast rule owning the VID" \
+	"$(grep -c 'is a VLAN of a unicast rule of the line' /tmp/omcid-171-mcv-drop.log)" "0"
+mcv_table mcv-trans "$TRANS2104"
+check "OMCI_MCAST_VID 2104 beside a translation of 2104: stands down, as before" \
+	"$(mcv_lines /tmp/omcid-171-mcv-trans.log)" ""
+check "and says so once" \
+	"$(grep -c 'OMCI_MCAST_VID 2104 is a VLAN of a unicast rule of the line, not applied' /tmp/omcid-171-mcv-trans.log)" "1"
+store 0 0
+rm -f /var/config/odi.conf
 
 # (b) key 2104, unbridged: one downstream-only rule per UNI-side ingress.
 mcv_run on unbridged "OMCI_MCAST_VID=2104"
@@ -2029,6 +2067,31 @@ check "stag8100 0: every descriptor and log line as with no stag8100 line" \
 	"$(dryblock /tmp/omcid-171-qinqn.log; grep -o 'ext vlan.*' /tmp/omcid-171-qinqn.log)"
 check "stag8100 0: nothing said about the setting" "$(grep -c 'S-VLAN TPID' /tmp/omcid-171-qinq0.log)" "0"
 
+# The same table with the two default rules passing instead of discarding
+# (G.988 9.3.13: a default row is the rule of the frames no other row names,
+# and "pass" is the state of a table that says nothing about them). A default
+# builds no rule of its own, with the setting as without it, so the table
+# applies as it did with the discards and nothing is refused or left out for
+# them; the tagged frames no row names get the port forward-all rule, where
+# the discards left them none; the explicit single-tag pass below is refused because it NAMES a frame
+# and leaves it as a single 0x8100 tag. What the frames no row names do is for
+# the class 84 rules, which the settings docs say do not suit such a line.
+QINQP="${QINQ% $DEF1 $DEF2} $PASS1 $PASS2"
+# shellcheck disable=SC2086
+sessionx 8100 8100 $QINQP > /tmp/s171-qinqd.txt
+run171s qinqd 1 /tmp/s171-qinqd.txt
+check "stag8100 1, the #586 table with passing defaults: the same rules, and forward-all for the tagged frames no row names" \
+	"$(rebuild /tmp/omcid-171-qinqd.log 0)" "$QINQ_RULES
+47/1002 gem 657 rule forward-all vid -1 pri -1"
+check "and no default rule is refused or left out" \
+	"$(grep -c 'a default rule\|OLT rule not applied' /tmp/omcid-171-qinqd.log)" "0"
+check "and only the three-tag rows are left out, as with the discards" \
+	"$(grep -c 'ext vlan 171/0001 entry [0-9]*: 8 entries left out (a rule that leaves three tags on the frame), the rest applied' \
+		/tmp/omcid-171-qinqd.log)" "1"
+run171s qinqd0 0 /tmp/s171-qinqd.txt
+check "stag8100 0, the same table: refused on the double-tag rows, as without defaults" \
+	"$(grep -c 'OLT rule not applied (a double-tag rule on two tags of one kind), transparent' /tmp/omcid-171-qinqd0.log)" "1"
+
 # A refusal other than three tags still refuses the table: the #586 table and
 # a row that passes C-VID 7 on alone, which would come back as an S-tag.
 # shellcheck disable=SC2086
@@ -2064,6 +2127,18 @@ run171s qinq1s0 0 /tmp/s171-qinq1s.txt
 check "stag8100 0, the #29 table: the add-tag rule, as before" \
 	"$(rebuild /tmp/omcid-171-qinq1s0.log 0)" "47/0ffe gem 4094 rule manual-pass vid 100 pri 0
 47/1002 gem 657 rule manual-add vid 100 pri 0"
+
+# On Router tags (VLAN_CFG_TYPE 1, the manual modes) the class 171 tables are
+# not read, so the setting plans nothing there: the log says that, and not that
+# an outer 0x8100 tag is planned as the S-tag (omcli vlan says the same).
+store 1 1
+run171s qinqt1 1 /tmp/s171-qinq1s.txt
+check "stag8100 1 on VLAN_CFG_TYPE 1: said once as set and not used" \
+	"$(grep -c 'ext vlan: S-VLAN TPID 0x8100 (stag8100 1): set, but no class 171 rule is planned with it: VLAN_CFG_TYPE 1 does not read the OLT rules' \
+		/tmp/omcid-171-qinqt1.log)" "1"
+check "and it does not say a tag is planned as the S-tag" \
+	"$(grep -c 'is planned as the S-tag' /tmp/omcid-171-qinqt1.log)" "0"
+store 0 0
 
 # The #520 table, as that OLT sent it at OMCC 160: the double- and single-tag
 # default rules add VLAN 1001 (priority and TPID copied), and untagged frames
