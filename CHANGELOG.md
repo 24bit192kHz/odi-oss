@@ -5,6 +5,46 @@ listed here.
 
 ## Unreleased
 
+- Management VLAN: a stick the OLT never provisioned (no fibre, the laser
+  off, or before the first bridge rule) now answers on it tagged. The frames
+  it sent on `mgmt` left the host port untagged there, so the router received
+  its replies in its untagged VLAN; on a provisioned stick they were tagged.
+  The one switch state between the two that bears on it (read from the code,
+  and measured) is the untag set of the VLAN row of the VID (every egress tag mode is 0 in
+  both): the boot leaves every row with all ports untagged, and only the
+  OLT's provisioning (cmd 51) rewrote rows 2 to 4094 with none, which is why
+  the design measurement, taken on a provisioned stick, needed no VLAN row.
+  `odi_switch.mgmt_vlan` now also holds the row of its VID with the host port
+  out of the untag set, against every later write of it (the boot sweep, both
+  passes of every cmd 51, a service leaving), and gives the row back exactly
+  as the boot or the provisioning left it when the VLAN goes off or moves, or
+  once the service list omcid writes at the end of a rebuild says a service
+  of the OLT holds the VID (between that rebuild's cmd 51 and the list, the
+  service's row has the host port out of its untag set too, as its frames
+  from the host are still trapped then). Only that bit of that row changes;
+  outside that window no other traffic is tagged differently. Host tests:
+  the order of the row and the rules (`test/odi_switch_mgmt_test.c`), and
+  the row against the boot
+  sweep, cmd 51 before and after the VLAN, a MIB reset, a service taking
+  the VID and a row read or write that times out
+  (`test/odi_switch_mgmt_row_test.c`, new). On the ISP2
+  stick, laser off: the requests on the VLAN left untagged with the row as
+  the boot left it, tagged with only the host port bit cleared by hand, and
+  tagged with this image, which holds the row; provisioned, tagged before
+  and after. docs/SWITCH.md, "The VLAN row". Refs #457
+
+- `tools/mgmt-vlan/egress-probe.sh`: a measurement, run by hand on a stick,
+  of whether the frames the stick sends on its management VLAN leave the
+  host port tagged, and which switch state decides it. It sets `MGMT_VLAN`
+  and `MGMT_VLAN_ADDR`, applies them, reads the VLAN row of the VID (and a
+  reference row) through the table engine with the egress tag modes and the
+  VLAN, S-VLAN, isolation and ACL registers around them, and pings an
+  address nobody holds out of `mgmt` while the far side captures; when the
+  row still has the host port in its untag set, it clears that one bit for a
+  second round of pings and puts it back. It puts the keys and the row back
+  on every way out (`restore` after a SIGKILL). Host test:
+  `test/egress_probe_test.sh`. Nothing in the image uses it. Refs #457
+
 - Docs: SETTINGS.md says ME 7 reports image 0 active and committed on a trial
   boot too, while `sw_commit` still names the other slot; it does not follow
   `sw_commit`, so the OLT sees no change at commit or fall-back. The `live`

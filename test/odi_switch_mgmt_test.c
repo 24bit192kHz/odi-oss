@@ -7,6 +7,12 @@
  * registers around them, a change of VID, the refusals, a failed write, and
  * the frame test the RX hooks use.
  *
+ * The VLAN row of the VID (odi_sw_vlan_mgmt_row(), odi_switch_cf.c) is
+ * modelled here by the VID it holds, each change logged in the write order
+ * as table TBL_ROW: taken before the first ACL write, given back after the
+ * last. test/odi_switch_mgmt_row_test.c checks the row itself against the
+ * boot sweep and cmd 51.
+ *
  * As in odi_switch_acl_probe_test.c, a rule is checked by what it MATCHES:
  * a small matcher built from the plane semantics (ones plane: bits that must
  * be 1, zeros plane: bits that must be 0) is asked about frames, the key
@@ -51,6 +57,47 @@ int odi_switch_table_write(uint32_t table, uint32_t index, const uint32_t *data,
 	else
 		abort();
 	return 0;
+}
+
+/* The VLAN row hold, as odi_switch_cf.c keeps it: the VID held (0 none);
+ * a take logs TBL_ROW with the VID, a give-back TBL_ROW with 0. A take
+ * fails (the row read) when it is the write tw_fail_at names, and then
+ * holds nothing. */
+#define TBL_ROW		0xffffU
+static uint32_t row_vid;
+
+static void row_log(uint32_t vid)
+{
+	if (ntw < MAX_TW) {
+		tw[ntw].table = TBL_ROW;
+		tw[ntw].index = vid;
+		tw[ntw].w0 = 0;
+	}
+	ntw++;
+}
+
+int odi_sw_vlan_mgmt_row(uint32_t vid)
+{
+	if (vid == row_vid)
+		return 0;
+	if (row_vid) {
+		row_vid = 0;
+		row_log(0);
+	}
+	if (!vid)
+		return 0;
+	if (tw_fail_at >= 0 && (int)ntw == tw_fail_at) {
+		ntw++;
+		return -110;
+	}
+	row_vid = vid;
+	row_log(vid);
+	return 0;
+}
+
+uint32_t odi_sw_vlan_mgmt_vid(void)
+{
+	return row_vid;
 }
 
 #include "../kernel/extra/drivers/net/ethernet/odi/odi_switch_mgmt.c"
@@ -157,6 +204,7 @@ static void boot_state(void)
 	ntw = 0;
 	tw_fail_at = -1;
 	odi_sw_mgmt_vid = 0;
+	row_vid = 0;
 	/* Templates with junk and the unused top bits set (template 0 word 0
 	 * as a stick read it after the boot and the replay: slot 0 code 1,
 	 * slot 1 code 2, slot 2 code 3, slot 3 code 8), the lookup and
@@ -188,6 +236,18 @@ static const struct frame pon_other = { 2, 10, 0 };
 static const struct frame uni_untagged = { 0, -1, 0 };
 static const struct frame pon_untagged = { 2, -1, 0 };
 static const struct frame cpu_mgmt = { 3, 4000, 0 };
+
+/* The position in the write log of the first entry of `table` with index
+ * `index` at or after `from`, ntw when there is none. */
+static unsigned int tw_find(unsigned int from, uint32_t table, uint32_t index)
+{
+	unsigned int i;
+
+	for (i = from; i < ntw && i < MAX_TW; i++)
+		if (tw[i].table == table && tw[i].index == index)
+			return i;
+	return ntw;
+}
 
 static void test_install(void)
 {
@@ -231,6 +291,11 @@ static void test_install(void)
 	CHECK(i < ntw && tw[i].index == 7, "the PON rule goes valid first");
 	CHECK(tw[ntw - 1].table == ODI_SW_TBL_ACL_PATTERN && tw[ntw - 1].index == 6 &&
 	      (tw[ntw - 1].w0 & (1U << 16)), "the UNI rule goes valid last");
+	/* The VLAN row before every ACL write, so the first frame the trap
+	 * hands the stick is answered tagged. */
+	CHECK(ntw > 0 && tw[0].table == TBL_ROW && tw[0].index == 4000 && row_vid == 4000,
+	      "the VLAN row of 4000 is taken first, before any ACL write");
+	CHECK(tw_find(1, TBL_ROW, 0) == ntw, "and not given back");
 
 	ntw = 0;
 	CHECK(odi_sw_mgmt_apply(4000) == 0 && ntw == 0, "the same VID again writes nothing");
@@ -250,12 +315,28 @@ static void test_change_and_off(void)
 			break;
 		}
 	CHECK(first_zero == 0 && tw[0].index == 6, "the old UNI rule stops matching first");
+	{
+		unsigned int back = tw_find(0, TBL_ROW, 0), take = tw_find(0, TBL_ROW, 100);
+		unsigned int last_old = 0;
+
+		for (i = 0; i < back && i < MAX_TW; i++)
+			if (tw[i].table == ODI_SW_TBL_ACL_ACTIONS && tw[i].index == 7)
+				last_old = i;
+		CHECK(back < ntw && last_old < back, "the row of 4000 goes back after both old rules are out");
+		CHECK(take < ntw && back < take, "then the row of 100 is taken");
+		for (i = back + 1; i < take && i < MAX_TW; i++)
+			CHECK(tw[i].table == TBL_ROW, "nothing of the new rules before the new row");
+		CHECK(row_vid == 100, "the row of 100 is held");
+	}
 	CHECK(decision(&uni_mgmt, &e) == 1 && e == 16, "VID 4000 back to the discard");
 	CHECK(decision(&(struct frame){ 0, 100, 0 }, &e) == 3 && e == 6, "VID 100 trapped");
 	CHECK(odi_sw_mgmt_vid == 100, "the hooks see VID 100");
 
+	ntw = 0;
 	CHECK(odi_sw_mgmt_apply(0) == 0, "off");
 	CHECK(odi_sw_mgmt_vid == 0, "the hooks see none");
+	CHECK(row_vid == 0 && ntw > 0 && tw[ntw - 1].table == TBL_ROW && tw[ntw - 1].index == 0,
+	      "off: the VLAN row goes back last, after the rules");
 	CHECK(!(pat[6][0] & (1U << 16)) && !(pat[7][0] & (1U << 16)), "both rules invalid");
 	CHECK(!pat[6][4] && !msk[6][4] && !act_tbl[6][1] && !pat[7][4] && !msk[7][4] && !act_tbl[7][1],
 	      "and empty");
@@ -315,8 +396,9 @@ static void test_failure(void)
 {
 	unsigned int n;
 
-	/* Every write in turn fails: both rules end invalid, the VID reads 0. */
-	for (n = 0; n < 8; n++) {
+	/* Every write in turn fails, the read of the VLAN row first: both rules
+	 * end invalid, the VID reads 0, the row is given back. */
+	for (n = 0; n < 9; n++) {
 		boot_state();
 		tw_fail_at = (int)n;
 		CHECK(odi_sw_mgmt_apply(4000) != 0, "a failed write is reported");
@@ -324,7 +406,12 @@ static void test_failure(void)
 		CHECK(!(pat[6][0] & (1U << 16)) && !(pat[7][0] & (1U << 16)), "and no rule is valid");
 		CHECK(decision(&uni_mgmt, NULL) == 1, "VID 4000 as before the rules");
 		CHECK(reg(0x15008U) == 0x0100c101U, "and template 0 as found");
+		CHECK(row_vid == 0, "and the VLAN row given back");
 	}
+	/* The row cannot be taken: no ACL write at all. */
+	boot_state();
+	tw_fail_at = 0;
+	CHECK(odi_sw_mgmt_apply(4000) != 0 && ntw == 1, "a failed VLAN row read: no rule written");
 }
 
 static void test_boot(void)
@@ -336,7 +423,12 @@ static void test_boot(void)
 	odi_sw_mgmt_vid = 4000;
 	CHECK(odi_sw_mgmt_boot(4000) == 0, "boot with 4000");
 	CHECK(decision(&uni_mgmt, &e) == 3 && e == 6, "written again after the clean");
+	CHECK(row_vid == 4000, "and the VLAN row of 4000 held");
+	/* The boot step does not sweep the VLAN table: a row an earlier call
+	 * held goes back, the one asked for is taken. */
+	CHECK(odi_sw_mgmt_boot(100) == 0 && row_vid == 100, "boot with another VID moves the row");
 	CHECK(odi_sw_mgmt_boot(0) == 0 && odi_sw_mgmt_vid == 0, "boot with none");
+	CHECK(row_vid == 0, "and gives the row back");
 }
 
 /* ---- a service of the OLT holds the VID ---------------------------------- */
@@ -395,6 +487,7 @@ static void test_clash(void)
 	svc_vids(b, 2);
 	CHECK(odi_sw_mgmt_apply(100) == 0 && odi_sw_mgmt_vid == 0 && odi_sw_mgmt_clash == 100,
 	      "a service takes VID 100 under installed rules: they go out");
+	CHECK(row_vid == 0, "and the VLAN row of 100 is the service row again");
 	CHECK(!(pat[6][0] & (1U << 16)) && !(pat[7][0] & (1U << 16)), "both rules invalid");
 	CHECK(decision(&(struct frame){ 0, 100, 0 }, NULL) == -1, "service frames of VID 100 pass");
 	CHECK(reg(0x15008U) == 0x0100c101U, "template 0 as found");
@@ -416,6 +509,7 @@ static void test_clash(void)
 	svc_vids(a, 2);
 	CHECK(odi_sw_mgmt_boot(2) == 0 && odi_sw_mgmt_vid == 0 && odi_sw_mgmt_clash == 2,
 	      "boot: held VID stays out");
+	CHECK(row_vid == 0, "boot: its VLAN row is not taken");
 	svc_clear();
 	CHECK(odi_sw_mgmt_boot(2) == 0 && odi_sw_mgmt_vid == 2 && odi_sw_mgmt_clash == 0,
 	      "boot: free VID goes in");
