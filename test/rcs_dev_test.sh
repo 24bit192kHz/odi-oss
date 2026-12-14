@@ -34,6 +34,7 @@ run() {
 	[ "$1" = "-" ] || printf '%b' "$1" > "$T/confirm-arp"
 	PATH="$T/bin:$PATH" CONFIRM_ARP_FILE="$T/confirm-arp" CRUMBS="$T/crumbs" sh -c '
 		kmsg() { :; }
+		kmsg_warn() { :; }
 		. "$0"
 		crumb() { echo "$*" >> "$CRUMBS"; }
 		dev_confirm_ok
@@ -67,6 +68,7 @@ out=$(run -)
 # The diagnostics skip, with a log line, when there is no configured address.
 out=$(PATH="$T/bin:$PATH" CONFIRM_ARP_FILE="$T/none" sh -c '
 	kmsg() { :; }
+	kmsg_warn() { :; }
 	. "$0"
 	dev_klog_diag() { :; }
 	dev_gw

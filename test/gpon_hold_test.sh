@@ -136,6 +136,7 @@ steps=''
 pon_step() { steps="${steps}[$1]"; }
 crumbs=''
 crumb() { crumbs="${crumbs}{$*}"; }
+crumb_warn() { crumbs="${crumbs}{$*}"; }
 run() { steps='' crumbs=''; pon_step_keepdisable; }
 
 rm -f "$GPON_HOLD_MARKER" "$SAFE_FLAG" "$ODI_CONF"

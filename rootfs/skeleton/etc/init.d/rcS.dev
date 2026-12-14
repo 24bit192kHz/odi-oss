@@ -28,13 +28,14 @@
 
 BREADCRUMBS=/etc/config/breadcrumbs
 
-crumb() {
-	kmsg "$*"
+crumb_file() {
 	if [ -f /etc/config/breadcrumbs.on ]; then
 		echo "$(cut -d" " -f1 /proc/uptime) $*" >> "$BREADCRUMBS" 2>/dev/null || true
 		sync
 	fi
 }
+crumb() { kmsg "$*"; crumb_file "$*"; }
+crumb_warn() { kmsg_warn "$*"; crumb_file "$*"; }
 
 CONFIRM_ARP_FILE=${CONFIRM_ARP_FILE:-/etc/config/confirm-arp}
 
@@ -125,7 +126,7 @@ dev_services() {
 		if [ -w /dev/kmsg ]; then
 			(
 				while :; do
-					echo "rcS: alive $(cut -d" " -f1 /proc/uptime) s, free $(awk "/MemFree/{print \$2}" /proc/meminfo) kB, load $(cut -d" " -f1-3 /proc/loadavg)" > /dev/kmsg 2>/dev/null
+					echo "<6>rcS: alive $(cut -d" " -f1 /proc/uptime) s, free $(awk "/MemFree/{print \$2}" /proc/meminfo) kB, load $(cut -d" " -f1-3 /proc/loadavg)" > /dev/kmsg 2>/dev/null
 					sleep 30
 				done
 			) &
@@ -171,7 +172,7 @@ dev_trial_diag() {
 
 # The same questions, to the kernel log.
 dev_klog_diag() {
-	klog() { echo "rcS diag: $*" > /dev/kmsg 2>/dev/null; }
+	klog() { echo "<6>rcS diag: $*" > /dev/kmsg 2>/dev/null; }
 	dev_gw
 	klog "br0 $(timeout 5 ifconfig br0 2>/dev/null | sed -n "s/.*inet addr:\([0-9.]*\).*/\1/p")"
 	klog "config: mounted=$(config_mounted && echo yes || echo no) $(timeout 5 grep -c "" /proc/mounts 2>/dev/null) mounts, $(timeout 5 ls /etc/config 2>/dev/null | grep -c "") entries, breadcrumbs.on $([ -f /etc/config/breadcrumbs.on ] && echo present || echo absent)"
@@ -215,7 +216,7 @@ dev_confirm_ok() {
 		return 0
 	fi
 	echo "rcS: confirm-arp set and no ARP reply from $GW, not confirming to the watchdog" >&2
-	crumb "unreachable: no ARP reply from $GW, watchdog NOT confirmed (confirm-arp)"
+	crumb_warn "unreachable: no ARP reply from $GW, watchdog NOT confirmed (confirm-arp)"
 	return 1
 }
 

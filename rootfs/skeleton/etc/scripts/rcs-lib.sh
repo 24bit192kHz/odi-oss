@@ -11,8 +11,16 @@
 # dev_hook, dev_confirm_ok and pon_steps -- without it every one of those is
 # the plain default below.
 
-kmsg() { echo "rcS: $*" > /dev/kmsg 2>/dev/null || true; }
+# A line written to /dev/kmsg with no <N> prefix gets the kernel default
+# level, 4 (warning), so every progress line of the boot showed as a warning
+# in the web UI log (odi-oss #630). kmsg writes at 6 (info); kmsg_warn at 4,
+# for a line that says something failed or was left undone. RCS_KMSG is for
+# the tests.
+RCS_KMSG=${RCS_KMSG:-/dev/kmsg}
+kmsg() { echo "<6>rcS: $*" > "$RCS_KMSG" 2>/dev/null || true; }
+kmsg_warn() { echo "<4>rcS: $*" > "$RCS_KMSG" 2>/dev/null || true; }
 crumb() { kmsg "$*"; }
+crumb_warn() { kmsg_warn "$*"; }
 
 # Bounded write into a driver /proc verb file (odi_init, odi_omci, and
 # friends). A bare `echo x > file` is a write(2) the calling shell performs
@@ -154,7 +162,7 @@ required_mounts_ok() {
 	ok=1
 	for m in /var /var/tmp; do
 		grep -qE "^[^ ]+ $m tmpfs " /proc/mounts 2>/dev/null || {
-			kmsg "required mount missing: $m (tmpfs)"
+			kmsg_warn "required mount missing: $m (tmpfs)"
 			ok=0
 		}
 	done
@@ -172,7 +180,13 @@ pon_step() {
 	crumb "pon step ${1%% *}: start"
 	write_proc_bounded /proc/odi_init "$1" 2>/dev/null || \
 		echo "rcS: odi_init ${1%% *} refused" >&2
-	crumb "pon step ${1%% *}: ret $(read_proc_bounded /proc/odi_init)"
+	# A failed read must not stop a set -e caller: the step ret stays empty.
+	step_ret=$(read_proc_bounded /proc/odi_init) || step_ret=
+	if [ "$step_ret" = 0 ]; then
+		crumb "pon step ${1%% *}: ret $step_ret"
+	else
+		crumb_warn "pon step ${1%% *}: ret $step_ret"
+	fi
 }
 
 # The serial number (an HS key) and the PLOAM password (hex, in the CS
@@ -189,7 +203,7 @@ store_sn() {
 pon_step_gponsn() {
 	sn=$(store_sn)
 	if [ -z "$sn" ]; then
-		crumb "pon step gponsn: no GPON_SN in the store, the PON stays down"
+		crumb_warn "pon step gponsn: no GPON_SN in the store, the PON stays down"
 		return 0
 	fi
 	pon_step "gponsn $sn"
@@ -243,7 +257,7 @@ pon_step_gponact() {
 		return 0
 	fi
 	if [ -z "$(store_sn)" ]; then
-		crumb "pon step gponact: no GPON_SN in the store, not activated"
+		crumb_warn "pon step gponact: no GPON_SN in the store, not activated"
 		return 0
 	fi
 	i=0
@@ -255,7 +269,7 @@ pon_step_gponact() {
 	if grep -q "type=1 " /proc/odi_omci 2>/dev/null; then
 		crumb "gponact: omcid registered with odi_omci after ${i}s"
 	else
-		crumb "gponact: omcid NOT registered with odi_omci after 10s, activating anyway"
+		crumb_warn "gponact: omcid NOT registered with odi_omci after 10s, activating anyway"
 	fi
 	pon_step gponact
 	# Anything but 1 to 9 tries and 1 to 59 s (not a number, too long for
@@ -267,11 +281,11 @@ pon_step_gponact() {
 	n=1
 	while err=$(boot_replay_failed) && [ -n "$err" ]; do
 		if [ "$n" -ge "$tries" ]; then
-			crumb "gponact: GPON tables still not clean after $n tries, the PON stays down until a gponact succeeds"
+			crumb_warn "gponact: GPON tables still not clean after $n tries, the PON stays down until a gponact succeeds"
 			return 0
 		fi
 		n=$((n + 1))
-		crumb "gponact: GPON tables not clean ($err), try $n of $tries in ${wait_s}s"
+		crumb_warn "gponact: GPON tables not clean ($err), try $n of $tries in ${wait_s}s"
 		sleep "$wait_s"
 		# An omcid respawn may have activated the ONU meanwhile.
 		[ -n "$(boot_replay_failed)" ] || return 0
@@ -291,14 +305,14 @@ omci_start() {
 		return 0
 	fi
 	if [ ! -w /proc/odi_omci ]; then
-		crumb "omci: no /proc/odi_omci, switch init skipped"
+		crumb_warn "omci: no /proc/odi_omci, switch init skipped"
 		return 0
 	fi
 	if write_proc_bounded /proc/odi_omci switch_init 2>/var/log/switch_init.err; then
 		crumb "odi_switch init: platform settings and module-load replay done"
 	else
 		SWITCH_INIT_OK=0
-		crumb "odi_switch init: /proc/odi_omci write failed, see /var/log/switch_init.err"
+		crumb_warn "odi_switch init: /proc/odi_omci write failed, see /var/log/switch_init.err"
 	fi
 }
 
@@ -319,7 +333,7 @@ confirm_watchdog() {
 	# it failed nothing is reachable and a reset is a fresh try.
 	if [ -f "$SAFE_FLAG" ]; then
 		if [ "$SWITCH_INIT_OK" != 1 ]; then
-			crumb "watchdog NOT confirmed: switch_init failed"
+			crumb_warn "watchdog NOT confirmed: switch_init failed"
 			return 0
 		fi
 		echo 1 > "$WDOK"
@@ -327,19 +341,19 @@ confirm_watchdog() {
 		return 0
 	fi
 	if ! required_mounts_ok; then
-		crumb "watchdog NOT confirmed: a required mount is missing"
+		crumb_warn "watchdog NOT confirmed: a required mount is missing"
 		return 0
 	fi
 	if ! config_mounted; then
-		crumb "watchdog NOT confirmed: config partition not mounted"
+		crumb_warn "watchdog NOT confirmed: config partition not mounted"
 		return 0
 	fi
 	if ! /etc/scripts/network.sh configured >/dev/null 2>&1; then
-		crumb "watchdog NOT confirmed: no management address configured"
+		crumb_warn "watchdog NOT confirmed: no management address configured"
 		return 0
 	fi
 	if [ "$SWITCH_INIT_OK" != 1 ]; then
-		crumb "watchdog NOT confirmed: switch_init failed"
+		crumb_warn "watchdog NOT confirmed: switch_init failed"
 		return 0
 	fi
 	dev_confirm_ok || return 0

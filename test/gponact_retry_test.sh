@@ -46,6 +46,7 @@ sleep() {
 	return 0
 }
 crumb() { crumbs="${crumbs}{$*}"; }
+crumb_warn() { crumbs="${crumbs}{$*}"; }
 run() { rm -f "$GPON_STATUS"; answers="$1," steps='' crumbs='' sleeps=''; pon_step_gponact; }
 B='[gponact boot]'
 

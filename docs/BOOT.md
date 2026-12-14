@@ -52,7 +52,11 @@ of `[ test ] && command` as the last line of a function: when the test is
 false the function returns non-zero and `set -e` stops the boot there.
 
 **Every stage is on record.** `crumb` writes one line per stage to the
-kernel log (`rcS: ...`), which the DRAM ramlog keeps across a watchdog
+kernel log (`rcS: ...`) at level 6 (info), and `crumb_warn` a line that says
+something failed or was left undone (a PON step that returned other than 0,
+the watchdog not confirmed) at level 4 (warning); a line with no level would
+get the kernel default, 4, which made a good boot look like a list of
+warnings in the web UI log. The DRAM ramlog keeps these lines across a watchdog
 reset: a trial that never answered still says how far it got
 (`/proc/odi_ramlog_prev` on the next boot of this image). With
 `breadcrumbs.on` the same lines go to flash too (below).

@@ -183,9 +183,11 @@ t "boot step: after the laser step, before gpon" "^pon_step_laser pon_step_sfpho
 newboot
 out=$(
 	crumb() { echo "crumb $*"; }
+	crumb_warn() { echo "crumb_warn $*"; }
 	# shellcheck source=/dev/null
 	. "$LIB"
 	crumb() { echo "crumb $*"; }
+	crumb_warn() { echo "crumb_warn $*"; }
 	SFP_HOST_DDM_SH=$S pon_step_sfphostddm
 )
 t "boot step: runs boot, quietly" "^crumb pon step sfp-host-ddm: start
