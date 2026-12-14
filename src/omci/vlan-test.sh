@@ -1930,6 +1930,17 @@ check "class 78 mode 0x0f on the UNI: VLAN 100 is the add-tag rule" "$got" \
 got=$(grep -c 'untagged frames get VLAN 100 pri 0 from the OLT' /tmp/omcid-171-m78-0f.log)
 check "and the log says where the tag came from" "$got" "1"
 
+# 1b. VLAN_EAPOL_UNTAGGED follows the class 78 tag as it follows the manual
+#     tag (odi-oss #526): the three EAPOL rules beside the add-tag rule.
+eapol_conf 1
+run171 m78-0f-eapol /tmp/s78-0f.txt
+rm -f /var/config/odi.conf
+check "class 78 tag, VLAN_EAPOL_UNTAGGED on: the add-tag rule and the three EAPOL rules" \
+	"$(rebuild /tmp/omcid-171-m78-0f-eapol.log 0 | grep 'gem 657 ')" "$(printf '%s\n' "$EAPOL3" | sed 's|^|47/1002 gem 657 rule |')
+47/1002 gem 657 rule manual-add vid 100 pri 0"
+check "and nothing said about it having no effect" \
+	"$(grep -c 'VLAN_EAPOL_UNTAGGED has no effect' /tmp/omcid-171-m78-0f-eapol.log)" "0"
+
 # 2. Its priority is the TCI's (5 << 13 | 100).
 session78 isp2 $UNI78 "0fa06400000101" > /tmp/s78-p5.txt
 run171 m78-p5 /tmp/s78-p5.txt

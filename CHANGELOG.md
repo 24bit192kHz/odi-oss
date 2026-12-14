@@ -27,9 +27,9 @@ listed here.
   (new fixture `test/fixtures/omci-session-isp4.txt`: EAPOL rules on GEM 259
   as with the stick tags there), a table with no EtherType entry (REST with
   the key on), tables with no rule that tags untagged frames, a table that
-  names EAPOL, the one shape, and the `omcli vlan` lines; the ranking in
-  `test/odi_switch_bdgconn_extvlan_test.c`. Not run on a line with the OLT
-  rules yet.
+  names EAPOL, the one shape, the class 78 tag, and the `omcli vlan` lines;
+  the ranking in `test/odi_switch_bdgconn_extvlan_test.c`. Not run on a line
+  with the OLT rules yet.
 
 - VLAN, OLT rules (`VLAN_CFG_TYPE` other than 1): when the OLT's class 171
   table has an entry for untagged frames that names no EtherType and lets
