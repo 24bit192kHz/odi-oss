@@ -822,6 +822,82 @@ int main(void)
 		release(ord_id);
 	}
 
+	/* VLAN_EAPOL_UNTAGGED beside the class 171 rule for untagged frames
+	 * (odi-oss #526): the EAPOL row names the EtherType, so it sits in the
+	 * second layout, row 128 up. The table rule as REST sits at the bottom,
+	 * behind it; the same rule in the ordered region (a table with no
+	 * EtherType entry) would sit below row 128 and take the EAPOL frames
+	 * first, which is why omcid sends it as REST while the key is on
+	 * (apply_bridge.c, ev_for_port()). Downstream, the VID 0 row names the VID
+	 * and no priority (class 1): a table row that names VID 0 and a
+	 * priority ranks ahead of it whichever went in first. */
+	puts("the EAPOL rows beside the class 171 rule for untagged frames:");
+	{
+		struct omci_vlan_oper vr;
+		struct omci_bdgconn b;
+		struct evtocd_plan q;
+		int rest_id;
+
+		memset(&q, 0, sizeof q);
+		q.s.f_vid = q.c.f_vid = -1;
+		q.s.f_pri = q.c.f_pri = -1;
+		q.s.vid = q.c.vid = -1;
+		q.s.pri = q.c.pri = -1;
+		q.out_vid = q.out_pri = -1;
+
+		odi_mock_reset();
+		odi_switch_cmd_reset_state();
+		odi_mock.regs[odi_mock_slot(ODI_SW_CLASSIFY_SETUP_OFF)] = 0x1009U;
+		build(e, 15, 4096, 0,  15, 4096, 0, 0,   0, 15, 4096, 0,  0, 2, 4);
+		ok(send_et(e, 0, 0x8100, &rest_id) == 0, "the table rule as REST (untagged, add VID 2 priority 0)");
+		evtocd_plan_oper(&q, &vr);
+		evtocd_oper_ethertype(&vr, 0x888e);
+		bdg_conn(&b, 710, OMCI_DIR_US, 5, 4, 5, &vr);
+		ok(odi_switch_cmd(51, &b, sizeof b) == 0 && row_index(710, 0) >= 128 &&
+		   row_index(710, 0) < row_index(rest_id, 0),
+		   "eapol-up after it: in the second layout, ahead of the REST row");
+		release(710);
+		release(rest_id);
+		ok(send_as(e, 711, 0) == 0 && row_index(711, 0) >= 64 && row_index(711, 0) < 128,
+		   "the same rule not as REST: in the ordered region");
+		bdg_conn(&b, 710, OMCI_DIR_US, 5, 4, 5, &vr);
+		ok(odi_switch_cmd(51, &b, sizeof b) == 0 && row_index(710, 0) > row_index(711, 0),
+		   "eapol-up beside it: behind it, so it would take the EAPOL frames first");
+		release(710);
+		release(711);
+
+		/* Downstream: the VID 0 row of the key, and a table row that
+		 * names VID 0 priority 7 (the way back of an entry that tags
+		 * untagged frames with VID 0 priority 7), in both orders. */
+		{
+			struct evtocd_plan v0 = q, t7 = q;
+			struct omci_vlan_oper vv, tv;
+			int round;
+
+			v0.c.in = 1;
+			v0.c.op = EVTOCD_OP_POP;
+			v0.c.f_vid = 0;
+			evtocd_plan_oper(&v0, &vv);
+			t7.c.in = 1;
+			t7.c.op = EVTOCD_OP_POP;
+			t7.c.f_vid = 0;
+			t7.c.f_pri = 7;
+			evtocd_plan_oper(&t7, &tv);
+			for (round = 0; round < 2; round++) {
+				odi_mock_reset();
+				odi_switch_cmd_reset_state();
+				bdg_conn(&b, round ? 721 : 720, OMCI_DIR_DS, 5, 4, 5, round ? &tv : &vv);
+				ok(odi_switch_cmd(51, &b, sizeof b) == 0, round ? "the table row first" : "eapol-down-vid0 first");
+				bdg_conn(&b, round ? 720 : 721, OMCI_DIR_DS, 5, 4, 5, round ? &vv : &tv);
+				ok(odi_switch_cmd(51, &b, sizeof b) == 0, round ? "then eapol-down-vid0" : "then the table row");
+				ok(row_index(721, 1) >= 64 && row_index(721, 1) < row_index(720, 1),
+				   "the row that names VID 0 and priority 7 ranks ahead of the VID 0 row");
+				release(720);
+				release(721);
+			}
+		}
+	}
+
 	puts("an entry that discards the C-tagged frames of one VID, an ACL row:");
 	{
 		struct evtocd_drop d;

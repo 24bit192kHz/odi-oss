@@ -683,9 +683,10 @@ int cfg_olt_tagging(void)
 }
 
 /* VLAN_EAPOL_UNTAGGED in CFG_ODI_PATH, odi-only: 1 lets 802.1X EAPOL frames
- * (EtherType 0x888e) cross the stick untagged while it adds the manual tag to
- * everything else. Anything else, or absent, is off, and then no rule is built
- * that differs from the manual tag alone. Read with the VLAN keys
+ * (EtherType 0x888e) cross the stick untagged while it adds a tag to the other
+ * untagged frames: the manual tag, or the tag an OLT rule adds. Anything else,
+ * or absent, is off, and then no rule is built that differs from those rules
+ * alone. Read with the VLAN keys
  * (cfg_load_vlan_from()) and held in vlanCfg with them, so a rebuild the OLT
  * triggers keeps the value omcid runs with; an edited file takes effect on
  * the reload (SIGHUP, `apply.sh omci`), which sees the change in
@@ -802,10 +803,19 @@ void cfg_show_vlan(void)
 			(long)vlanCfg.mcast_vid);
 	else if (vlanCfg.mcast_vid_bad)
 		out("mcast vid   OMCI_MCAST_VID is not a VID 2 to 4094, ignored\n");
+	/* VLAN_EAPOL_UNTAGGED follows the rule that tags the untagged frames
+	 * (apply_bridge.c, eapol_at): the manual tag, else with the OLT rules
+	 * the one the OLT provisions, if any (whether it does is in the omcid
+	 * log, as for the handling line). Type 1 without the manual tag tags
+	 * nothing. */
 	if (vlanCfg.eapol)
 		out(vlanCfg.manual ?
 		    "eapol       untagged both ways (VLAN_EAPOL_UNTAGGED)\n" :
-		    "eapol       VLAN_EAPOL_UNTAGGED set, no effect without the manual tag\n");
+		    cfg_olt_tagging() ?
+		    "eapol       untagged both ways where an OLT rule tags untagged frames "
+		    "(VLAN_EAPOL_UNTAGGED; the omcid log says when none does)\n" :
+		    "eapol       VLAN_EAPOL_UNTAGGED set, no effect: nothing tags untagged "
+		    "frames (type 1 without the manual tag)\n");
 	/* The switch side of SVLAN_TPID_8100 as the driver reports it, only
 	 * when it is on: a line without it prints what it always printed. */
 	if (stag8100_now() == 1)

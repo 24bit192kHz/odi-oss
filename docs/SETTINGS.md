@@ -180,7 +180,7 @@ The UI's reboot confirmation says which slot it comes back on.
 | `VLAN_MANU_MODE` | VLAN handling | 1 ("stick tags"): tags with the VID and priority below; 0 ("router tags", transparent, with `VLAN_CFG_TYPE` 1; with another type the OLT's class 171 rule applies): no tag added or removed, every tag passes as the OLT provisioned it ("VLAN handling" below); anything else is 0 | omcid, on SIGHUP | LIVE |
 | `VLAN_MANU_TAG_VID` | Service VLAN ID | the C-VLAN the ONU adds upstream and strips downstream on the services the OLT provisions | omcid, on SIGHUP | LIVE |
 | `VLAN_MANU_TAG_PRI` | VLAN priority | the 802.1p bits of the tag the stick adds to the router's untagged frames going up, 0 to 7; a stored value above 7 (255 is the factory one) is used as 0 and the tag stays on. Downstream the tag is removed whatever priority the OLT sends: only the VID is matched, except with the manual VID 0, beside a class 84 filter that goes by priority alone, or beside the class 171 rules of an IP host, where the tag is removed only at this priority and omcid logs which of them applies | omcid, on SIGHUP | LIVE |
-| `VLAN_EAPOL_UNTAGGED` | 802.1X EAPOL without the service tag | `1`, with the manual tag on ("stick tags"): EAPOL frames (EtherType 0x888e) cross the stick **untagged** in both directions while everything else keeps the manual tag. It also takes the tag off **every** priority-tagged frame (VID 0, any priority) the OLT sends, not only EAPOL. Anything else, or absent, is off, and then no rule differs from the manual tag alone. With the manual tag off the key does nothing, and omcid logs that once. For an ISP that authenticates the line with 802.1X on the untagged (or VLAN 0) frames while the service itself is on a VLAN ("VLAN_EAPOL_UNTAGGED" below). No FwdOp override (`RTK_DEVINFO_SPECVER`) is needed beside it, and the key does not set one. Odi-only key, kept in `/etc/config/odi.conf`. Run on one line that uses EAP so far (odi-oss #301) | omcid, on SIGHUP (`apply.sh omci`) | LIVE |
+| `VLAN_EAPOL_UNTAGGED` | 802.1X EAPOL without the service tag | `1`: EAPOL frames (EtherType 0x888e) cross the stick **untagged** in both directions while every other untagged frame gets the tag the line adds to it: the manual tag ("stick tags"), or with the OLT rules (`VLAN_CFG_TYPE` other than 1) the tag the OLT's rule for untagged frames adds (class 171 or class 78). It also takes the tag off **every** priority-tagged frame (VID 0, any priority) the OLT sends, not only EAPOL. Anything else, or absent, is off, and then no rule differs from the line's own. When no rule adds a tag to the untagged frames (type 1 without the manual tag, OLT rules that add none, or a table that names EAPOL itself) the key does nothing, and omcid logs why once. For an ISP that authenticates the line with 802.1X on the untagged (or VLAN 0) frames while the service itself is on a VLAN ("VLAN_EAPOL_UNTAGGED" below). No FwdOp override (`RTK_DEVINFO_SPECVER`) is needed beside it, and the key does not set one. Odi-only key, kept in `/etc/config/odi.conf`. Run on one line that uses EAP so far (odi-oss #301), with the stick tags | omcid, on SIGHUP (`apply.sh omci`) | LIVE |
 | `RTK_DEVINFO_SPECVER` | VLAN forward operation override | the stock firmware's FwdOp override, same key and format: `EntityId[:FwdOp]` entries separated by commas (e.g. `0x1102:0x00,0x110b`; no FwdOp means 0x02). The bridge rules of each class 84 port named are built with that FwdOp instead of the OLT's; the attribute keeps the OLT's value. Anything malformed turns the whole key off ("VLAN handling" below) | omcid, on SIGHUP | LIVE |
 | `GPON_PLOAM_PASSWD` | PLOAM password (identity) | the PLOAM password: exactly 20 hex digits are 10 bytes, 1 to 10 characters are the text itself (even if they are hex digits), `0x` and 2 to 20 hex digits are those bytes zero-padded; anything else is refused and logged, keeping the old password; empty sets none, and the ONU answers a Request_Password with ten zero bytes. Some OLTs want the line's LOID here ("A refused PLOAM password" below) | the `gponpw` PON step in rcS (`rcs-lib.sh`, `pon_step_gponpw`, skipped when empty); omcid re-sends it on a re-registration | INTERRUPTS INTERNET |
 | `LOID`, `LOID_PASSWD` | LOID, LOID password | answered to CTC-profile OLTs in the LOID authentication entity | omcid, on SIGHUP | INTERRUPTS INTERNET |
@@ -394,7 +394,9 @@ omcid. Two ways, tried in this order:
 
 A table with no entry of either kind (no class 171 at all, or only default
 rules) stays transparent and omcid logs once `OLT rule not applied
-(<reason>), transparent`. The rules follow class 171 as the OLT changes it
+(<reason>), transparent`. `VLAN_EAPOL_UNTAGGED` applies with either way, and
+with the class 78 tag below, beside the rule that tags the untagged frames
+("`VLAN_EAPOL_UNTAGGED`" below). The rules follow class 171 as the OLT changes it
 (Set, Create, Delete). Every rebuild logs them in `/var/log/omcid.log`
 (`rule ext-vlan vid <v> pri <p>`, the VID and priority the rule matches);
 `omcli bridge` does not list them, it builds one rule from its arguments.
@@ -537,9 +539,14 @@ in O5. Setting the key empty takes the rule and the row out again.
 Some ISPs authenticate the line with 802.1X (EAPOL, EtherType 0x888e) and
 expect those frames untagged or with VLAN 0, while the internet service is on
 a VLAN. A router with one untagged WAN interface sends everything untagged,
-and "stick tags" would put the service VLAN on the EAPOL frames too. With
-`VLAN_EAPOL_UNTAGGED=1` and the manual tag on, three rules go beside the
-manual add-tag rule, on its GEM port:
+and the rule that tags the service would put the service VLAN on the EAPOL
+frames too: "stick tags", or the OLT's own rule for untagged frames with
+`VLAN_CFG_TYPE` other than 1 (odi-oss #526). With `VLAN_EAPOL_UNTAGGED=1`,
+three rules go beside that rule, on its GEM port. The rule is the manual
+add-tag rule (the stick tags; the one class 171 shape and the class 78 tag
+are built as it is, "VLAN handling" above), or the entry of the OLT's class
+171 table that takes the untagged frames no EtherType entry names and adds a
+tag:
 
 | rule in `omcid.log` | frames | what happens |
 |---|---|---|
@@ -551,10 +558,15 @@ The third rule is not limited to EAPOL: the classifier is not known to read
 the EtherType behind a tag, so with the key on the router gets **every**
 priority-tagged frame of the line untagged (the limits below say which VID 0
 frames a row ahead of it keeps). Everything else is as without the key: the router sends the service
-untagged and the stick adds `VLAN_MANU_TAG_VID`/`_PRI`. The add-tag rule
-names no VID, so the switch ranks its upstream row after every row that names
-an EtherType (`docs/SWITCH.md`, "Extended VLAN rules"), and the EAPOL row
-takes its frames first; nothing about the add-tag rule changes, which is why a
+untagged and the stick adds `VLAN_MANU_TAG_VID`/`_PRI`, or the OLT's tag. The
+add-tag rule names no VID, so the switch ranks its upstream row after every
+row that names an EtherType (`docs/SWITCH.md`, "Extended VLAN rules"), and
+the EAPOL row takes its frames first; nothing about the add-tag rule changes.
+The class 171 entry for untagged frames goes, with the key on, as the rule for
+the untagged frames of every EtherType no entry names, which the switch ranks
+after the EtherType rows as well: it already does in a table that names an
+EtherType, and in a table that names none it would otherwise rank ahead of the
+EAPOL row and take its frames. It matches the same frames either way. A
 stick with the key off or absent has exactly the rules it had.
 
 Setup (the key takes effect without a reboot):
@@ -569,7 +581,7 @@ omcid reads the key with the VLAN keys and holds it, so an edit of
 omcid rebuild its rules in between; the reload then names the key
 (`keys=VLAN_EAPOL_UNTAGGED`) and rebuilds.
 
-On the router: one WAN interface, untagged (the stick adds the service VLAN),
+On the router: one WAN interface, untagged (the stick, or the OLT's rule, adds the service VLAN),
 with the supplicant listening on that same interface. Some OLTs send their
 EAPOL priority-tagged (VID 0, often priority 7), and some routers drop a tagged
 EAPOL frame on an untagged interface (odi-oss #301), so the stick takes the
@@ -621,12 +633,33 @@ Limits, and what is not known:
 - When the OLT gives the add-tag rule to more than one GEM port (several
   GEM-side bridge ports with no VLAN filter, or with a forward operation that
   bridges untagged frames), the untagged frames go up the GEM port whose rule
-  went in last, and the three EAPOL rules go on that GEM port, once.
-- The key needs the manual tag (`VLAN_CFG_TYPE` 1, `VLAN_MANU_MODE` 1, a VID
-  and a priority). Without it, and with a tag from the OLT's own table
-  (type other than 1), it has no effect, and omcid logs
-  `VLAN_EAPOL_UNTAGGED has no effect without the manual tag` once.
-  `omcli vlan` shows the key when it is set.
+  went in last, and the three EAPOL rules go on that GEM port, once. The class
+  171 rule for untagged frames goes up the GEM port of the priority it gives
+  them, through the 802.1p mapper (on the #526 line priority 0, GEM 259, the
+  port the stick tags put them on too), and the EAPOL rules go there; of two
+  such ports, the last one, as for the add-tag rule.
+- The key needs a rule that adds a tag to the untagged frames. With type 1
+  and no manual tag (the router tags), with OLT rules that add none (no class 171
+  table applied and no class 78 tag, or a table that leaves the untagged
+  frames as they are or has no entry for them), or with a table that names EAPOL for
+  untagged frames itself (the OLT then says what EAPOL gets), it has no
+  effect, and omcid logs `VLAN_EAPOL_UNTAGGED has no effect: <reason>` once.
+  `omcli vlan` shows the key when it is set; with the OLT rules it cannot
+  tell whether the OLT sent such a rule, and says that the log does.
+- With the OLT's class 171 table, a downstream row of the table that names
+  VID 0 (the way back of an entry that tags with VID 0), or a priority and no
+  VID (DsMode 4), ranks ahead of `eapol-down-vid0` and keeps its action for
+  those frames; one that matches untagged frames (the way back of an entry
+  that takes a tag off going up) ranks ahead of `eapol-down` and tags them.
+  The #526 line has neither: its downstream rows all name VID 2.
+- With the OLT rules the key has not met a line yet. Under qemu, with the
+  provisioning session of the #526 line, the three rules go on the GEM port
+  where the stick tags put them on that line, the setup with which the
+  exchange completed there.
+- The EAPOL rules are C-tag rules, as every rule that does not come from
+  class 171. With `SVLAN_TPID_8100=1` a priority-tagged frame from the PON is
+  taken to be read as S-tagged there (not measured), which
+  `eapol-down-vid0` does not match.
 - Off by default: some ISPs expect EAP on the service VLAN.
 
 ### The OLT identity keys, and their switch

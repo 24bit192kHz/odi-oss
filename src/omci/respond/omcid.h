@@ -1075,8 +1075,8 @@ void cfg_load_vlan_from(const char *cs);
 int cfg_manual_vid(void);
 int cfg_olt_tagging(void);
 /* VLAN_EAPOL_UNTAGGED (odi.conf), as loaded with the VLAN keys: 1 passes EAPOL
- * untagged under the manual tag. Whether it applies is up to the caller, which
- * needs cfg_manual_vid() >= 0. */
+ * untagged beside the rule that tags the untagged frames. Whether there is
+ * one is up to the caller (apply_bridge.c, eapol_at). */
 int cfg_eapol_untagged(void);
 /* OMCI_MCAST_VID (odi.conf), loaded with the VLAN keys: the VID 2 to 4094 of
  * the frames of a multicast GEM the OLT never attached to the bridge, 0 when

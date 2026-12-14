@@ -5,6 +5,32 @@ listed here.
 
 ## Unreleased
 
+- `VLAN_EAPOL_UNTAGGED` now works with the OLT rules (`VLAN_CFG_TYPE` other
+  than 1), not only with the stick tags (#526). The three EAPOL rules go
+  beside whichever rule adds a tag to the untagged frames: the manual tag,
+  the OLT's one class 171 shape or class 78 tag (built as the manual tag),
+  or, with the whole class 171 table applied entry by entry, the entry for
+  untagged frames that adds a tag, on the GEM port the mapper gives the
+  priority it sets. Before, omcid built them only with the manual tag, so on
+  a line that authenticates with 802.1X and runs on the OLT rules the
+  exchange never completed after a reboot. With the key on, that class 171
+  entry goes as the rule for the untagged frames of every EtherType no entry
+  names (REST), which the switch ranks behind the EAPOL row; in a table with
+  no EtherType entry it would otherwise rank ahead of it. With the key off
+  the rules are as before. When nothing adds a tag to the untagged frames, or
+  the OLT's table names EAPOL itself, the key does nothing and the log says
+  why once (`VLAN_EAPOL_UNTAGGED has no effect: <reason>`), in place of "no
+  effect without the manual tag"; `omcli vlan` says the same per mode.
+  `src/omci/tools/session-from-log.py` takes `--accept tTCI` for a message
+  whose printable bytes were checked (a DSCP map). Tests:
+  `src/omci/vlan-test.sh` with the provisioning session of the #526 line
+  (new fixture `test/fixtures/omci-session-isp4.txt`: EAPOL rules on GEM 259
+  as with the stick tags there), a table with no EtherType entry (REST with
+  the key on), tables with no rule that tags untagged frames, a table that
+  names EAPOL, the one shape, and the `omcli vlan` lines; the ranking in
+  `test/odi_switch_bdgconn_extvlan_test.c`. Not run on a line with the OLT
+  rules yet.
+
 - VLAN, OLT rules (`VLAN_CFG_TYPE` other than 1): when the OLT's class 171
   table has an entry for untagged frames and lets the tagged frames it does
   not name pass (no single-tag discard default), the GEM-side port now keeps
