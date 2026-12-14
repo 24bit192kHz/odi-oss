@@ -5,6 +5,23 @@ listed here.
 
 ## Unreleased
 
+- VLAN, OLT rules (`VLAN_CFG_TYPE` other than 1): when the OLT's class 171
+  table has an entry for untagged frames and lets the tagged frames it does
+  not name pass (no single-tag discard default), the GEM-side port now keeps
+  a pass rule for tagged frames only (`rule tagged` in `omcid.log`) where it
+  kept forward-all. Both that rule and the table rule for the untagged frames
+  whose EtherType no entry names sit in the bottom region of the classifier,
+  where the row installed later wins, and the forward-all went in later: in
+  a table that also names EtherTypes (IPoE, PPPoE, ARP, IPv6, EAPOL), it
+  took the other untagged frames and sent them up untagged instead of with
+  the OLT's tag. A table with no EtherType entry was not affected (its
+  untagged rule ranks ahead of the bottom region) and gets the same `tagged`
+  rule. Found while checking where `VLAN_EAPOL_UNTAGGED` rows rank (#526).
+  Tests: `src/omci/vlan-test.sh` (an EtherType table and a plain one with no
+  default rule; the #586 table with passing defaults now expects `tagged`),
+  and the row order in `test/odi_switch_bdgconn_extvlan_test.c`. Not run on
+  a stick: no line we have provisions such a table.
+
 - Management VLAN: a stick the OLT never provisioned (no fibre, the laser
   off, or before the first bridge rule) now answers on it tagged. The frames
   it sent on `mgmt` left the host port untagged there, so the router received

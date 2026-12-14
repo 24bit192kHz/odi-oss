@@ -767,6 +767,61 @@ int main(void)
 		odi_switch_cmd_reset_state();
 	}
 
+	/* The class 84 rule a port keeps beside a table whose entry handles
+	 * the untagged frames (apply_bridge.c, ev_forward_all()). Both it and
+	 * the table rule for the untagged frames whose EtherType no entry
+	 * names (REST) are in the bottom region, which fills from row 254
+	 * down, and the lowest matching row wins. omcid sends the class 84
+	 * rule after the table rules, so a forward-all there, which compares
+	 * neither tag flag, ranks ahead of the REST row for an untagged frame
+	 * and sent it up untagged; the "tagged" rule compares a C-tag and
+	 * leaves the frame to the REST row. */
+	puts("the class 84 rule beside a table rule for untagged frames:");
+	{
+		struct omci_vlan_oper fa, tg;
+		struct omci_bdgconn b;
+		int rest_id, ord_id;
+
+		odi_mock_reset();
+		odi_switch_cmd_reset_state();
+		odi_mock.regs[odi_mock_slot(ODI_SW_CLASSIFY_SETUP_OFF)] = 0x1009U;
+		build(e, 15, 4096, 0,  15, 4096, 0, 0,   0, 15, 4096, 0,  0, 2, 4);
+		ok(send_et(e, 0, 0x8100, &rest_id) == 0 && row_index(rest_id, 0) == 254,
+		   "the REST rule (untagged, add VID 2): row 254");
+		bdg_gen_forward_all(&fa);
+		bdg_conn(&b, 700, OMCI_DIR_BI, 5, 4, 5, &fa);
+		ok(odi_switch_cmd(51, &b, sizeof b) == 0 && row_index(700, 0) == 253,
+		   "a forward-all after it: row 253, ahead of it");
+		r = row_of(700, 0);
+		ok(r && !((r->rule_w1 | r->mask_w1) & (W1_ST | W1_CT)),
+		   "and it compares neither tag flag: an untagged frame matches it first");
+		release(700);
+		bdg_gen_tagged(&tg);
+		bdg_conn(&b, 701, OMCI_DIR_BI, 5, 4, 5, &tg);
+		ok(odi_switch_cmd(51, &b, sizeof b) == 0 && row_index(701, 0) < row_index(rest_id, 0),
+		   "a tagged rule after it: also ahead of it");
+		r = row_of(701, 0);
+		ok(r && (r->rule_w1 & W1_CT),
+		   "but it matches a C-tag only, so the untagged frame falls to the REST row");
+		release(701);
+		release(rest_id);
+
+		/* With no EtherType entry the rule for the untagged frames is
+		 * in the ordered region, below every bottom row: the forward-all
+		 * never took its frames. */
+		odi_mock_reset();
+		odi_switch_cmd_reset_state();
+		odi_mock.regs[odi_mock_slot(ODI_SW_CLASSIFY_SETUP_OFF)] = 0x1009U;
+		ok(send_as(e, 702, 0) == 0 && row_index(702, 0) >= 64 && row_index(702, 0) < 128,
+		   "the untagged add-tag rule of a table with no EtherType entry: ordered region");
+		ord_id = 702;
+		bdg_conn(&b, 703, OMCI_DIR_BI, 5, 4, 5, &fa);
+		ok(odi_switch_cmd(51, &b, sizeof b) == 0 && row_index(703, 0) > row_index(ord_id, 0),
+		   "a forward-all after it sits behind it");
+		release(703);
+		release(ord_id);
+	}
+
 	puts("an entry that discards the C-tagged frames of one VID, an ACL row:");
 	{
 		struct evtocd_drop d;

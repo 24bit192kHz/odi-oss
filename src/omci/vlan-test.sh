@@ -513,6 +513,36 @@ check "IPoE, PPPoE and ARP of untagged frames each to a VLAN, and the rest to VI
 got=$(grep -c 'OLT rule not applied' /tmp/omcid-171-ev-et.log)
 check "and nothing is said about a rule not applied" "$got" "0"
 
+# The same table with no default rule: single-tagged frames pass, and the
+# GEM-side port (no class 84: "forward everything") keeps a rule for them.
+# An entry handles the untagged frames, so that rule is "tagged", never
+# forward-all: forward-all goes in after the table rules, in the bottom
+# region, where the later row wins, and so took the untagged frames from the
+# rule for the rest of them and sent them up untagged
+# (test/odi_switch_bdgconn_extvlan_test.c, "the class 84 rule beside a table
+# rule for untagged frames").
+sessionx 8100 8100 "$ADD200ET" "$PPPOE201" "$ARP202" "$ADD1" > /tmp/s171-etpass.txt
+run171 ev-etpass /tmp/s171-etpass.txt
+got=$(rebuild /tmp/omcid-171-ev-etpass.log 0)
+check "EtherType table, no default rule: tagged frames pass beside it, the untagged ones keep the table rules" "$got" \
+"47/0ffe gem 4094 rule forward-all vid -1 pri -1
+47/1002 gem 657 rule ext-vlan ethertype vid -1 pri -1
+47/1002 gem 657 rule ext-vlan ethertype vid -1 pri -1
+47/1002 gem 657 rule ext-vlan ethertype vid -1 pri -1
+47/1002 gem 657 rule ext-vlan ethertype vid -1 pri -1
+47/1002 gem 657 rule ext-vlan vid -1 pri -1
+47/1002 gem 657 rule tagged vid -1 pri -1"
+# A table with no EtherType entry gets the same: the untagged rule is then in
+# the ordered region, ahead of any bottom row, so nothing changes for a frame.
+sessionx 8100 8100 "$TRANS410" "$ADD1" > /tmp/s171-addpass.txt
+run171 ev-addpass /tmp/s171-addpass.txt
+got=$(rebuild /tmp/omcid-171-ev-addpass.log 0)
+check "a translation and an untagged add, no default rule: tagged frames pass beside them" "$got" \
+"47/0ffe gem 4094 rule forward-all vid -1 pri -1
+47/1002 gem 657 rule ext-vlan vid -1 pri -1
+47/1002 gem 657 rule ext-vlan vid 410 pri -1
+47/1002 gem 657 rule tagged vid -1 pri -1"
+
 # ---- the priority from the DSCP (issue #526) --------------------------------
 #
 # The table an OLT of issue #526 provisions on the Ethernet UNI (DsMode 0):
@@ -2072,17 +2102,18 @@ check "stag8100 0: nothing said about the setting" "$(grep -c 'S-VLAN TPID' /tmp
 # and "pass" is the state of a table that says nothing about them). A default
 # builds no rule of its own, with the setting as without it, so the table
 # applies as it did with the discards and nothing is refused or left out for
-# them; the tagged frames no row names get the port forward-all rule, where
-# the discards left them none; the explicit single-tag pass below is refused because it NAMES a frame
+# them; the tagged frames no row names get the port pass rule, where the
+# discards left them none: "tagged", as an entry handles the untagged frames
+# (ev_forward_all()); the explicit single-tag pass below is refused because it NAMES a frame
 # and leaves it as a single 0x8100 tag. What the frames no row names do is for
 # the class 84 rules, which the settings docs say do not suit such a line.
 QINQP="${QINQ% $DEF1 $DEF2} $PASS1 $PASS2"
 # shellcheck disable=SC2086
 sessionx 8100 8100 $QINQP > /tmp/s171-qinqd.txt
 run171s qinqd 1 /tmp/s171-qinqd.txt
-check "stag8100 1, the #586 table with passing defaults: the same rules, and forward-all for the tagged frames no row names" \
+check "stag8100 1, the #586 table with passing defaults: the same rules, and a tagged pass for the tagged frames no row names" \
 	"$(rebuild /tmp/omcid-171-qinqd.log 0)" "$QINQ_RULES
-47/1002 gem 657 rule forward-all vid -1 pri -1"
+47/1002 gem 657 rule tagged vid -1 pri -1"
 check "and no default rule is refused or left out" \
 	"$(grep -c 'a default rule\|OLT rule not applied' /tmp/omcid-171-qinqd.log)" "0"
 check "and only the three-tag rows are left out, as with the discards" \

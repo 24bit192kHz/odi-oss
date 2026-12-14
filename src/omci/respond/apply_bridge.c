@@ -1022,6 +1022,29 @@ static void ev_untagged_only(struct bp_rule *rules, int *n, const struct ev_ctl 
 	gen_untagged_rule(&rules[*n - 1].vr);
 }
 
+/* What a code that forwards everything leaves beside a class 171 table: the
+ * untagged frames when the table discards the tagged ones (above); the tagged
+ * frames when an entry of the table handles the untagged ones; else both,
+ * forward-all. The forward-all row, and the untagged row bp_install() gives
+ * it on a mapper that splits the priorities, name no VID, so they sit in the
+ * bottom region, which fills from row 254 down; they go in after the table
+ * rules and so rank ahead of the table row there, the rule for the untagged
+ * frames whose EtherType no entry names (REST), and took those frames up
+ * untagged. The table rule for untagged frames that is not REST is in the
+ * ordered region, ahead of them, and "tagged" changes nothing for it. */
+static void ev_forward_all(struct bp_rule *rules, int *n, const struct ev_ctl *ev)
+{
+	if (ev && ev->skip_tagged) {
+		ev_untagged_only(rules, n, ev);
+	} else if (ev && ev->skip_untagged) {
+		*n = bp_put(rules, *n, "tagged", -1, -1);
+		gen_tagged_rule(&rules[*n - 1].vr);
+	} else {
+		*n = bp_put(rules, *n, "forward-all", -1, -1);
+		gen_no_vlan_filter_rule(&rules[*n - 1].vr);
+	}
+}
+
 /* The manual tag, when on, is the untagged handoff (kb and SETTINGS.md,
  * "manual VLAN"): VLAN_MANU_TAG_VID added to what comes in untagged. The
  * stock stack builds it for the class 84 entry that carries that VID, and
@@ -1088,11 +1111,8 @@ static int bp_rules(uint16_t bp, int pbit, int mvid, uint32_t dir,
 				n = bp_put(rules, n, "tagged", -1, -1);
 				gen_tagged_rule(&rules[n - 1].vr);
 			}
-		} else if (ev && ev->skip_tagged) {
-			ev_untagged_only(rules, &n, ev);
 		} else {
-			n = bp_put(rules, n, "forward-all", -1, -1);
-			gen_no_vlan_filter_rule(&rules[0].vr);
+			ev_forward_all(rules, &n, ev);
 		}
 		return n;
 	}
@@ -1113,12 +1133,7 @@ static int bp_rules(uint16_t bp, int pbit, int mvid, uint32_t dir,
 	attr_value(c84, bp, 1, tbl);
 
 	if (f.tagged == FWD_TAG_ALL && f.untagged_fwd && mvid < 0) {
-		if (ev && ev->skip_tagged) {
-			ev_untagged_only(rules, &n, ev);
-		} else {
-			n = bp_put(rules, n, "forward-all", -1, -1);
-			gen_no_vlan_filter_rule(&rules[0].vr);
-		}
+		ev_forward_all(rules, &n, ev);
 		return n;
 	}
 	if (ev && ev->skip_tagged)
