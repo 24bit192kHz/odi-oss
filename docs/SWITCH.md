@@ -1143,6 +1143,7 @@ read has measured.
 | entry that discards the C-tagged frames of one VID (RemoveTags 3, not a default rule), the priority named or not | done, one ACL row on the UNI ports (a row for each priority when the table has an entry of that VID naming some: those priorities are left out, since the ACL decides first); nothing downstream | the ACL drop above |
 | discard of untagged frames, of every VID, of S-tagged or double-tagged frames, one that names an EtherType, or in a table that acts on S-tags, or with a rule of the same filter or of a priority only beside it | refused | VID 0 reads like no tag; the C-tag field behind an S-tag is not known; nothing orders two rules of one filter |
 | default rules: single-tag discard | done: tagged frames the table does not name are not passed | no row matches them, so they have no stream and are dropped |
+| default rules: single-tag pass (or none) | done: the tagged frames the table does not name get the pass rule of the class 84 plan; when an entry for untagged frames names no EtherType that rule is `tagged`, which compares a C-tag, never forward-all: a forward-all (and the untagged row it gets on a mapper that splits the priorities) goes in after the table rules, in the bottom region, and would rank ahead of the table rule for the untagged frames whose EtherType no entry names (REST) (`test/odi_switch_bdgconn_extvlan_test.c`). When every entry for untagged frames names an EtherType there is no such rule and it stays forward-all: the EtherType rows sit in the second layout, ahead of it, and the untagged frames of the other EtherTypes pass as they come, as the G.988 default rule passes them | the bottom region fills down, so of two rows there the later wins |
 | default rules: double-tag discard, or a default that adds or removes a tag | discard ignored (not enforced); the other refused | |
 | downstream, DsMode 0 | done, the inverse: a tag the rule added is removed, one it removed is put back with the filter VID and priority, one it replaced is replaced back; a rule that merged frames (a filter that did not name the VID) has no downstream rule; neither has a rule for priority-tagged frames (C-VID 0) when another rule of the port has the same downstream match, since the first one sent is the one applied and it would give the frames back with a VID 0 tag (odi-oss #560) | |
 | DsMode 1 | no downstream rule (forwarded unchanged) | |
@@ -1180,7 +1181,8 @@ from a filter of VID 0 priority 0 that does not depend on
 `test/odi_switch_bdgconn_vlan_test.c` pins the row and the order.
 
 `VLAN_EAPOL_UNTAGGED` (docs/SETTINGS.md) puts three such rules beside the
-manual add-tag rule: `eapol-up` (untagged, EtherType 0x888e, upstream, no tag
+rule that tags the untagged frames, the manual add-tag rule here (the class
+171 one below): `eapol-up` (untagged, EtherType 0x888e, upstream, no tag
 change, on the service's stream), `eapol-down` (the same downstream, to the
 UNI) and `eapol-down-vid0` (a C-tag of VID 0, any priority, no EtherType,
 downstream, to the UNI, C-tag action DEL, so every priority-tagged frame
@@ -1200,6 +1202,46 @@ rule that went in last. The two downstream rows name no GEM port and match
 frames from all of them. The downstream VID 0 row cares both tag flags, a
 C-tag and no S-tag; that a priority-tagged frame sets the C-tag flag is not
 measured.
+
+With the OLT rules (`VLAN_CFG_TYPE` other than 1) the one class 171 shape and
+the class 78 tag are built as the manual add-tag rule, and the EAPOL rules
+follow it as above. With the whole table applied entry by entry, they follow
+the entry for untagged frames that names no EtherType and adds a tag: the
+rows, upstream and downstream, where each one ranks against the table's
+rows:
+
+- `eapol-up` against the table's rule for untagged frames. That rule names
+  no VID and no priority; in a table with an EtherType entry it goes as REST,
+  in the bottom region, behind the EAPOL row. In a table with none it would
+  be class 2 of the ordered region, below row 128, ahead of the EAPOL row in
+  the second layout, and would take the EAPOL frames; with the key on omcid
+  sends it as REST in any table (same words, so the same frames, placed in
+  the bottom region; `test/odi_switch_bdgconn_extvlan_test.c`). Nothing else
+  of the ingress takes untagged frames in the bottom region: the class 84
+  side leaves a `tagged` pass beside an entry for untagged frames that
+  names no EtherType, never forward-all ([Shapes](#shapes)). Of two GEM ports with the rule, the later
+  takes the untagged frames, as for the add-tag rule, and the EAPOL rules go
+  on that port. A table EtherType row for 0x888e itself would sit in the
+  second layout before the EAPOL row and win, so a table that names EAPOL
+  for untagged frames gets no EAPOL rules; the other EtherType rows name
+  other values. The table's rows for tagged frames name a tag, so neither
+  matches the other's frames.
+- `eapol-down-vid0` (class 1) against the table's downstream rows, which
+  match the frames of every GEM port: a row that names VID 0 and a priority
+  (class 0) ranks ahead, and one that names VID 0 or a priority alone (class
+  1) went in first and ranks ahead too; each keeps its own action for those
+  frames. On the #526 line every downstream row of the table names VID 2
+  (the way back of the untagged entry, VID 2 priority 0, and that of the
+  priority-tagged entry, VID 2 at each priority but 0, which it gives back
+  with a VID 0 tag), so the VID 0 frames the OLT sends match only
+  `eapol-down-vid0`. The table's dropped downstream row of the
+  priority-tagged entry at priority 0 (the untagged entry undoes the same
+  tag, odi-oss #560) is about VID 2 frames, not VID 0 ones: the key does not
+  change what VID 2 frames get.
+- `eapol-down` against a table row that matches untagged frames downstream
+  (the way back of an entry that takes a tag off going up): that row is in
+  the ordered region, ahead of the second layout, and tags the frames it
+  takes.
 
 A table is applied whole: one entry in the refused rows leaves every frame as
 it comes and the log names the entry and the reason once. The one exception is

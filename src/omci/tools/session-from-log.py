@@ -23,7 +23,10 @@ Scrubbing, so a rebuilt session can be committed:
     omcid itself and come out as zeros;
   - OltG contents (the OLT vendor and equipment ids) are zeroed as well;
   - any other contents with a run of three or more printable ASCII bytes stop
-    the conversion, so a new identity field is looked at, not committed.
+    the conversion, so a new identity field is looked at, not committed;
+    --accept tTCI keeps the one message with that tci once it has been looked
+    at and holds no identity (a DSCP map, whose bytes can read as text), and
+    says so in a comment line ahead of the frames.
 
 Restoring what the log cut off. Where an attribute the session needs lies
 past the logged bytes and its value is known from elsewhere (a MIB readback
@@ -35,7 +38,7 @@ of the same stick, or the rest of the same message), it can be put back:
 OFF is the byte offset in the 32-byte contents. Each rule used is echoed as a
 comment line ahead of the frames, so the fixture says what was not logged.
 
-Usage: session-from-log.py [--fill RULE]... <omcid.log>
+Usage: session-from-log.py [--fill RULE]... [--accept tTCI]... <omcid.log>
        (frames on stdout, one per line)
 """
 import re
@@ -65,7 +68,7 @@ def ascii_run(b, n=3):
     return False
 
 
-def frames(lines, fills=()):
+def frames(lines, fills=(), accept=()):
     msgs = []
     cur = None
     for line in lines:
@@ -105,11 +108,15 @@ def frames(lines, fills=()):
             raise SystemExit('unknown message type %r (tci %d)' % (c['name'], c['tci']))
     for rule, n in apply_fills(msgs, fills).items():
         yield '# restored: %s (%d message%s)' % (rule, n, '' if n == 1 else 's')
+    for tci in accept:
+        if not any(c['tci'] == tci for c in msgs):
+            raise SystemExit('accept t%d matched no message' % tci)
+        yield '# accepted: t%d (printable bytes looked at, no identity)' % tci
     for c in msgs:
         body = c['body']
         if c['cls'] in ZEROED:
             body = bytes(32)
-        elif ascii_run(body):
+        elif ascii_run(body) and c['tci'] not in accept:
             raise SystemExit('printable ASCII in class %d inst %d tci %d: %s -- '
                              'decide whether it is an identity value before committing'
                              % (c['cls'], c['inst'], c['tci'], body.hex()))
@@ -151,11 +158,17 @@ def apply_fills(msgs, fills):
 def main():
     args = sys.argv[1:]
     fills = []
-    while len(args) > 1 and args[0] == '--fill':
-        fills.append(parse_fill(args[1]))
+    accept = []
+    while len(args) > 1 and args[0] in ('--fill', '--accept'):
+        if args[0] == '--fill':
+            fills.append(parse_fill(args[1]))
+        elif args[1].startswith('t'):
+            accept.append(int(args[1][1:]))
+        else:
+            raise SystemExit('--accept takes tTCI, not %r' % args[1])
         args = args[2:]
     with open(args[0]) as fh:
-        out = list(frames(fh, fills))
+        out = list(frames(fh, fills, accept))
     for hexframe in out:
         print(hexframe)
 

@@ -513,6 +513,48 @@ check "IPoE, PPPoE and ARP of untagged frames each to a VLAN, and the rest to VI
 got=$(grep -c 'OLT rule not applied' /tmp/omcid-171-ev-et.log)
 check "and nothing is said about a rule not applied" "$got" "0"
 
+# The same table with no default rule: single-tagged frames pass, and the
+# GEM-side port (no class 84: "forward everything") keeps a rule for them.
+# An entry that names no EtherType handles the untagged frames, so that rule
+# is "tagged", never forward-all: forward-all goes in after the table rules, in the bottom
+# region, where the later row wins, and so took the untagged frames from the
+# rule for the rest of them and sent them up untagged
+# (test/odi_switch_bdgconn_extvlan_test.c, "the class 84 rule beside a table
+# rule for untagged frames").
+sessionx 8100 8100 "$ADD200ET" "$PPPOE201" "$ARP202" "$ADD1" > /tmp/s171-etpass.txt
+run171 ev-etpass /tmp/s171-etpass.txt
+got=$(rebuild /tmp/omcid-171-ev-etpass.log 0)
+check "EtherType table, no default rule: tagged frames pass beside it, the untagged ones keep the table rules" "$got" \
+"47/0ffe gem 4094 rule forward-all vid -1 pri -1
+47/1002 gem 657 rule ext-vlan ethertype vid -1 pri -1
+47/1002 gem 657 rule ext-vlan ethertype vid -1 pri -1
+47/1002 gem 657 rule ext-vlan ethertype vid -1 pri -1
+47/1002 gem 657 rule ext-vlan ethertype vid -1 pri -1
+47/1002 gem 657 rule ext-vlan vid -1 pri -1
+47/1002 gem 657 rule tagged vid -1 pri -1"
+# A table with no EtherType entry gets the same: the untagged rule is then in
+# the ordered region, ahead of any bottom row, so nothing changes for a frame.
+sessionx 8100 8100 "$TRANS410" "$ADD1" > /tmp/s171-addpass.txt
+run171 ev-addpass /tmp/s171-addpass.txt
+got=$(rebuild /tmp/omcid-171-ev-addpass.log 0)
+check "a translation and an untagged add, no default rule: tagged frames pass beside them" "$got" \
+"47/0ffe gem 4094 rule forward-all vid -1 pri -1
+47/1002 gem 657 rule ext-vlan vid -1 pri -1
+47/1002 gem 657 rule ext-vlan vid 410 pri -1
+47/1002 gem 657 rule tagged vid -1 pri -1"
+# A table whose entries for untagged frames all name an EtherType (PPPoE
+# only) has no rule for the untagged frames of the other EtherTypes: the
+# port keeps forward-all, behind the EtherType rows (second layout), and
+# those frames pass as they come, as the G.988 default rule passes them.
+sessionx 8100 8100 "$PPPOE201" > /tmp/s171-pppoepass.txt
+run171 ev-pppoepass /tmp/s171-pppoepass.txt
+got=$(rebuild /tmp/omcid-171-ev-pppoepass.log 0)
+check "untagged PPPoE to a VLAN, no other untagged entry, no default rule: forward-all for the rest" "$got" \
+"47/0ffe gem 4094 rule forward-all vid -1 pri -1
+47/1002 gem 657 rule ext-vlan ethertype vid -1 pri -1
+47/1002 gem 657 rule ext-vlan ethertype vid -1 pri -1
+47/1002 gem 657 rule forward-all vid -1 pri -1"
+
 # ---- the priority from the DSCP (issue #526) --------------------------------
 #
 # The table an OLT of issue #526 provisions on the Ethernet UNI (DsMode 0):
@@ -1401,8 +1443,8 @@ $(printf '%s\n' "$EAPOL3" | sed 's|^|47/0007 gem 1562 rule |')
 47/0007 gem 1562 rule manual-add vid 11 pri 0
 47/ffff gem 4095 rule manual-remove vid 11 pri 0"
 
-# D. Key on, no manual tag: no effect, said once; the descriptors are the
-# transparent ones.
+# D. Key on, no manual tag and type 1 (transparent: nothing tags untagged
+# frames): no effect, said once; the descriptors are the transparent ones.
 eapol_conf 0
 eapol_run isp2 0 eapol-tr-off
 eapol_conf 1
@@ -1411,15 +1453,23 @@ check "key on, transparent: the rules as with the key off" \
 	"$(rebuild /tmp/omcid-171-eapol-tr-on.log 0)" "$TRANSPARENT"
 check "key on, transparent: every descriptor as with the key off" \
 	"$(dryblock /tmp/omcid-171-eapol-tr-on.log)" "$(dryblock /tmp/omcid-171-eapol-tr-off.log)"
-check "key on, transparent: said once that it has no effect" \
-	"$(grep -c 'VLAN_EAPOL_UNTAGGED has no effect without the manual tag' /tmp/omcid-171-eapol-tr-on.log)" "1"
-# A line whose tag comes from the OLT (class 171) is not the manual tag either.
+check "key on, transparent: said once that it has no effect, and why" \
+	"$(grep -c 'VLAN_EAPOL_UNTAGGED has no effect: nothing adds a tag to untagged frames (VLAN_CFG_TYPE 1 without the manual tag' /tmp/omcid-171-eapol-tr-on.log)" "1"
+# A line whose tag comes from the one class 171 shape of the OLT (type 0): built as
+# the manual add-tag rule, and the EAPOL rules follow it (odi-oss #526; they
+# used to need the manual tag itself).
 store 0 0
 session "$ADD100" "$DEF1" "$DEF2" > /tmp/s171-eapol-olt.txt
 run171 eapol-olt /tmp/s171-eapol-olt.txt
-check "key on, VLAN from the OLT (type 0): no EAPOL rule" \
-	"$(rebuild /tmp/omcid-171-eapol-olt.log 0 | grep -c eapol)" "0"
+check "key on, VLAN from the one OLT shape (type 0): the add-tag rule and the three EAPOL rules" \
+	"$(rebuild /tmp/omcid-171-eapol-olt.log 0 | grep 'gem 657 ')" "$(printf '%s\n' "$EAPOL3" | sed 's|^|47/1002 gem 657 rule |')
+47/1002 gem 657 rule manual-add vid 100 pri 0"
+check "and nothing said about it having no effect" \
+	"$(grep -c 'VLAN_EAPOL_UNTAGGED has no effect' /tmp/omcid-171-eapol-olt.log)" "0"
 rm -f /var/config/odi.conf
+run171 eapol-olt-off /tmp/s171-eapol-olt.txt
+check "key off, the same: no EAPOL rule" \
+	"$(rebuild /tmp/omcid-171-eapol-olt-off.log 0 | grep -c eapol)" "0"
 
 # F. Two GEM ports with the add-tag rule: ISP1 with the FwdOp of port 0003
 # built as 0x03 (RTK_DEVINFO_SPECVER), which bridges untagged frames, so that
@@ -1478,11 +1528,157 @@ omcid_up /tmp/omcid-vlan-cli2.log
 got=$($Q cli/build/omcli vlan "$FIX/omci-store-isp2.xml" 2>&1 | grep eapol)
 check "omcli vlan, key on with the manual tag" "$got" "eapol       untagged both ways (VLAN_EAPOL_UNTAGGED)"
 got=$($Q cli/build/omcli vlan /tmp/store-transparent.xml 2>&1 | grep eapol)
-check "omcli vlan, key on without it" "$got" "eapol       VLAN_EAPOL_UNTAGGED set, no effect without the manual tag"
+check "omcli vlan, key on, type 1 without the manual tag" "$got" \
+	"eapol       VLAN_EAPOL_UNTAGGED set, no effect: nothing tags untagged frames (type 1 without the manual tag)"
+got=$($Q cli/build/omcli vlan /tmp/store-vlan-t0m1.xml 2>&1 | grep eapol)
+check "omcli vlan, key on with the OLT rules (type 0)" "$got" \
+	"eapol       untagged both ways where an OLT rule tags untagged frames (VLAN_EAPOL_UNTAGGED; the omcid log says when none does)"
 rm -f /var/config/odi.conf
 check "omcli vlan, key off: no line" \
 	"$($Q cli/build/omcli vlan "$FIX/omci-store-isp2.xml" 2>&1 | grep -c eapol)" "0"
 omcid_stop "$pid"
+
+# H. The OLT rules (type 0), the whole table (ev_build()): the EAPOL rules follow
+# the table rule that adds a tag to the untagged frames of every EtherType no
+# entry names (odi-oss #526).
+#
+# H1. The session of the #526 line (test/fixtures/omci-session-isp4.txt): four
+# GEMs behind a mapper that splits the priorities, FwdOp 0x10 on VID 2, and the
+# table of priority-tagged to VID 2, untagged to VID 2 priority 0, untagged IPoE
+# to VID 2 priority from the DSCP (not applied on a split mapper), and two
+# discard defaults. Untagged frames get priority 0, which the mapper sends to
+# GEM 259: the EAPOL rules go there, the GEM the stick-tags run of the same
+# line put them on.
+ISP4_OLT="47/1102 gem 256 rule ext-vlan vid 0 pri 6
+47/1102 gem 256 rule ext-vlan vid 0 pri 7
+47/1102 gem 257 rule ext-vlan vid 0 pri 5
+47/1102 gem 258 rule ext-vlan vid 0 pri 1
+47/1102 gem 258 rule ext-vlan vid 0 pri 3
+47/1102 gem 258 rule ext-vlan vid 0 pri 4
+47/1102 gem 259 rule ext-vlan vid -1 pri -1
+47/1102 gem 259 rule ext-vlan vid 0 pri 0
+47/1102 gem 259 rule ext-vlan vid 0 pri 2"
+isp4_run() { # <name>: the #526 session on the ISP2 store at type 0
+	store 0 0
+	grep -v '^#' "$FIX/omci-session-isp4.txt" > /tmp/s-isp4.txt
+	run171 "$1" /tmp/s-isp4.txt
+}
+rm -f /var/config/odi.conf
+isp4_run isp4-off
+check "#526 line, type 0, key off: the table rules, as the bundle logged them" \
+	"$(rebuild /tmp/omcid-171-isp4-off.log 0)" "$ISP4_OLT"
+check "#526 line, key off: the DSCP entry is not applied on the split mapper, said once" \
+	"$(grep -c 'ext vlan 171/0101 entry 4: not applied, its priority comes from the DSCP and the mapper splits the priorities over GEM ports' /tmp/omcid-171-isp4-off.log)" "1"
+eapol_conf 1
+isp4_run isp4-on
+check "#526 line, type 0, key on: the table rules and the three EAPOL rules on GEM 259" \
+	"$(rebuild /tmp/omcid-171-isp4-on.log 0)" "$({ printf '%s\n' "$ISP4_OLT"
+		printf '%s\n' "$EAPOL3" | sed 's|^|47/1102 gem 259 rule |'; } | sort)"
+check "#526 line, key on: nothing said about it having no effect" \
+	"$(grep -c 'VLAN_EAPOL_UNTAGGED has no effect' /tmp/omcid-171-isp4-on.log)" "0"
+check "#526 line, key on: the EAPOL rules go in after every table rule" \
+	"$(awk '/\] 47\/[0-9a-f]+ gem [0-9]+ rule / { sub(/.*\] /, ""); cur = cur $5 "\n" }
+	       /bridge connections rebuilt/ { last = cur; cur = "" }
+	       END { printf "%s", last }' /tmp/omcid-171-isp4-on.log | tail -3)" "eapol-up
+eapol-down
+eapol-down-vid0"
+# The descriptors on GEM 259: the EAPOL ones as under the manual tag (untagged
+# 0x888e passed up and down, VID 0 popped down); the table rule for untagged
+# frames is REST (et rest), as the table names an EtherType (IPoE), and its
+# downstream half takes VID 2 priority 0 off (inner 0x1a: the VID and the
+# priority named, cop 2). The priority-tagged entry at priorities 0 and 2:
+# VID 0 rewritten to 2 going up (cop 3), and only at 2 the way back, VID 2
+# priority 2 to VID 0 (at 0 the untagged entry undoes the same tag, #560).
+got=$(python3 /tmp/eapolrules.py /tmp/omcid-171-isp4-on.log 259)
+check "#526 line, key on, GEM 259 descriptors: EAPOL up, down and VID 0 down beside the table rules" "$got" \
+"dir 1 gen 7 outer 0x4 inner 0x1a vid 0 et none cop 3 tags 1
+dir 1 gen 7 outer 0x4 inner 0x1a vid 0 et none cop 3 tags 1
+dir 1 gen 7 outer 0x4 inner 0x4 vid 4096 et 0x888e cop 4 tags 0
+dir 1 gen 7 outer 0x4 inner 0x4 vid 4096 et rest cop 1 tags 1
+dir 2 gen 7 outer 0x4 inner 0x1a vid 2 et none cop 2 tags 0
+dir 2 gen 7 outer 0x4 inner 0x1a vid 2 et none cop 3 tags 1
+dir 2 gen 7 outer 0x4 inner 0x4 vid 4096 et 0x888e cop 4 tags 0
+dir 2 gen 7 outer 0x4 inner 0xa vid 0 et none cop 2 tags 0"
+check "#526 line: with the key off, the same GEM 259 descriptors less the three EAPOL ones" \
+	"$(python3 /tmp/eapolrules.py /tmp/omcid-171-isp4-off.log 259)" \
+	"$(printf '%s\n' "$got" | grep -v '888e\|inner 0xa vid 0 et none cop 2')"
+check "#526 line, key on: no EAPOL descriptor on the other GEMs" \
+	"$(for g in 256 257 258; do python3 /tmp/eapolrules.py /tmp/omcid-171-isp4-on.log $g; done | grep -c '888e\|inner 0xa vid 0 et none cop 2')" "0"
+# The same line on the stick tags (type 1, mode 1, VID 2 priority 0), as in the
+# bundles where the exchange completed: the EAPOL rules on the same GEM.
+isp4_man() { # <name>: the #526 session, manual VID 2 priority 0
+	sed -e 's/"VLAN_MANU_TAG_VID" Value="10"/"VLAN_MANU_TAG_VID" Value="2"/' \
+	    "$FIX/omci-store-isp2.xml" > /var/config/lastgood.xml
+	grep -v '^#' "$FIX/omci-session-isp4.txt" > /tmp/s-isp4.txt
+	run171 "$1" /tmp/s-isp4.txt
+}
+isp4_man isp4-man
+check "#526 line, stick tags VID 2, key on: the EAPOL rules on GEM 259, as with the OLT rules" \
+	"$(rebuild /tmp/omcid-171-isp4-man.log 0 | grep eapol)" "$(printf '%s\n' "$EAPOL3" | sed 's|^|47/1102 gem 259 rule |')"
+
+# H2. A table with no EtherType entry: the untagged add-tag rule is in the
+# ordered region with the key off, and there it would take the EAPOL frames
+# before the EAPOL row (second layout) could. With the key on it goes as
+# REST, to the bottom region, behind the EAPOL row; the frames it matches are
+# the same (test/odi_switch_bdgconn_extvlan_test.c).
+store 0 0
+sessionx 8100 8100 "$TRANS410" "$ADD100" "$DEF1" "$DEF2" > /tmp/s171-eapol-ev.txt
+rm -f /var/config/odi.conf
+run171 eapol-ev-off /tmp/s171-eapol-ev.txt
+eapol_conf 1
+run171 eapol-ev-on /tmp/s171-eapol-ev.txt
+check "OLT table with no EtherType entry, key off: the untagged rule names no EtherType, no EAPOL rule" \
+	"$(python3 /tmp/eapolrules.py /tmp/omcid-171-eapol-ev-off.log 657 | grep -c 'dir 1 gen 7 outer 0x4 inner 0x4 vid 4096 et none cop 1 tags 1')/$(rebuild /tmp/omcid-171-eapol-ev-off.log 0 | grep -c eapol)" "1/0"
+check "key on: the same table rules and the three EAPOL rules on its GEM" \
+	"$(rebuild /tmp/omcid-171-eapol-ev-on.log 0)" "47/0ffe gem 4094 rule forward-all vid -1 pri -1
+$(printf '%s\n' "$EAPOL3" | sed 's|^|47/1002 gem 657 rule |')
+47/1002 gem 657 rule ext-vlan vid -1 pri -1
+47/1002 gem 657 rule ext-vlan vid 410 pri -1"
+check "key on: the untagged rule goes as REST, behind the EAPOL row" \
+	"$(python3 /tmp/eapolrules.py /tmp/omcid-171-eapol-ev-on.log 657 | grep 'dir 1 gen 7 outer 0x4 inner 0x4 vid 4096 et')" \
+"dir 1 gen 7 outer 0x4 inner 0x4 vid 4096 et 0x888e cop 4 tags 0
+dir 1 gen 7 outer 0x4 inner 0x4 vid 4096 et rest cop 1 tags 1"
+check "key on: every other descriptor as with the key off" \
+	"$(python3 /tmp/eapolrules.py /tmp/omcid-171-eapol-ev-on.log 657 | grep -v '888e\|et rest\|inner 0xa vid 0 et none cop 2')" \
+	"$(python3 /tmp/eapolrules.py /tmp/omcid-171-eapol-ev-off.log 657 | grep -v 'dir 1 gen 7 outer 0x4 inner 0x4 vid 4096 et none cop 1 tags 1')"
+
+# H3. Tables with no rule that tags the untagged frames: the key builds
+# nothing, and says why once. A translation alone (untagged frames left to the
+# class 84 side), and an untagged entry that adds no tag.
+UNTAGPASS=f8000000f8000000000f8000000f8000   # untagged: nothing removed, nothing added
+# (run171 sets $name, so the loop has a variable of its own.)
+for t in notag:"$TRANS410" pass:"$TRANS410 $UNTAGPASS"; do
+	tn=${t%%:*}
+	# shellcheck disable=SC2086
+	sessionx 8100 8100 ${t#*:} "$DEF1" "$DEF2" > /tmp/s171-eapol-$tn.txt
+	rm -f /var/config/odi.conf
+	run171 eapol-$tn-off /tmp/s171-eapol-$tn.txt
+	eapol_conf 1
+	run171 eapol-$tn-on /tmp/s171-eapol-$tn.txt
+	check "OLT table, $tn: applied, no EAPOL rule with the key on" \
+		"$(grep -c 'OLT rule not applied' /tmp/omcid-171-eapol-$tn-on.log) $(rebuild /tmp/omcid-171-eapol-$tn-on.log 0 | grep -c eapol)" "0 0"
+	check "OLT table, $tn: key on, every descriptor as with the key off" \
+		"$(dryblock /tmp/omcid-171-eapol-$tn-on.log)" "$(dryblock /tmp/omcid-171-eapol-$tn-off.log)"
+	check "OLT table, $tn: key on, said once why it has no effect" \
+		"$(grep -c 'VLAN_EAPOL_UNTAGGED has no effect: no rule of the line adds a tag to untagged frames' /tmp/omcid-171-eapol-$tn-on.log)" "1"
+done
+rm -f /var/config/odi.conf
+
+# H4. A table that names EAPOL for untagged frames itself (here: to VID 300,
+# the rest to VID 100): the OLT says what EAPOL gets, the key builds nothing,
+# and the log says why.
+EAPOL300=f8000000f8000005000f800000000964
+sessionx 8100 8100 "$EAPOL300" "$ADD100" "$DEF1" "$DEF2" > /tmp/s171-eapol-names.txt
+rm -f /var/config/odi.conf
+run171 eapol-names-off /tmp/s171-eapol-names.txt
+eapol_conf 1
+run171 eapol-names-on /tmp/s171-eapol-names.txt
+check "OLT table naming EAPOL: key on, no EAPOL rule, every descriptor as with the key off" \
+	"$(rebuild /tmp/omcid-171-eapol-names-on.log 0 | grep -c eapol) $(dryblock /tmp/omcid-171-eapol-names-on.log | cksum)" \
+	"0 $(dryblock /tmp/omcid-171-eapol-names-off.log | cksum)"
+check "OLT table naming EAPOL: said once why" \
+	"$(grep -c 'VLAN_EAPOL_UNTAGGED has no effect: an OLT rule (class 171) names EAPOL (EtherType 0x888e) for untagged frames itself' /tmp/omcid-171-eapol-names-on.log)" "1"
+rm -f /var/config/odi.conf
 
 # ---- the downstream half of the manual tag at any priority --------------------
 # With the manual tag on a VID 1 to 4094 the downstream half of the add-tag
@@ -1733,6 +1929,17 @@ check "class 78 mode 0x0f on the UNI: VLAN 100 is the add-tag rule" "$got" \
 47/1002 gem 657 rule manual-add vid 100 pri 0"
 got=$(grep -c 'untagged frames get VLAN 100 pri 0 from the OLT' /tmp/omcid-171-m78-0f.log)
 check "and the log says where the tag came from" "$got" "1"
+
+# 1b. VLAN_EAPOL_UNTAGGED follows the class 78 tag as it follows the manual
+#     tag (odi-oss #526): the three EAPOL rules beside the add-tag rule.
+eapol_conf 1
+run171 m78-0f-eapol /tmp/s78-0f.txt
+rm -f /var/config/odi.conf
+check "class 78 tag, VLAN_EAPOL_UNTAGGED on: the add-tag rule and the three EAPOL rules" \
+	"$(rebuild /tmp/omcid-171-m78-0f-eapol.log 0 | grep 'gem 657 ')" "$(printf '%s\n' "$EAPOL3" | sed 's|^|47/1002 gem 657 rule |')
+47/1002 gem 657 rule manual-add vid 100 pri 0"
+check "and nothing said about it having no effect" \
+	"$(grep -c 'VLAN_EAPOL_UNTAGGED has no effect' /tmp/omcid-171-m78-0f-eapol.log)" "0"
 
 # 2. Its priority is the TCI's (5 << 13 | 100).
 session78 isp2 $UNI78 "0fa06400000101" > /tmp/s78-p5.txt
@@ -2072,17 +2279,18 @@ check "stag8100 0: nothing said about the setting" "$(grep -c 'S-VLAN TPID' /tmp
 # and "pass" is the state of a table that says nothing about them). A default
 # builds no rule of its own, with the setting as without it, so the table
 # applies as it did with the discards and nothing is refused or left out for
-# them; the tagged frames no row names get the port forward-all rule, where
-# the discards left them none; the explicit single-tag pass below is refused because it NAMES a frame
+# them; the tagged frames no row names get the port pass rule, where the
+# discards left them none: "tagged", as an entry that names no EtherType
+# handles the untagged frames (ev_forward_all()); the explicit single-tag pass below is refused because it NAMES a frame
 # and leaves it as a single 0x8100 tag. What the frames no row names do is for
 # the class 84 rules, which the settings docs say do not suit such a line.
 QINQP="${QINQ% $DEF1 $DEF2} $PASS1 $PASS2"
 # shellcheck disable=SC2086
 sessionx 8100 8100 $QINQP > /tmp/s171-qinqd.txt
 run171s qinqd 1 /tmp/s171-qinqd.txt
-check "stag8100 1, the #586 table with passing defaults: the same rules, and forward-all for the tagged frames no row names" \
+check "stag8100 1, the #586 table with passing defaults: the same rules, and a tagged pass for the tagged frames no row names" \
 	"$(rebuild /tmp/omcid-171-qinqd.log 0)" "$QINQ_RULES
-47/1002 gem 657 rule forward-all vid -1 pri -1"
+47/1002 gem 657 rule tagged vid -1 pri -1"
 check "and no default rule is refused or left out" \
 	"$(grep -c 'a default rule\|OLT rule not applied' /tmp/omcid-171-qinqd.log)" "0"
 check "and only the three-tag rows are left out, as with the discards" \

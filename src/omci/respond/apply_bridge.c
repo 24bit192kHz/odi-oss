@@ -807,6 +807,8 @@ struct bp_rule {
  * what is left is whatever its default rules do not discard. */
 struct ev_ctl {
 	int skip_untagged;       /* an entry handles untagged frames */
+	int untagged_rest;       /* one of them names no EtherType: it takes the
+				  * untagged frames no EtherType entry names */
 	int skip_tagged;         /* the single-tag default rule discards */
 };
 
@@ -814,7 +816,8 @@ struct ev_ctl {
  * bridge port on the host lane gets for an IP host (lane_rule_ok()). */
 static const char KIND_VID_FILTER[] = "vid-filter";
 static const char KIND_TCI_FILTER[] = "tci-filter";
-/* The manual add-tag rule, which the EAPOL rules follow (eapol_at). */
+/* The manual add-tag rule, which the EAPOL rules follow (eapol_at), as they
+ * follow the class 171 rule that tags the untagged frames (ev_out.untag_add). */
 static const char KIND_MANUAL_ADD[] = "manual-add";
 
 static int bp_put(struct bp_rule *rules, int n, const char *kind, int vid, int pri)
@@ -831,24 +834,41 @@ static int bp_put(struct bp_rule *rules, int n, const char *kind, int vid, int p
 	return n + 1;
 }
 
-/* VLAN_EAPOL_UNTAGGED, and the manual tag it needs: 802.1X EAPOL frames
- * cross untagged while the stick adds the manual tag to the rest. Set by
- * bdgconn_rebuild(); 0 whenever there is no manual tag. */
+/* VLAN_EAPOL_UNTAGGED as omcid runs with it (cfg_eapol_untagged()), read by
+ * bdgconn_plan() at every rebuild: 802.1X EAPOL frames cross untagged while a
+ * rule of the line adds a tag to the other untagged frames. That rule is the
+ * manual add-tag rule (the stick tags, and the one class 171 shape or the
+ * class 78 tag, which are built as it is), or the class 171 rule for untagged
+ * frames that adds a tag (ev_for_port()). With no such rule the key builds
+ * nothing and eapol_install() says why. */
 static int eapol_on;
 
-/* The GEM port the EAPOL rules go on: the one whose manual add-tag rule
- * takes the untagged frames up. That rule names no VID, so its upstream row
- * is in the bottom region, which fills from row 254 down, and the lowest
- * matching row wins: when two GEM ports both get the rule, the one installed
- * last takes the frames. An EtherType row fills the second layout from its
- * first row up, where the one installed first would win. So the EAPOL rules
- * are installed once, after every unicast port, on the port recorded here by
- * the last add-tag rule whose upstream row went in (eapol_install()). */
+/* Some OLT table applied by ev_build() names EAPOL (EtherType 0x888e) for
+ * untagged frames itself: the OLT then says what EAPOL gets, and the key
+ * builds nothing. Both rows would name the same EtherType in the second
+ * layout, where the one installed first, the table one, wins. */
+static int eapol_olt_names;
+
+/* The GEM port the EAPOL rules go on: the one whose rule for untagged frames
+ * takes them up. That rule names no VID: the manual add-tag rule always sits
+ * in the bottom region, and so does the class 171 one while the key is on
+ * (ev_for_port() sends it as the rule for the untagged frames whose EtherType
+ * no entry names, REST). The bottom region fills from row 254 down, and the
+ * lowest matching row wins: when two GEM ports both get the rule, the one
+ * installed last takes the frames. An EtherType row fills the second layout
+ * from its first row up, where the one installed first would win. So the
+ * EAPOL rules are installed once, after every unicast port, on the port
+ * recorded here by the last such rule whose upstream row went in
+ * (eapol_install()). */
 static struct {
 	int set;
 	uint16_t bp;             /* the GEM-side bridge port, for the log */
 	int bridge;              /* its bridge: the ingresses the rules are for */
 	int use_ev;              /* as for the other rules of the port */
+	int from_ev;             /* recorded from a class 171 rule: the rules go
+				  * on the ingresses in ingmask, the ones whose
+				  * table put that rule on this port */
+	unsigned ingmask;        /* bit g: ingress g, when from_ev */
 	uint16_t port;           /* the GEM port */
 	uint32_t dir;
 	unsigned pmask, unmarked;
@@ -858,26 +878,46 @@ static struct {
 
 enum { EAPOL_UP, EAPOL_DOWN, EAPOL_DOWN_VID0 };
 
-/* Whether VLAN_EAPOL_UNTAGGED applies: the key is 1 and the manual tag is
- * on. The key set without the manual tag does nothing, and says so once (and
- * again after the key was off or the tag on in between). */
-static int eapol_noted;
+/* Why the key set builds no rule. Said once, and again when the reason
+ * changes or after the key was off or the rules were built in between. */
+static const char EAPOL_NO_RULE_T1[] =
+	"nothing adds a tag to untagged frames (VLAN_CFG_TYPE 1 without the manual tag:"
+	" the OLT rules are not read)";
+static const char EAPOL_NO_RULE[] = "no rule of the line adds a tag to untagged frames";
+static const char EAPOL_OLT_NAMES[] =
+	"an OLT rule (class 171) names EAPOL (EtherType 0x888e) for untagged frames itself";
+static const char *eapol_said;
 
-static int eapol_note(int manual)
+static void eapol_note(const char *why)
 {
-	if (!cfg_eapol_untagged()) {
-		eapol_noted = 0;
-		return 0;
+	if (why && why != eapol_said)
+		out_fmt("   vlan: VLAN_EAPOL_UNTAGGED has no effect: %s\n", why);
+	eapol_said = why;
+}
+
+/* Record the class 171 rule for untagged frames that ingress `g` got on GEM
+ * port `port` of bridge port `bp` as the one the EAPOL rules follow. A rule on
+ * another port, installed later, takes the place of the one before (the later
+ * row wins, above); the same rule for another ingress adds that ingress. The
+ * GEM port was chosen by the priority the rule gives the frame (ev_for_port()),
+ * so pmask is every priority: bp_install() asks nothing more of it. */
+static void eapol_at_ev(uint16_t bp, int bridge, uint16_t port, uint32_t dir,
+			unsigned unmarked, int g)
+{
+	if (!eapol_at.set || !eapol_at.from_ev || eapol_at.bp != bp ||
+	    eapol_at.port != port) {
+		eapol_at.set = 1;
+		eapol_at.from_ev = 1;
+		eapol_at.ingmask = 0;
+		eapol_at.bp = bp;
+		eapol_at.bridge = bridge;
+		eapol_at.use_ev = 1;
+		eapol_at.port = port;
+		eapol_at.dir = dir;
+		eapol_at.pmask = 0xffu;
+		eapol_at.unmarked = unmarked;
 	}
-	if (manual) {
-		eapol_noted = 0;
-		return 1;
-	}
-	if (!eapol_noted)
-		out("   vlan: VLAN_EAPOL_UNTAGGED has no effect without the manual tag"
-		    " (VLAN_CFG_TYPE 1, VLAN_MANU_MODE 1)\n");
-	eapol_noted = 1;
-	return 0;
+	eapol_at.ingmask |= 1u << g;
 }
 
 /* One EAPOL rule as a rule_gen 7 descriptor (one direction, both halves
@@ -907,11 +947,13 @@ static void gen_eapol_rule(struct omci_vlan_oper *vr, int which)
 		evtocd_oper_ethertype(vr, EAPOL_ETHERTYPE);
 }
 
-/* The rules VLAN_EAPOL_UNTAGGED puts beside the manual add-tag rule, on the
- * GEM port of eapol_at, into rules[] (3). The add-tag rule is left as it is:
- * it names no VID, so the switch puts its upstream row in the bottom region,
- * behind every row that names an EtherType (docs/SWITCH.md, "Extended VLAN
- * rules"), and the EAPOL rule wins for the frames it names:
+/* The rules VLAN_EAPOL_UNTAGGED puts beside the rule that tags the untagged
+ * frames (the manual add-tag rule, or the class 171 one), on the GEM port of
+ * eapol_at, into rules[] (3). That rule is left as it is: it names no VID,
+ * and its upstream row is in the bottom region (the class 171 one as REST
+ * while the key is on), behind every row that names an EtherType
+ * (docs/SWITCH.md, "Extended VLAN rules"), and the EAPOL rule wins for the
+ * frames it names:
  *  - eapol-up: untagged EAPOL from the router goes up as it is,
  *  - eapol-down: untagged EAPOL from the OLT reaches the router as it is,
  *  - eapol-down-vid0: a priority-tagged frame (VID 0, any priority) reaches
@@ -919,8 +961,16 @@ static void gen_eapol_rule(struct omci_vlan_oper *vr, int which)
  *    untagged WAN interface may not take it tagged (odi-oss #301). The row
  *    cannot tell EAPOL from the rest behind a tag, so every VID 0 frame
  *    loses its tag. A row that names VID 0 and a priority ranks ahead of it:
- *    the multicast VID 0 priority 0 row, and with the manual VID 0 the add-tag
- *    rule's own downstream half, which strips at VLAN_MANU_TAG_PRI as well. */
+ *    the multicast VID 0 priority 0 row, and with the manual VID 0 the
+ *    downstream half of the add-tag rule, which strips at VLAN_MANU_TAG_PRI
+ *    as well.
+ *    So does a class 171 downstream row that names VID 0 (the way back of an
+ *    entry that tags with VID 0), or a priority and no VID (DsMode 4): it is
+ *    of a lower class, or of the same class and installed first.
+ * The downstream rows match the frames of every GEM port, and a class 171
+ * downstream row that matches untagged frames (the way back of an entry
+ * that takes a tag off going up) is in the ordered region, ahead of
+ * eapol-down, and gives them its tag. */
 static int bp_eapol(struct bp_rule *rules)
 {
 	static const struct { const char *kind; int which; uint32_t dir; } r[] = {
@@ -1022,6 +1072,34 @@ static void ev_untagged_only(struct bp_rule *rules, int *n, const struct ev_ctl 
 	gen_untagged_rule(&rules[*n - 1].vr);
 }
 
+/* What a code that forwards everything leaves beside a class 171 table: the
+ * untagged frames when the table discards the tagged ones (above); the tagged
+ * frames when an entry of the table that names no EtherType handles the
+ * untagged ones; else both, forward-all. The forward-all row, and the
+ * untagged row bp_install() gives it on a mapper that splits the priorities,
+ * name no VID, so they sit in the bottom region, which fills from row 254
+ * down; they go in after the table rules and so rank ahead of the table row
+ * there, the rule for the untagged frames whose EtherType no entry names
+ * (REST), and took those frames up untagged. The table rule for untagged
+ * frames that is not REST is in the ordered region, ahead of them, and
+ * "tagged" changes nothing for it. When every entry for untagged frames
+ * names an EtherType there is no such rule: the EtherType rows sit in the
+ * second layout, ahead of the bottom region, and the untagged frames of the
+ * other EtherTypes pass as G.988 has the default rule pass them, by the
+ * forward-all, as before. */
+static void ev_forward_all(struct bp_rule *rules, int *n, const struct ev_ctl *ev)
+{
+	if (ev && ev->skip_tagged) {
+		ev_untagged_only(rules, n, ev);
+	} else if (ev && ev->untagged_rest) {
+		*n = bp_put(rules, *n, "tagged", -1, -1);
+		gen_tagged_rule(&rules[*n - 1].vr);
+	} else {
+		*n = bp_put(rules, *n, "forward-all", -1, -1);
+		gen_no_vlan_filter_rule(&rules[*n - 1].vr);
+	}
+}
+
 /* The manual tag, when on, is the untagged handoff (kb and SETTINGS.md,
  * "manual VLAN"): VLAN_MANU_TAG_VID added to what comes in untagged. The
  * stock stack builds it for the class 84 entry that carries that VID, and
@@ -1088,11 +1166,8 @@ static int bp_rules(uint16_t bp, int pbit, int mvid, uint32_t dir,
 				n = bp_put(rules, n, "tagged", -1, -1);
 				gen_tagged_rule(&rules[n - 1].vr);
 			}
-		} else if (ev && ev->skip_tagged) {
-			ev_untagged_only(rules, &n, ev);
 		} else {
-			n = bp_put(rules, n, "forward-all", -1, -1);
-			gen_no_vlan_filter_rule(&rules[0].vr);
+			ev_forward_all(rules, &n, ev);
 		}
 		return n;
 	}
@@ -1113,12 +1188,7 @@ static int bp_rules(uint16_t bp, int pbit, int mvid, uint32_t dir,
 	attr_value(c84, bp, 1, tbl);
 
 	if (f.tagged == FWD_TAG_ALL && f.untagged_fwd && mvid < 0) {
-		if (ev && ev->skip_tagged) {
-			ev_untagged_only(rules, &n, ev);
-		} else {
-			n = bp_put(rules, n, "forward-all", -1, -1);
-			gen_no_vlan_filter_rule(&rules[0].vr);
-		}
+		ev_forward_all(rules, &n, ev);
 		return n;
 	}
 	if (ev && ev->skip_tagged)
@@ -1213,7 +1283,8 @@ static int bp_install(int ingress, uint16_t port, uint32_t dir,
 
 	/* An EAPOL rule is one direction, installed on the GEM port that
 	 * carries the manual tag: on a mapper that splits the priorities, the
-	 * one whose priorities hold the tag priority. */
+	 * one whose priorities hold the tag priority. One that follows a class
+	 * 171 rule comes with every priority (eapol_at_ev()). */
 	if (r->gen_dir) {
 		if (!(dir & r->gen_dir))
 			return 0;
@@ -1522,8 +1593,11 @@ static int ev_read(const struct omci_class *c171, struct mib_row *r, struct ev_i
 		if (dsmode >= EVTOCD_DSMODE_VID_PRI_DROP && dsmode <= EVTOCD_DSMODE_DROP_ALL)
 			out_fmt("   ext vlan 171/%04x entry %d: downstream mode %d discards frames, which is not done\n",
 				(long)r->inst, (long)place[i], (long)dsmode);
-		if (!er->u.s.in && !er->u.c.in)
+		if (!er->u.s.in && !er->u.c.in) {
 			ev->ctl.skip_untagged = 1;
+			if (!er->u.et_n)
+				ev->ctl.untagged_rest = 1;
+		}
 		ev->nrules++;
 		added++;
 	}
@@ -1568,10 +1642,10 @@ static int ev_build(const int *ingress, const int *bport, const int *iphost, int
 		if (iphost[g])
 			continue;
 		ev->nrules = ev->ndrops = ev->nskip = 0;
-		ev->ctl.skip_untagged = ev->ctl.skip_tagged = 0;
+		ev->ctl.skip_untagged = ev->ctl.untagged_rest = ev->ctl.skip_tagged = 0;
 		for (int pass = 0; pass < 2 && !got; pass++) {
 			ev->nrules = ev->ndrops = ev->nskip = 0;
-			ev->ctl.skip_untagged = ev->ctl.skip_tagged = 0;
+			ev->ctl.skip_untagged = ev->ctl.untagged_rest = ev->ctl.skip_tagged = 0;
 			for (int i = 0; i < MIB_ROWS; i++) {
 				struct mib_row *r = mib_row_at(i);
 
@@ -1614,6 +1688,19 @@ static int ev_build(const int *ingress, const int *bport, const int *iphost, int
 		return 0;
 	}
 	return active;
+}
+
+/* Whether a table ev_build() applied names EAPOL (EtherType 0x888e) for
+ * untagged frames itself (eapol_olt_names). Only the UNI-side ingresses are
+ * active here: the IP hosts are read later (lane_ev_build()). */
+static int ev_names_eapol(int ning)
+{
+	for (int g = 0; g < ning; g++)
+		for (int i = 0; ev_tab[g].active && i < ev_tab[g].nrules; i++)
+			for (int k = 0; k < ev_tab[g].rules[i].u.et_n && k < 2; k++)
+				if (ev_tab[g].rules[i].u.et[k] == EAPOL_ETHERTYPE)
+					return 1;
+	return 0;
 }
 
 /* Say what is wrong with the table, once per reason. */
@@ -1694,7 +1781,7 @@ static int lane_ev_build(struct ev_ing *ev, uint16_t iphost, uint16_t bport)
 	int n = 0;
 
 	ev->active = ev->nrules = ev->ndrops = ev->nskip = 0;
-	ev->ctl.skip_untagged = ev->ctl.skip_tagged = 0;
+	ev->ctl.skip_untagged = ev->ctl.untagged_rest = ev->ctl.skip_tagged = 0;
 	ev_bad_why = 0;
 	if (!c171)
 		return 0;
@@ -1714,7 +1801,7 @@ static int lane_ev_build(struct ev_ing *ev, uint16_t iphost, uint16_t bport)
 			ev_read(c171, r, ev, 0);
 	}
 	ev->ndrops = 0;
-	ev->ctl.skip_untagged = ev->ctl.skip_tagged = 0;
+	ev->ctl.skip_untagged = ev->ctl.untagged_rest = ev->ctl.skip_tagged = 0;
 	/* Made into lane rules in place; entries that become the same rule
 	 * (IPoE and ARP of one VLAN, say) are one. */
 	for (int i = 0; i < ev->nrules && !ev_bad_why; i++) {
@@ -1772,6 +1859,9 @@ struct ev_out {
 	struct omci_vlan_oper us, ds;
 	int has_ds;
 	int pt;                  /* matches priority-tagged frames (C-VID 0) */
+	int untag_add;           /* takes the untagged frames of every EtherType
+				  * no entry names and adds a tag: the rule the
+				  * EAPOL rules follow (eapol_at_ev()) */
 	int vid, pri;            /* the match, for the log */
 	uint16_t inst;
 	uint8_t entry;
@@ -1874,6 +1964,7 @@ static int ev_add_out(int n, const struct ev_rule *er, const struct evtocd_plan 
 		if (o->has_ds)
 			evtocd_plan_oper(&d, &o->ds);
 		o->pt = !u->s.in && u->c.in && u->c.f_vid == 0;
+		o->untag_add = !u->s.in && !u->c.in && !u->et_n && u->out_tags;
 		ev_match_of(u, &o->vid, &o->pri);
 		o->inst = er->inst;
 		o->entry = er->entry;
@@ -1898,6 +1989,7 @@ static int ev_add_drop(int n, const struct ev_drop *dr, int pri)
 	evtocd_drop_oper(&dr->d, pri, &o->us);
 	o->has_ds = 0;
 	o->pt = 0;
+	o->untag_add = 0;
 	o->vid = dr->d.vid;
 	o->pri = pri;
 	o->inst = dr->inst;
@@ -1962,7 +2054,16 @@ static int ev_for_port(const struct ev_ing *ev, uint16_t bp, unsigned pmask,
 		const struct ev_rule *er = &ev->rules[i];
 		struct evtocd_plan u = er->u;
 		struct evtocd_plane *q = ev_outer(&u);
-		int rest = has_et && !u.et_n && !u.s.in && !u.c.in;
+		/* The rule for untagged frames that names no EtherType goes
+		 * after the EtherType rows: as REST, in the bottom region. With
+		 * VLAN_EAPOL_UNTAGGED on, one that adds a tag goes there in any
+		 * table, so that the EAPOL row, in the second layout, ranks
+		 * ahead of it; in the ordered region, where it would be with no
+		 * EtherType entry, it would take the EAPOL frames first. It
+		 * matches the same frames in either place, and on its ingress
+		 * nothing else in the bottom region takes untagged frames
+		 * (ev_forward_all(), ev_untagged_only()). */
+		int rest = !u.et_n && !u.s.in && !u.c.in && (has_et || (eapol_on && u.out_tags));
 
 		if (!u.out_tags) {
 			/* Left untagged: it goes where the mapper sends
@@ -2137,8 +2238,17 @@ static int eapol_install(const int *ingress, const int *ingress_bridge,
 	struct bp_rule rules[3];
 	int n, added = 0;
 
-	if (!eapol_on || !eapol_at.set)
+	if (!eapol_on) {
+		eapol_said = 0;
 		return 0;
+	}
+	if (!eapol_at.set) {
+		eapol_note(eapol_olt_names ? EAPOL_OLT_NAMES :
+			   !cfg_olt_tagging() && cfg_manual_vid() < 0 ? EAPOL_NO_RULE_T1 :
+			   EAPOL_NO_RULE);
+		return 0;
+	}
+	eapol_note(0);
 	n = bp_eapol(rules);
 	for (int k = 0; k < n; k++) {
 		out_fmt("   [%s] 47/%04x gem %d rule %s vid %d pri %d\n",
@@ -2148,7 +2258,11 @@ static int eapol_install(const int *ingress, const int *ingress_bridge,
 		for (int g = 0; g < ning; g++) {
 			if (ingress_bridge[g] != eapol_at.bridge)
 				continue;
-			if (eapol_at.use_ev && ev_tab[g].active)
+			/* After a class 171 rule: the ingresses whose table put
+			 * it there. After the add-tag rule: the ingresses that
+			 * got it, the ones whose table is not applied. */
+			if (eapol_at.from_ev ? !(eapol_at.ingmask >> g & 1u) :
+			    (eapol_at.use_ev && ev_tab[g].active))
 				continue;
 			if (ingress_iphost[g] && !lane_rule_ok(rules[k].kind)) {
 				lane_refused(eapol_at.bp, eapol_at.port, rules[k].kind, ingress[g]);
@@ -2590,8 +2704,9 @@ static int bdgconn_plan(void)
 	/* The manual tag, gated on VLAN_CFG_TYPE and VLAN_MANU_MODE as the
 	 * stock stack gates it (cfgstore.c); -1 builds no manual tag. */
 	mvid = cfg_manual_vid();
-	eapol_on = eapol_note(mvid >= 0);
+	eapol_on = cfg_eapol_untagged();
 	eapol_at.set = 0;
+	eapol_olt_names = 0;
 	tag_pri = vlanCfg.pri;
 	tag_from_olt = 0;
 	olt_tagged_pass = 0;
@@ -2614,6 +2729,7 @@ static int bdgconn_plan(void)
 			/* The one shape was not there; the whole table, entry by
 			 * entry, may still be. */
 			nev = ev_build(ingress, ingress_bport, ingress_iphost, ning);
+			eapol_olt_names = nev && ev_names_eapol(ning);
 			if (!ev_bad_why)
 				ev_note_skip(ning);
 			if (nev)
@@ -2851,6 +2967,7 @@ static int bdgconn_plan(void)
 			    (split_pmask == 0xffu ||
 			     (tag_pri < 8 && (split_pmask & (1u << tag_pri))))) {
 				eapol_at.set = 1;
+				eapol_at.from_ev = 0;
 				eapol_at.bp = r->inst;
 				eapol_at.bridge = (int)row_u32(r, c47, 1);
 				eapol_at.use_ev = use_ev;
@@ -2881,6 +2998,13 @@ static int bdgconn_plan(void)
 					id = bdgconn_add(ingress[g], (uint16_t)port, OMCI_DIR_US, &o->us);
 					if (id >= 0)
 						added++;
+					/* The rule that tags the untagged frames, whose
+					 * upstream row went in: the EAPOL rules follow
+					 * the last one (eapol_at). */
+					if (id >= 0 && o->untag_add && eapol_on && !eapol_olt_names &&
+					    (dir & OMCI_DIR_US) && !ingress_iphost[g])
+						eapol_at_ev(r->inst, (int)row_u32(r, c47, 1),
+							    (uint16_t)port, dir, unmarked, g);
 					if (o->has_ds && (dir & OMCI_DIR_DS)) {
 						id = bdgconn_add(ingress[g], (uint16_t)port, OMCI_DIR_DS, &o->ds);
 						if (id >= 0)
