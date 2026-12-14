@@ -1143,7 +1143,7 @@ read has measured.
 | entry that discards the C-tagged frames of one VID (RemoveTags 3, not a default rule), the priority named or not | done, one ACL row on the UNI ports (a row for each priority when the table has an entry of that VID naming some: those priorities are left out, since the ACL decides first); nothing downstream | the ACL drop above |
 | discard of untagged frames, of every VID, of S-tagged or double-tagged frames, one that names an EtherType, or in a table that acts on S-tags, or with a rule of the same filter or of a priority only beside it | refused | VID 0 reads like no tag; the C-tag field behind an S-tag is not known; nothing orders two rules of one filter |
 | default rules: single-tag discard | done: tagged frames the table does not name are not passed | no row matches them, so they have no stream and are dropped |
-| default rules: single-tag pass (or none) | done: the tagged frames the table does not name get the pass rule of the class 84 plan; when an entry handles the untagged frames that rule is `tagged`, which compares a C-tag, never forward-all: a forward-all (and the untagged row it gets on a mapper that splits the priorities) goes in after the table rules, in the bottom region, and would rank ahead of the table rule for the untagged frames whose EtherType no entry names (REST) (`test/odi_switch_bdgconn_extvlan_test.c`) | the bottom region fills down, so of two rows there the later wins |
+| default rules: single-tag pass (or none) | done: the tagged frames the table does not name get the pass rule of the class 84 plan; when an entry for untagged frames names no EtherType that rule is `tagged`, which compares a C-tag, never forward-all: a forward-all (and the untagged row it gets on a mapper that splits the priorities) goes in after the table rules, in the bottom region, and would rank ahead of the table rule for the untagged frames whose EtherType no entry names (REST) (`test/odi_switch_bdgconn_extvlan_test.c`). When every entry for untagged frames names an EtherType there is no such rule and it stays forward-all: the EtherType rows sit in the second layout, ahead of it, and the untagged frames of the other EtherTypes pass as they come, as the G.988 default rule passes them | the bottom region fills down, so of two rows there the later wins |
 | default rules: double-tag discard, or a default that adds or removes a tag | discard ignored (not enforced); the other refused | |
 | downstream, DsMode 0 | done, the inverse: a tag the rule added is removed, one it removed is put back with the filter VID and priority, one it replaced is replaced back; a rule that merged frames (a filter that did not name the VID) has no downstream rule; neither has a rule for priority-tagged frames (C-VID 0) when another rule of the port has the same downstream match, since the first one sent is the one applied and it would give the frames back with a VID 0 tag (odi-oss #560) | |
 | DsMode 1 | no downstream rule (forwarded unchanged) | |
@@ -1218,8 +1218,8 @@ rows:
   sends it as REST in any table (same words, so the same frames, placed in
   the bottom region; `test/odi_switch_bdgconn_extvlan_test.c`). Nothing else
   of the ingress takes untagged frames in the bottom region: the class 84
-  side leaves a `tagged` pass beside an entry for untagged frames, never
-  forward-all ([Shapes](#shapes)). Of two GEM ports with the rule, the later
+  side leaves a `tagged` pass beside an entry for untagged frames that
+  names no EtherType, never forward-all ([Shapes](#shapes)). Of two GEM ports with the rule, the later
   takes the untagged frames, as for the add-tag rule, and the EAPOL rules go
   on that port. A table EtherType row for 0x888e itself would sit in the
   second layout before the EAPOL row and win, so a table that names EAPOL

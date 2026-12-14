@@ -807,6 +807,8 @@ struct bp_rule {
  * what is left is whatever its default rules do not discard. */
 struct ev_ctl {
 	int skip_untagged;       /* an entry handles untagged frames */
+	int untagged_rest;       /* one of them names no EtherType: it takes the
+				  * untagged frames no EtherType entry names */
 	int skip_tagged;         /* the single-tag default rule discards */
 };
 
@@ -1072,19 +1074,24 @@ static void ev_untagged_only(struct bp_rule *rules, int *n, const struct ev_ctl 
 
 /* What a code that forwards everything leaves beside a class 171 table: the
  * untagged frames when the table discards the tagged ones (above); the tagged
- * frames when an entry of the table handles the untagged ones; else both,
- * forward-all. The forward-all row, and the untagged row bp_install() gives
- * it on a mapper that splits the priorities, name no VID, so they sit in the
- * bottom region, which fills from row 254 down; they go in after the table
- * rules and so rank ahead of the table row there, the rule for the untagged
- * frames whose EtherType no entry names (REST), and took those frames up
- * untagged. The table rule for untagged frames that is not REST is in the
- * ordered region, ahead of them, and "tagged" changes nothing for it. */
+ * frames when an entry of the table that names no EtherType handles the
+ * untagged ones; else both, forward-all. The forward-all row, and the
+ * untagged row bp_install() gives it on a mapper that splits the priorities,
+ * name no VID, so they sit in the bottom region, which fills from row 254
+ * down; they go in after the table rules and so rank ahead of the table row
+ * there, the rule for the untagged frames whose EtherType no entry names
+ * (REST), and took those frames up untagged. The table rule for untagged
+ * frames that is not REST is in the ordered region, ahead of them, and
+ * "tagged" changes nothing for it. When every entry for untagged frames
+ * names an EtherType there is no such rule: the EtherType rows sit in the
+ * second layout, ahead of the bottom region, and the untagged frames of the
+ * other EtherTypes pass as G.988 has the default rule pass them, by the
+ * forward-all, as before. */
 static void ev_forward_all(struct bp_rule *rules, int *n, const struct ev_ctl *ev)
 {
 	if (ev && ev->skip_tagged) {
 		ev_untagged_only(rules, n, ev);
-	} else if (ev && ev->skip_untagged) {
+	} else if (ev && ev->untagged_rest) {
 		*n = bp_put(rules, *n, "tagged", -1, -1);
 		gen_tagged_rule(&rules[*n - 1].vr);
 	} else {
@@ -1586,8 +1593,11 @@ static int ev_read(const struct omci_class *c171, struct mib_row *r, struct ev_i
 		if (dsmode >= EVTOCD_DSMODE_VID_PRI_DROP && dsmode <= EVTOCD_DSMODE_DROP_ALL)
 			out_fmt("   ext vlan 171/%04x entry %d: downstream mode %d discards frames, which is not done\n",
 				(long)r->inst, (long)place[i], (long)dsmode);
-		if (!er->u.s.in && !er->u.c.in)
+		if (!er->u.s.in && !er->u.c.in) {
 			ev->ctl.skip_untagged = 1;
+			if (!er->u.et_n)
+				ev->ctl.untagged_rest = 1;
+		}
 		ev->nrules++;
 		added++;
 	}
@@ -1632,10 +1642,10 @@ static int ev_build(const int *ingress, const int *bport, const int *iphost, int
 		if (iphost[g])
 			continue;
 		ev->nrules = ev->ndrops = ev->nskip = 0;
-		ev->ctl.skip_untagged = ev->ctl.skip_tagged = 0;
+		ev->ctl.skip_untagged = ev->ctl.untagged_rest = ev->ctl.skip_tagged = 0;
 		for (int pass = 0; pass < 2 && !got; pass++) {
 			ev->nrules = ev->ndrops = ev->nskip = 0;
-			ev->ctl.skip_untagged = ev->ctl.skip_tagged = 0;
+			ev->ctl.skip_untagged = ev->ctl.untagged_rest = ev->ctl.skip_tagged = 0;
 			for (int i = 0; i < MIB_ROWS; i++) {
 				struct mib_row *r = mib_row_at(i);
 
@@ -1771,7 +1781,7 @@ static int lane_ev_build(struct ev_ing *ev, uint16_t iphost, uint16_t bport)
 	int n = 0;
 
 	ev->active = ev->nrules = ev->ndrops = ev->nskip = 0;
-	ev->ctl.skip_untagged = ev->ctl.skip_tagged = 0;
+	ev->ctl.skip_untagged = ev->ctl.untagged_rest = ev->ctl.skip_tagged = 0;
 	ev_bad_why = 0;
 	if (!c171)
 		return 0;
@@ -1791,7 +1801,7 @@ static int lane_ev_build(struct ev_ing *ev, uint16_t iphost, uint16_t bport)
 			ev_read(c171, r, ev, 0);
 	}
 	ev->ndrops = 0;
-	ev->ctl.skip_untagged = ev->ctl.skip_tagged = 0;
+	ev->ctl.skip_untagged = ev->ctl.untagged_rest = ev->ctl.skip_tagged = 0;
 	/* Made into lane rules in place; entries that become the same rule
 	 * (IPoE and ARP of one VLAN, say) are one. */
 	for (int i = 0; i < ev->nrules && !ev_bad_why; i++) {

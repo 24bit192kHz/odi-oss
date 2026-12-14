@@ -515,8 +515,8 @@ check "and nothing is said about a rule not applied" "$got" "0"
 
 # The same table with no default rule: single-tagged frames pass, and the
 # GEM-side port (no class 84: "forward everything") keeps a rule for them.
-# An entry handles the untagged frames, so that rule is "tagged", never
-# forward-all: forward-all goes in after the table rules, in the bottom
+# An entry that names no EtherType handles the untagged frames, so that rule
+# is "tagged", never forward-all: forward-all goes in after the table rules, in the bottom
 # region, where the later row wins, and so took the untagged frames from the
 # rule for the rest of them and sent them up untagged
 # (test/odi_switch_bdgconn_extvlan_test.c, "the class 84 rule beside a table
@@ -542,6 +542,18 @@ check "a translation and an untagged add, no default rule: tagged frames pass be
 47/1002 gem 657 rule ext-vlan vid -1 pri -1
 47/1002 gem 657 rule ext-vlan vid 410 pri -1
 47/1002 gem 657 rule tagged vid -1 pri -1"
+# A table whose entries for untagged frames all name an EtherType (PPPoE
+# only) has no rule for the untagged frames of the other EtherTypes: the
+# port keeps forward-all, behind the EtherType rows (second layout), and
+# those frames pass as they come, as the G.988 default rule passes them.
+sessionx 8100 8100 "$PPPOE201" > /tmp/s171-pppoepass.txt
+run171 ev-pppoepass /tmp/s171-pppoepass.txt
+got=$(rebuild /tmp/omcid-171-ev-pppoepass.log 0)
+check "untagged PPPoE to a VLAN, no other untagged entry, no default rule: forward-all for the rest" "$got" \
+"47/0ffe gem 4094 rule forward-all vid -1 pri -1
+47/1002 gem 657 rule ext-vlan ethertype vid -1 pri -1
+47/1002 gem 657 rule ext-vlan ethertype vid -1 pri -1
+47/1002 gem 657 rule forward-all vid -1 pri -1"
 
 # ---- the priority from the DSCP (issue #526) --------------------------------
 #
@@ -2257,8 +2269,8 @@ check "stag8100 0: nothing said about the setting" "$(grep -c 'S-VLAN TPID' /tmp
 # builds no rule of its own, with the setting as without it, so the table
 # applies as it did with the discards and nothing is refused or left out for
 # them; the tagged frames no row names get the port pass rule, where the
-# discards left them none: "tagged", as an entry handles the untagged frames
-# (ev_forward_all()); the explicit single-tag pass below is refused because it NAMES a frame
+# discards left them none: "tagged", as an entry that names no EtherType
+# handles the untagged frames (ev_forward_all()); the explicit single-tag pass below is refused because it NAMES a frame
 # and leaves it as a single 0x8100 tag. What the frames no row names do is for
 # the class 84 rules, which the settings docs say do not suit such a line.
 QINQP="${QINQ% $DEF1 $DEF2} $PASS1 $PASS2"

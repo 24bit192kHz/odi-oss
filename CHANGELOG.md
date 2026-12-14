@@ -32,11 +32,14 @@ listed here.
   rules yet.
 
 - VLAN, OLT rules (`VLAN_CFG_TYPE` other than 1): when the OLT's class 171
-  table has an entry for untagged frames and lets the tagged frames it does
-  not name pass (no single-tag discard default), the GEM-side port now keeps
-  a pass rule for tagged frames only (`rule tagged` in `omcid.log`) where it
-  kept forward-all. Both that rule and the table rule for the untagged frames
-  whose EtherType no entry names sit in the bottom region of the classifier,
+  table has an entry for untagged frames that names no EtherType and lets
+  the tagged frames it does not name pass (no single-tag discard default),
+  the GEM-side port now keeps a pass rule for tagged frames only (`rule
+  tagged` in `omcid.log`) where it kept forward-all. A table whose entries
+  for untagged frames all name an EtherType keeps forward-all, so the
+  untagged frames of the other EtherTypes still pass as they come. Both
+  that rule and the table rule for the untagged frames whose EtherType no
+  entry names sit in the bottom region of the classifier,
   where the row installed later wins, and the forward-all went in later: in
   a table that also names EtherTypes (IPoE, PPPoE, ARP, IPv6, EAPOL), it
   took the other untagged frames and sent them up untagged instead of with
@@ -44,7 +47,8 @@ listed here.
   untagged rule ranks ahead of the bottom region) and gets the same `tagged`
   rule. Found while checking where `VLAN_EAPOL_UNTAGGED` rows rank (#526).
   Tests: `src/omci/vlan-test.sh` (an EtherType table and a plain one with no
-  default rule; the #586 table with passing defaults now expects `tagged`),
+  default rule, a PPPoE-only table that keeps forward-all; the #586 table
+  with passing defaults now expects `tagged`),
   and the row order in `test/odi_switch_bdgconn_extvlan_test.c`. Not run on
   a stick: no line we have provisions such a table.
 
