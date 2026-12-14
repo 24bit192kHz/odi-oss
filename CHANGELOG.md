@@ -5,6 +5,14 @@ listed here.
 
 ## Unreleased
 
+- Releases: confd v1.24.0. The kernel log on the Tools page shows its times in
+  the browser time zone (UTC on hover); a static route may use a gateway on the
+  management VLAN network, as the firmware now allows, and the page refuses a
+  route to a network the stick is on; the 802.1X EAPOL switch
+  (`VLAN_EAPOL_UNTAGGED`) is editable with the OLT rules (VLAN config mode 0),
+  where the firmware now applies it. The asset hashes in src/release-sha256.txt
+  are the release SHA256SUMS, checked by `make releases`; source.tar.gz is the
+  GitHub tag archive.
 - `VLAN_EAPOL_UNTAGGED` now works with the OLT rules (`VLAN_CFG_TYPE` other
   than 1), not only with the stick tags (#526). The three EAPOL rules go
   beside whichever rule adds a tag to the untagged frames: the manual tag,
