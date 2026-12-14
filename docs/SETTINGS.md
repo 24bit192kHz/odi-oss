@@ -1282,7 +1282,7 @@ partition is there, and a missing `confd.auth` means what it means on any
 boot: nobody set a password yet.
 
 The web UI half of all this is confd's, and confd is released apart from
-this image (odi-ui). The pinned confd (v1.23.0; `login=` is read since
+this image (odi-ui). The pinned confd (v1.24.0; `login=` is read since
 v1.20.0) opens `admin` / `admin` only with `login=default`, keeps the saved
 credential with `login=stored`, and with `cause=config` and no usable
 `confd.auth` refuses every web login until a power cycle. **A confd older
