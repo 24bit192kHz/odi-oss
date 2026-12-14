@@ -13,6 +13,14 @@
  *            cannot send into the router management VLAN. Whether a rule
  *            on the PON ingress matches at all is not measured here.
  *
+ * And the VLAN row of the VID with the host port out of its untag set
+ * (odi_sw_vlan_mgmt_row(), odi_switch_cf.c), so the frames of the VID the
+ * stick sends leave the host port tagged whether or not an OLT ever
+ * provisioned it: the boot sweep leaves every row with all ports untagged,
+ * and only cmd 51 rewrites rows 2..4094 with none. Every later write of
+ * that row (the next cmd 51, a service leaving) keeps the host port out
+ * while the VID is held, and the row gets its own word back after.
+ *
  * Both on template 0, slot 0 the C-tag field, the one template no other rule
  * of this image names. The entries sit below the snooping copy (8 to 11)
  * and the extended VLAN discards (16 to 47): the lowest matching entry
@@ -22,7 +30,8 @@
  * from the fibre whatever they do.
  *
  * Plain C with no kernel dependency, like odi_switch_acl_probe.c: the host
- * test (test/odi_switch_mgmt_test.c) builds it against test/odi_switch_mock.h.
+ * test (test/odi_switch_mgmt_test.c) builds it against test/odi_switch_mock.h,
+ * and test/odi_switch_mgmt_row_test.c with the switch core and cmd 51.
  * odi_sw_mgmt_apply() is called with odi_switch_lock held.
  */
 #ifndef ODI_SWITCH_MGMT_H
@@ -71,16 +80,20 @@ void odi_sw_mgmt_svc_set(const unsigned long *map);
 const unsigned long *odi_sw_mgmt_svc_map(void);
 
 /* Put the rules on `vid`, or take them out with 0: the old rules go first,
- * valid bit first. 0 or a negative errno: -EINVAL for a VID outside 2 to
- * 4094, the table engine error when a write timed out (both rules are then
- * left invalid and odi_sw_mgmt_vid is 0). Applying the VID already in
- * writes nothing. A `vid` that a service holds is not installed (the rules
- * stay out or go out, 0 is returned and odi_sw_mgmt_clash is `vid`); it goes
- * in when the set changes and the next call finds it free. */
+ * valid bit first, and the old VLAN row back after them; the new row goes in
+ * before the new rules. 0 or a negative errno: -EINVAL for a VID outside 2 to
+ * 4094, the table engine error when a read or write timed out (both rules
+ * are then left invalid, the row put back, and odi_sw_mgmt_vid is 0).
+ * Applying the VID already in writes nothing. A `vid` that a service holds
+ * is not installed (the rules and the row stay out or go out, 0 is returned
+ * and odi_sw_mgmt_clash is `vid`); it goes in when the set changes and the
+ * next call finds it free. */
 int odi_sw_mgmt_apply(uint32_t vid);
 
 /* After the boot clean of the ACL tables (odi_switch_boot_init()): the
- * rules of whatever ran before are gone, so they are written again. */
+ * rules of whatever ran before are gone, so they are written again. The
+ * VLAN table is not emptied there: the row of a VID held before is given
+ * back, the row of `vid` taken. */
 int odi_sw_mgmt_boot(uint32_t vid);
 
 /* Whether an Ethernet frame carries the management VLAN as its outer tag

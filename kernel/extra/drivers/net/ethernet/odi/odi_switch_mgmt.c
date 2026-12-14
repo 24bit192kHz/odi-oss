@@ -9,7 +9,9 @@
  * actions: forwarding decision 3 with an empty mask takes a frame to the CPU
  * alone (a trap; measured with this rule on a stick, docs/SWITCH.md),
  * decision 1 with an empty mask drops it. The class word applies the
- * forwarding decision alone (0x10).
+ * forwarding decision alone (0x10). The VLAN row of the VID is held by
+ * odi_switch_cf.c, which makes every write of VLAN rows 2 to 4094
+ * (odi_sw_vlan_mgmt_row()); the replay table records write rows 0 and 1 only.
  */
 #ifdef __KERNEL__
 #include <linux/printk.h>
@@ -162,6 +164,22 @@ static int mgmt_rule_set(uint32_t entry, uint32_t port, uint32_t vid, uint32_t f
 	return odi_switch_table_write(ODI_SW_TBL_ACL_PATTERN, entry, ones, ODI_SW_MC_RULE_WORDS);
 }
 
+/* The VLAN row of the VID back to what the boot or the provisioning left
+ * there, after the rules. A failed write is logged; the row then keeps the
+ * host port out of its untag set until the next cmd 51 rewrites it. */
+static void mgmt_row_release(void)
+{
+	uint32_t vid = odi_sw_vlan_mgmt_vid();
+	int rc;
+
+	if (!vid)
+		return;
+	rc = odi_sw_vlan_mgmt_row(0);
+	if (rc)
+		MGMT_LOG("odi_switch: management VLAN %u: the write of its VLAN row back failed (%d)\n",
+			 (unsigned int)vid, rc);
+}
+
 static void mgmt_clear(void)
 {
 	/* The UNI rule first: the frames it takes stop arriving before the
@@ -169,12 +187,22 @@ static void mgmt_clear(void)
 	mgmt_rule_clear(ODI_SW_MGMT_ENTRY_UNI);
 	mgmt_rule_clear(ODI_SW_MGMT_ENTRY_PON);
 	odi_sw_mgmt_vid = 0;
+	mgmt_row_release();
 }
 
 static int mgmt_install(uint32_t vid)
 {
 	int rc;
 
+	/* The VLAN row first, so the stick answers tagged from the first frame
+	 * the trap hands it, provisioned or not (odi_sw_vlan_mgmt_row()). */
+	rc = odi_sw_vlan_mgmt_row(vid);
+	if (rc) {
+		mgmt_row_release();
+		MGMT_LOG("odi_switch: management VLAN %u: its VLAN row could not be read or written (%d), the rules stay out\n",
+			 (unsigned int)vid, rc);
+		return rc;
+	}
 	mgmt_template_set();
 	rc = mgmt_rule_set(ODI_SW_MGMT_ENTRY_PON, MGMT_PORT_PON, vid, MGMT_FWD_DROP);
 	if (!rc) {
@@ -188,8 +216,8 @@ static int mgmt_install(uint32_t vid)
 			 (unsigned int)vid, rc);
 		return rc;
 	}
-	MGMT_LOG("odi_switch: management VLAN %u: its tagged frames from the host port go to the CPU alone (ACL entry %u), from the PON are dropped (entry %u)\n",
-		 (unsigned int)vid, ODI_SW_MGMT_ENTRY_UNI, ODI_SW_MGMT_ENTRY_PON);
+	MGMT_LOG("odi_switch: management VLAN %u: its tagged frames from the host port go to the CPU alone (ACL entry %u), from the PON are dropped (entry %u); the host port sends it tagged (VLAN row %u)\n",
+		 (unsigned int)vid, ODI_SW_MGMT_ENTRY_UNI, ODI_SW_MGMT_ENTRY_PON, (unsigned int)vid);
 	return 0;
 }
 
@@ -231,6 +259,11 @@ int odi_sw_mgmt_boot(uint32_t vid)
 	 * and slot 0 is taken as the boot and the replay left it. */
 	mgmt_tmpl_held = 0;
 	odi_sw_mgmt_clash = 0;
+	/* The VLAN table is not emptied by the boot step: a VID held by an
+	 * earlier call has its row put back here, the one asked for (if any)
+	 * taken again by the install. */
+	if (!vid || vid < ODI_SW_MGMT_VID_MIN || vid > ODI_SW_MGMT_VID_MAX || mgmt_svc_has(vid))
+		mgmt_row_release();
 	if (!vid)
 		return 0;
 	if (vid < ODI_SW_MGMT_VID_MIN || vid > ODI_SW_MGMT_VID_MAX)

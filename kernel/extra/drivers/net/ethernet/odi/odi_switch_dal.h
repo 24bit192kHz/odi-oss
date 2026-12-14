@@ -559,6 +559,25 @@ uint32_t odi_sw_cf_layout1_row(void);
 /* One VLAN table row (a service leaving: its VID row back to 0). */
 void odi_sw_vlan_row_set(uint32_t vid, uint32_t val);
 
+/* The VLAN row of the management VLAN (odi_switch_mgmt.c, docs/SWITCH.md,
+ * "The management VLAN"). With every egress tag mode at 0, the untag set
+ * of a row decides whether a frame of that VID leaves a port tagged, the
+ * frames the CPU sends included: the boot sweep leaves every row 0xf0 (no
+ * member, all four ports untagged), cmd 51 rows 2..4094 0 (none untagged),
+ * and the CPU frames of the management VLAN left the host port untagged on
+ * a stick the OLT never provisioned and tagged on a provisioned one.
+ * While `vid` is held, every write of its row from here (the sweeps, cmd 51,
+ * a service leaving) goes in with the host port out of the untag set, and
+ * the word the writer meant is kept; letting it go (0, or another VID)
+ * writes that word back. Taking a VID reads its row first. 0, or the table
+ * engine error: a failed read holds nothing, a failed write holds the VID,
+ * so that letting it go writes the row back. The caller holds
+ * odi_switch_lock. */
+int odi_sw_vlan_mgmt_row(uint32_t vid);
+/* The VID held, 0 for none, and the word its row would hold without it. */
+uint32_t odi_sw_vlan_mgmt_vid(void);
+uint32_t odi_sw_vlan_mgmt_word(void);
+
 /* VLAN table rows first .. first + count - 1 to the sentinel the boot and
  * cmd 51 sweep with, one row write each; a range past the table writes
  * nothing.
