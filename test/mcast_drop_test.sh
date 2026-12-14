@@ -213,6 +213,7 @@ step() {
 		# shellcheck source=/dev/null
 		. "$LIB"
 		crumb() { echo "crumb $*"; }
+		crumb_warn() { echo "crumb_warn $*"; }
 		MCAST_DROP_SH=$S pon_step_mcastdrop
 	)
 }

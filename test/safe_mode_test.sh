@@ -901,6 +901,7 @@ pon() {
 		# shellcheck disable=SC2034 # read by the sourced functions
 		HS=$T/hs.xml
 		crumb() { echo "crumb $*"; }
+		crumb_warn() { echo "crumb_warn $*"; }
 		pon_step() { echo "step $1"; }
 		pon_step_laser
 		pon_step_gponact
@@ -926,6 +927,7 @@ confirm() {
 		# shellcheck disable=SC2034 # read by the sourced functions
 		SAFE_FLAG=$1 WDOK=$T/wdok SWITCH_INIT_OK=${2:-1}
 		crumb() { echo "crumb $*"; }
+		crumb_warn() { echo "crumb_warn $*"; }
 		required_mounts_ok() { return 1; }
 		config_mounted() { return 1; }
 		dev_confirm_ok() { return 1; }

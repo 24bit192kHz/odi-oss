@@ -180,6 +180,7 @@ pon() {   # pon <HS file>
 		# shellcheck disable=SC2034 # read by the sourced functions
 		SAFE_FLAG=$T/no-flag HS=$1
 		crumb() { echo "crumb $*"; }
+		crumb_warn() { echo "crumb_warn $*"; }
 		pon_step() { echo "step $1"; }
 		grep() { [ "$*" = '-q type=1  /proc/odi_omci' ] && return 0; command grep "$@"; }
 		pon_step_gponsn
@@ -189,8 +190,8 @@ pon() {   # pon <HS file>
 rm -f "$T/config/"*
 reseed run > /dev/null
 out=$(pon "$T/config/lastgood_hs.xml")
-t "empty GPON_SN: the gponsn step is skipped" '^crumb pon step gponsn: no GPON_SN in the store, the PON stays down$' "$out"
-t "empty GPON_SN: and gponact" '^crumb pon step gponact: no GPON_SN in the store, not activated$' "$out"
+t "empty GPON_SN: the gponsn step is skipped" '^crumb_warn pon step gponsn: no GPON_SN in the store, the PON stays down$' "$out"
+t "empty GPON_SN: and gponact" '^crumb_warn pon step gponact: no GPON_SN in the store, not activated$' "$out"
 printf '%s\n' "$out" | command grep -q '^step ' && no "empty GPON_SN: no PON verb written" "$out" || ok "empty GPON_SN: no PON verb written"
 out=$(pon "$T/no-such-file")
 printf '%s\n' "$out" | command grep -q '^step ' && no "no HS file: no PON verb written" "$out" || ok "no HS file: no PON verb written"

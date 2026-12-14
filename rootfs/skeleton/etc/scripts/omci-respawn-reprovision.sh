@@ -66,23 +66,23 @@ fi
 # No serial in the store: the boot never activated the ONU (pon_step_gponact,
 # rcs-lib.sh), and a respawn must not either.
 if [ -z "$(store_sn)" ]; then
-	crumb "omci respawn: no GPON_SN in the store, the ONU stays deactivated"
+	crumb_warn "omci respawn: no GPON_SN in the store, the ONU stays deactivated"
 	exit 0
 fi
 
 t0=$(uptime_s)
 if ! write_proc_bounded "$ODI_INIT" gpondeact 2>/dev/null; then
-	crumb "omci respawn: gpondeact failed, leaving the ONU as it is"
+	crumb_warn "omci respawn: gpondeact failed, leaving the ONU as it is"
 	exit 1
 fi
 crumb "omci respawn: ONU deactivated, waiting for the respawned omcid to register"
 
 new=$(omci_reactivate "$t0" "$REGISTER_WAIT" "$DEACT_HOLD") || {
-	crumb "omci respawn: gponact failed, the ONU stays off the line until a gponact succeeds (a reboot, the next respawn, or by hand)"
+	crumb_warn "omci respawn: gponact failed, the ONU stays off the line until a gponact succeeds (a reboot, the next respawn, or by hand)"
 	exit 1
 }
 if [ -n "$new" ]; then
 	crumb "omci respawn: omcid $new registered, ONU reactivated"
 else
-	crumb "omci respawn: omcid did not register within ${REGISTER_WAIT}s, activated anyway"
+	crumb_warn "omci respawn: omcid did not register within ${REGISTER_WAIT}s, activated anyway"
 fi

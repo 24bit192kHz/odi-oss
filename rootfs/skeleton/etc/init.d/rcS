@@ -98,7 +98,7 @@ required_mounts_ok || true
 # here and never rechecked.
 sh -x /etc/scripts/mount-config.sh > /tmp/mount-config.trace 2>&1 || echo "rcS: config partition symlink check failed" >&2
 if ! config_mounted; then
-	kmsg "config partition NOT mounted, breadcrumbs unavailable"
+	kmsg_warn "config partition NOT mounted, breadcrumbs unavailable"
 fi
 dev_hook config
 crumb "config mounted; kernel $(uname -r); $(grep -c "^mtd" /proc/mtd) mtd partitions; $(cat /etc/version 2>/dev/null)"
@@ -174,7 +174,12 @@ if [ -w /proc/odi_init ]; then
 	for step in intr irq switch svlan stp oam acl qos sec rate classify stat trunk l2 vlan port mirror cpu rldp trap gpio time ponmac; do
 		crumb "odi_init step $step: start"
 		echo "$step" > /proc/odi_init 2>/dev/null || echo "rcS: odi_init $step refused" >&2
-		crumb "odi_init step $step: ret $(cat /proc/odi_init 2>/dev/null)"
+		step_ret=$(cat /proc/odi_init 2>/dev/null) || step_ret=
+		if [ "$step_ret" = 0 ]; then
+			crumb "odi_init step $step: ret $step_ret"
+		else
+			crumb_warn "odi_init step $step: ret $step_ret"
+		fi
 	done
 fi
 

@@ -5,6 +5,16 @@ listed here.
 
 ## Unreleased
 
+- Boot log levels: the lines rcS writes to the kernel log while the stick
+  boots (`rcS: pon step gponact: ret 0`, `rcS: pon steps done`, ...) carried no
+  level, so the kernel filed them at its default, warning, and a good boot
+  read as a list of warnings in the web UI log (#630). They are now info; a
+  line that says something failed or was left undone stays a warning: a PON
+  or `odi_init` step that returns other than 0, the watchdog not confirmed, a
+  required mount missing, no `GPON_SN`, the GPON tables not clean, the
+  `switch_init` write failing, no ARP answer for `confirm-arp`, and the
+  omcid respawn re-provisioning failures. The `rcS: alive` and `rcS diag`
+  lines of a trial are info. Tests: `test/rcs_kmsg_level_test.sh`.
 - Releases: confd v1.24.0. The kernel log on the Tools page shows its times in
   the browser time zone (UTC on hover); a static route may use a gateway on the
   management VLAN network, as the firmware now allows, and the page refuses a
