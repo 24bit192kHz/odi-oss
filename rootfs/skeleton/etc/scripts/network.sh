@@ -47,13 +47,20 @@
 #
 # Static routes (LAN_ROUTES, an odi-only key in /etc/config/odi.conf, docs/
 # SETTINGS.md): up to 8 "DEST via GW" entries, DEST `default` or a.b.c.d/len,
-# GW inside the primary subnet or the second one. Both the boot and `addr`
-# install them on the device that carries the primary address, after the
-# addresses, with `ip route replace ... proto static`, and only after
-# flushing the routes of `proto static` on that device: the routes the stick
-# owns are exactly those. Anything malformed, a duplicate DEST, more than 8
-# entries or a GW outside the subnets turns the whole key off, with one line
-# saying why (an address trial refuses it instead, so a typo is never stored).
+# GW inside the primary subnet, the second one, or the network of
+# MGMT_VLAN_ADDR while the management VLAN is configured (MGMT_VLAN 2 to 4094
+# and a valid MGMT_VLAN_ADDR, whether or not the VLAN is up right now). Both
+# the boot and `addr` install them on the device that carries the primary
+# address, after the addresses, with `ip route replace ... proto static`, and
+# only after flushing the routes of `proto static` on that device: the routes
+# the stick owns are exactly those. A route whose GW is on the management VLAN
+# goes on the VLAN device (mgmt) instead, the same way, once the VLAN device
+# is up: `vlan` re-applies those too, and a route is skipped, with one line,
+# while the VLAN is off (refused, suspended at boot, no device) without
+# touching the others. Anything malformed, a duplicate DEST, more than 8
+# entries or a GW outside the subnets (the VLAN network counts only while it
+# is configured) turns the whole key off, with one line saying why (an address
+# trial refuses it instead, so a typo is never stored).
 # A safe-mode boot does not apply them: the rescue address is the way in.
 #
 # An address trial (mgmt-addr.sh, docs/TOOLS.md) changes those addresses
@@ -281,14 +288,25 @@ mgmt_dev() {
 # (0, with 192.168.100.1/24 stored); a fixed rescue address for when the
 # primary is changed to one you cannot reach. Removing it is taking the alias
 # down, which drops that address and nothing else.
-secondary() {   # secondary <dev>
+# second_vals: en, ip2 and mask2 from the store (or the trial file), en forced
+# to 0 when the second address is not usable. The route checks read them too,
+# also in the `vlan` mode that never runs secondary.
+second_vals() {
 	en=$(xmlval LAN_ENABLE_IP2 || true)
 	ip2=$(xmlval LAN_IP_ADDR2 || true)
 	mask2=$(xmlval LAN_SUBNET2 || true)
 	[ -n "$mask2" ] || mask2=$DEF_MASK
+	SECOND_BAD=0
 	if [ "$en" = 1 ] && { ! valid_mask "$mask2" || ! valid_host "$ip2" "$mask2"; }; then
-		echo "network: LAN_IP_ADDR2/LAN_SUBNET2 are not usable (${ip2:-empty} ${mask2}), no second address" >&2
+		SECOND_BAD=1
 		en=0
+	fi
+}
+
+secondary() {   # secondary <dev>
+	second_vals
+	if [ "$SECOND_BAD" = 1 ]; then
+		echo "network: LAN_IP_ADDR2/LAN_SUBNET2 are not usable (${ip2:-empty} ${mask2}), no second address" >&2
 	fi
 	alias=$1:$IP2_ALIAS
 	cur2=$(addr_of "$alias")
@@ -418,10 +436,28 @@ route_dest() {
 	return 0
 }
 
+# vlan_cfg: VC_ON=1 with VC_IP and VC_MASK when the management VLAN is
+# configured: MGMT_VLAN and MGMT_VLAN_ADDR pass every check of vlan_parse
+# except the OLT service list, which changes while the stick runs and must not
+# decide whether LAN_ROUTES is valid. VC_ON=0 otherwise. VLAN_VID, VLAN_IP and
+# VLAN_LEN are left as they were: mgmt_vlan owns them.
+vlan_cfg() {
+	_cv=$(odi_val MGMT_VLAN)
+	_cs_vid=${VLAN_VID:-0} _cs_ip=${VLAN_IP:-} _cs_len=${VLAN_LEN:-}
+	VC_ON=0
+	if [ -n "$_cv" ] && [ "$_cv" != 0 ] && vlan_parse "$_cv" "$(odi_val MGMT_VLAN_ADDR)" nosvc; then
+		VC_ON=1 VC_IP=$VLAN_IP VC_MASK=$(len_mask "$VLAN_LEN")
+	fi
+	VLAN_VID=$_cs_vid VLAN_IP=$_cs_ip VLAN_LEN=$_cs_len
+}
+
 # route_gw GW: GW is a host address inside the primary subnet (IP, MASK) or
 # the second one (ip2, mask2, when LAN_ENABLE_IP2 is on and it is not the
-# primary), and not one of the stick own addresses.
+# primary) or the network of the management VLAN (VC_IP, VC_MASK, when
+# vlan_cfg found it configured), and not one of the stick own addresses.
+# RG_VLAN is 1 when it is the VLAN one, which routes on the VLAN device.
 route_gw() {
+	RG_VLAN=0
 	valid_quad "$1" || return 1
 	[ "$1" != "$IP" ] || return 1
 	if in_net "$1" "$IP" "$MASK" && valid_host "$1" "$MASK"; then
@@ -431,12 +467,20 @@ route_gw() {
 	   in_net "$1" "$ip2" "$mask2" && valid_host "$1" "$mask2"; then
 		return 0
 	fi
+	# vlan_parse refuses a VLAN network that overlaps either subnet above,
+	# so a gateway here is in no other.
+	if [ "${VC_ON:-0}" = 1 ] && [ "$1" != "$VC_IP" ] &&
+	   in_net "$1" "$VC_IP" "$VC_MASK" && valid_host "$1" "$VC_MASK"; then
+		RG_VLAN=1
+		return 0
+	fi
 	return 1
 }
 
 # route_own_net D: D (as route_dest wrote it) is the connected network of the
-# primary address (IP, MASK) or of the second one (ip2, mask2, when on): same
-# network address and same length. A static route there would replace the
+# primary address (IP, MASK), of the second one (ip2, mask2, when on) or of the
+# management VLAN (VC_IP, VC_MASK, when configured): same network address and
+# same length. A static route there would replace the
 # kernel link route (same prefix and metric), and the flush that removes the
 # static routes would then take the link route with it.
 route_own_net() {
@@ -447,6 +491,9 @@ route_own_net() {
 	_oset="$IP $MASK"
 	if [ "${en:-0}" = 1 ] && [ -n "${ip2:-}" ] && [ "$ip2" != "$IP" ]; then
 		_oset="$_oset $ip2 $mask2"
+	fi
+	if [ "${VC_ON:-0}" = 1 ]; then
+		_oset="$_oset $VC_IP $VC_MASK"
 	fi
 	# The address a running trial keeps on its alias (trial_keep) has a link
 	# route of its own: the way back that a route to its network would cut.
@@ -481,9 +528,12 @@ route_own_net() {
 
 # parse_routes VALUE: sets ROUTE_LIST (one "DEST GW" line per route, DEST as
 # route_dest writes it) and ROUTE_TXT (the same for a log line), or returns 1
-# with ROUTE_WHY. Blank is no routes, and succeeds with an empty list.
+# with ROUTE_WHY. The routes whose gateway is on the management VLAN go to
+# VROUTE_LIST and VROUTE_TXT instead: they belong on the VLAN device. Blank is
+# no routes, and succeeds with empty lists.
 parse_routes() {
-	ROUTE_LIST="" ROUTE_TXT="" ROUTE_WHY=""
+	ROUTE_LIST="" ROUTE_TXT="" VROUTE_LIST="" VROUTE_TXT="" ROUTE_WHY=""
+	vlan_cfg
 	_pv=$1
 	_pt=$(printf '%s' "$_pv" | tr -d ' \t')
 	[ -n "$_pt" ] || return 0
@@ -514,13 +564,20 @@ parse_routes() {
 			return 1
 		fi
 		route_gw "$3" || { ROUTE_WHY="entry $_pn: gateway $3 is not a host address in the management subnets"; return 1; }
+		_pvl=$RG_VLAN
 		case $_pseen in
 		*" $_pd "*) ROUTE_WHY="entry $_pn: destination $_pd twice"; return 1 ;;
 		esac
 		_pseen="$_pseen$_pd "
-		ROUTE_LIST="$ROUTE_LIST$_pd $3
+		if [ "$_pvl" = 1 ]; then
+			VROUTE_LIST="$VROUTE_LIST$_pd $3
 "
-		ROUTE_TXT="${ROUTE_TXT:+$ROUTE_TXT, }$_pd via $3"
+			VROUTE_TXT="${VROUTE_TXT:+$VROUTE_TXT, }$_pd via $3"
+		else
+			ROUTE_LIST="$ROUTE_LIST$_pd $3
+"
+			ROUTE_TXT="${ROUTE_TXT:+$ROUTE_TXT, }$_pd via $3"
+		fi
 		[ "$_pmore" = 1 ] || break
 	done
 	return 0
@@ -542,7 +599,9 @@ lan_routes_val() {
 # ones are installed, so a re-apply drops what the key no longer lists, and
 # nothing else (kernel, boot or any other device) is touched. A key that does
 # not pass turns off, and in the dry run of an address trial refuses it.
-# A safe-mode boot applies none.
+# A safe-mode boot applies none. The routes whose gateway is on the management
+# VLAN are not installed here: vlan_routes does, on the VLAN device, once it
+# is up.
 routes() {
 	_rdev=$1
 	_rv=$(lan_routes_val)
@@ -556,10 +615,10 @@ routes() {
 			echo "network: nothing changed" >&2
 			exit 1
 		fi
-		ROUTE_LIST="" ROUTE_TXT=""
+		ROUTE_LIST="" ROUTE_TXT="" VROUTE_LIST="" VROUTE_TXT=""
 	fi
 	if [ ! -x "$IPROUTE" ]; then
-		[ -z "$ROUTE_LIST" ] || echo "network: no $IPROUTE, LAN_ROUTES not applied" >&2
+		[ -z "$ROUTE_LIST$VROUTE_LIST" ] || echo "network: no $IPROUTE, LAN_ROUTES not applied" >&2
 		return 0
 	fi
 	_rcur=$("$TIMEOUT" "$IP_S" "$IPROUTE" -4 route show proto static dev "$_rdev" 2>/dev/null)
@@ -574,12 +633,23 @@ routes() {
 		return 0
 	fi
 	if [ -z "$ROUTE_LIST" ] && [ -z "$_rcur" ]; then
-		echo "network: no static routes"
+		if [ -n "$VROUTE_LIST" ]; then
+			echo "network: no static routes on $_rdev (the routes of LAN_ROUTES are on the management VLAN)"
+		else
+			echo "network: no static routes"
+		fi
 		return 0
 	fi
 	"$TIMEOUT" "$IP_S" "$IPROUTE" -4 route flush proto static dev "$_rdev" 2>/dev/null ||
 		echo "network: could not flush the static routes on $_rdev" >&2
-	[ -n "$ROUTE_LIST" ] || { echo "network: static routes on $_rdev removed (LAN_ROUTES is empty or off)"; return 0; }
+	if [ -z "$ROUTE_LIST" ]; then
+		if [ -n "$VROUTE_LIST" ]; then
+			echo "network: static routes on $_rdev removed (the routes of LAN_ROUTES are on the management VLAN)"
+		else
+			echo "network: static routes on $_rdev removed (LAN_ROUTES is empty or off)"
+		fi
+		return 0
+	fi
 	echo "network: static routes on $_rdev: $ROUTE_TXT"
 	printf '%s' "$ROUTE_LIST" | while read -r _rd _rg; do
 		"$TIMEOUT" "$IP_S" "$IPROUTE" -4 route replace "$_rd" via "$_rg" dev "$_rdev" proto static 2>/dev/null ||
@@ -665,8 +735,8 @@ vlan_service() {
 	return 1
 }
 
-# vlan_parse VID ADDR: sets VLAN_VID, VLAN_IP and VLAN_LEN, or returns 1 with
-# VLAN_WHY. A VID the switch already holds (VLAN_HELD, set by mgmt_vlan from
+# vlan_parse VID ADDR [nosvc]: sets VLAN_VID, VLAN_IP and VLAN_LEN, or returns
+# 1 with VLAN_WHY. With nosvc the OLT service list is not consulted (vlan_cfg). A VID the switch already holds (VLAN_HELD, set by mgmt_vlan from
 # odi_switch.mgmt_vlan) is not refused for being in the service list: the
 # driver suspended it, and turning the parameter off here would drop the VID
 # the driver is keeping for when the OLT lets go of it.
@@ -680,7 +750,7 @@ vlan_parse() {
 		VLAN_WHY="MGMT_VLAN=$1 is not a VLAN id 2 to 4094"
 		return 1
 	fi
-	if [ "$VLAN_HELD" != "$1" ] && vlan_service "$1"; then
+	if [ "${3:-}" != nosvc ] && [ "$VLAN_HELD" != "$1" ] && vlan_service "$1"; then
 		VLAN_WHY="MGMT_VLAN=$1: VLAN $1 is used by the OLT for a service"
 		return 1
 	fi
@@ -760,7 +830,9 @@ vlan_status() {
 	fi
 }
 
-mgmt_vlan() {
+# mgmt_vlan_dev: the switch rule, the VLAN device and its address. Sets VLAN_UP
+# to 1 when the VLAN is (or, in the dry run, would be) up with its address.
+mgmt_vlan_dev() {
 	_vv=$(odi_val MGMT_VLAN)
 	VLAN_VID=0
 	VLAN_HELD=$(cat "$VLAN_PARAM" 2>/dev/null)
@@ -805,10 +877,12 @@ mgmt_vlan() {
 	_want="$VLAN_IP/$VLAN_LEN"
 	if [ "$_kv" = "$VLAN_VID" ] && [ "$_dv" = "$VLAN_VID" ] && [ "$_ca" = "$_want" ]; then
 		echo "network: $VLAN_DEV keeps VLAN $VLAN_VID $_want"
+		VLAN_UP=1
 		return 0
 	fi
 	if [ "$DRY" = 1 ]; then
 		echo "network: would set $VLAN_DEV to VLAN $VLAN_VID $_want (was ${_dv:-none} ${_ca:-no address})"
+		VLAN_UP=1
 		return 0
 	fi
 	# The switch first: no device on the VLAN without the rule that keeps
@@ -835,7 +909,62 @@ mgmt_vlan() {
 	"$TIMEOUT" "$IP_S" "$IPROUTE" link set "$VLAN_DEV" up 2>/dev/null ||
 		echo "network: $VLAN_DEV would not come up" >&2
 	echo "network: $VLAN_DEV VLAN $VLAN_VID $_want (management VLAN, on $VLAN_PARENT)"
+	VLAN_UP=1
 	return 0
+}
+
+# vlan_routes: the routes of LAN_ROUTES whose gateway is on the management
+# VLAN, on the VLAN device, after mgmt_vlan_dev: the same flush of proto static
+# on that device and replace as routes() does on the primary one, so a re-apply
+# drops what the key no longer lists. Installed when VLAN_UP; with the VLAN off
+# (refused, kernel without the rule, no device) they are skipped with one line
+# and the routes of the other device are untouched. A device that goes takes
+# its routes with it. A safe-mode boot has no VLAN and applies none. The VLAN
+# suspended by the switch driver (mgmt_vlan_clash) keeps its device, so the
+# routes stay in place and work again when the OLT lets go of the VID.
+vlan_routes() {
+	[ ! -f "$SAFE_FLAG" ] || return 0
+	[ -x "$IPROUTE" ] || return 0
+	if ! parse_routes "$(lan_routes_val)"; then
+		# routes() says so in the modes that run it; vlan alone does not.
+		[ "$MODE" != vlan ] || echo "network: LAN_ROUTES off: $ROUTE_WHY" >&2
+		VROUTE_LIST="" VROUTE_TXT=""
+	fi
+	_vhave=0
+	[ ! -d "$SYSNET/$VLAN_DEV" ] || _vhave=1
+	_vcur=""
+	[ "$_vhave" = 0 ] || _vcur=$("$TIMEOUT" "$IP_S" "$IPROUTE" -4 route show proto static dev "$VLAN_DEV" 2>/dev/null)
+	if [ "${VLAN_UP:-0}" != 1 ] || [ -z "$VROUTE_LIST" ]; then
+		[ -z "$VROUTE_LIST" ] || echo "network: LAN_ROUTES via the management VLAN not applied, it is off: $VROUTE_TXT" >&2
+		[ -n "$_vcur" ] || return 0
+		if [ "$DRY" = 1 ]; then
+			echo "network: would remove the static routes on $VLAN_DEV"
+		else
+			"$TIMEOUT" "$IP_S" "$IPROUTE" -4 route flush proto static dev "$VLAN_DEV" 2>/dev/null ||
+				echo "network: could not flush the static routes on $VLAN_DEV" >&2
+			echo "network: static routes on $VLAN_DEV removed"
+		fi
+		return 0
+	fi
+	if [ "$DRY" = 1 ]; then
+		echo "network: would set the static routes on $VLAN_DEV: $VROUTE_TXT"
+		return 0
+	fi
+	"$TIMEOUT" "$IP_S" "$IPROUTE" -4 route flush proto static dev "$VLAN_DEV" 2>/dev/null ||
+		echo "network: could not flush the static routes on $VLAN_DEV" >&2
+	echo "network: static routes on $VLAN_DEV: $VROUTE_TXT"
+	printf '%s' "$VROUTE_LIST" | while read -r _rd _rg; do
+		"$TIMEOUT" "$IP_S" "$IPROUTE" -4 route replace "$_rd" via "$_rg" dev "$VLAN_DEV" proto static 2>/dev/null ||
+			echo "network: could not add the route $_rd via $_rg" >&2
+	done
+	return 0
+}
+
+# The management VLAN and then the routes that need it.
+mgmt_vlan() {
+	VLAN_UP=0
+	mgmt_vlan_dev
+	vlan_routes
 }
 
 if [ "$MODE" = primary ]; then
@@ -918,6 +1047,7 @@ if [ "$MODE" = addr ]; then
 fi
 
 if [ "$MODE" = vlan ]; then
+	second_vals
 	mgmt_vlan
 	exit 0
 fi

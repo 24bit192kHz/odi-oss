@@ -17,7 +17,8 @@
 # the parameter, and a parameter that refuses the VID, leave no device; a VID
 # the OLT provisions for a service (the driver list service_vids, a plain file
 # here) is refused, a VID outside every entry of it is not; vlan-status says
-# on, off and suspended (mgmt_vlan_clash).
+# on, off and suspended (mgmt_vlan_clash); LAN_ROUTES entries whose gateway
+# is on the management VLAN go on the VLAN device (section 16).
 set -u
 cd "$(dirname "$0")/.." || exit 1
 N=$PWD/rootfs/skeleton/etc/scripts/network.sh
@@ -29,7 +30,7 @@ t() {
 	else echo "FAIL  $1"; echo "        want [$2]"; echo "        got  [$3]"; fail=$((fail + 1)); fi
 }
 
-mkdir -p "$T/if" "$T/sys/br0" "$T/sys/eth0.2"
+mkdir -p "$T/if" "$T/sys/br0" "$T/sys/eth0.2" "$T/rt"
 cat > "$T/ifconfig" <<'STUB'
 #!/bin/sh
 f="$IFSTATE/$1"
@@ -56,11 +57,14 @@ case "$*" in
 "link add link "*)
 	[ -d "$d/$4" ] && [ ! -d "$d/$6" ] || exit 1
 	mkdir "$d/$6" && echo "${10}" > "$d/$6/vid" ;;
-"link del "*) [ -d "$d/$3" ] && rm -rf "${d:?}/$3" ;;
+"link del "*) [ -d "$d/$3" ] && rm -rf "${d:?}/$3" "$RTDIR/$3.static" ;;
 "-4 addr flush dev "*) : > "$d/$5/addr" ;;
 "-4 addr add "*) echo "$4" > "$d/$6/addr" ;;
 "link set "*) [ -d "$d/$3" ] ;;
-"-4 route show "*) ;;
+"-4 route show proto static dev "*) cat "$RTDIR/$7.static" 2>/dev/null ;;
+"-4 route flush proto static dev "*) rm -f "$RTDIR/$7.static" ;;
+"-4 route replace "*) [ "$5" = via ] && [ "$7" = dev ] && [ "$9" = proto ] && [ "${10}" = static ] || exit 1
+	echo "$4 via $6" >> "$RTDIR/$8.static" ;;
 *) exit 1 ;;
 esac
 STUB
@@ -102,7 +106,7 @@ run() {
 	    IPROUTE="$T/ip" TIMEOUT="$T/timeout" ODI_CONF="$T/odi.conf" TRIAL="$T/trial" \
 	    VLAN_SVC="$T/svc" VLAN_CLASH="$T/clash" \
 	    VLAN_PARAM="${PARAM_PATH:-$T/param}" PARAM="${PARAM_PATH:-$T/param}" IPLOG="$T/iplog" \
-	    PARAM_FAIL="${PARAM_FAIL:-0}" \
+	    PARAM_FAIL="${PARAM_FAIL:-0}" RTDIR="$T/rt" \
 	    sh "$N" "$@" 2>&1
 }
 dev() { if [ -d "$T/sys/mgmt" ]; then echo "$(cat "$T/sys/mgmt/vid") $(cat "$T/sys/mgmt/addr" 2>/dev/null)"; else echo none; fi; }
@@ -311,6 +315,144 @@ keys 4000 192.168.40.2/30
 run vlan > /dev/null
 t "released: on again" "4000 192.168.40.2/30 4000" "$(dev) $(param)"
 : > "$T/clash"
+
+# 16. LAN_ROUTES with a gateway on the management VLAN (odi-oss #457): the
+#     routes go on the VLAN device, the others stay on br0, and the key is
+#     judged with the VLAN network counted as a management subnet only while
+#     the VLAN is configured.
+: > "$T/svc"; : > "$T/clash"
+rm -rf "$T/sys/mgmt" "$T/rt"; mkdir -p "$T/rt"
+echo 0 > "$T/param"
+keysr() {   # keysr VID ADDR ROUTES: odi.conf with the VLAN keys and LAN_ROUTES
+	keys "$1" "$2"
+	[ -z "$3" ] || echo "LAN_ROUTES=$3" >> "$T/odi.conf"
+}
+rt() { cat "$T/rt/$1.static" 2>/dev/null | tr '\n' ';'; }
+off() { echo "$1" | grep -c 'LAN_ROUTES off:'; }
+
+keysr 2104 192.168.2.254/24 "10.0.0.0/8 via 192.168.2.150"
+out=$(run vlan)
+t "vlan routes: the route goes on mgmt" "10.0.0.0/8 via 192.168.2.150;" "$(rt mgmt)"
+t "vlan routes: nothing on br0" "" "$(rt br0)"
+t "vlan routes: the line says so" "1" "$(echo "$out" | grep -c 'network: static routes on mgmt: 10.0.0.0/8 via 192.168.2.150')"
+t "vlan routes: installed after the device came up" "1" "$(grep -c '^-4 route replace 10.0.0.0/8 via 192.168.2.150 dev mgmt proto static ' "$T/iplog")"
+out=$(run vlan)
+t "vlan routes: a rerun keeps one route, not two" "10.0.0.0/8 via 192.168.2.150;" "$(rt mgmt)"
+
+# the dry run says what it would do and changes nothing
+rm -rf "$T/rt"; mkdir -p "$T/rt"
+out=$(run vlan -n)
+t "vlan routes: dry run says it would set them" "1" "$(echo "$out" | grep -c 'would set the static routes on mgmt: 10.0.0.0/8 via 192.168.2.150')"
+t "vlan routes: dry run installs nothing" "" "$(rt mgmt)"
+run vlan > /dev/null
+
+# a mixed key: the br0 routes (addr mode) and the VLAN ones, each on its device
+keysr 2104 192.168.2.254/24 "default via 192.168.1.254,10.0.0.0/8 via 192.168.2.150,172.16.0.0/12 via 192.168.2.151"
+rm -rf "$T/rt"; mkdir -p "$T/rt"
+out=$(run addr)
+t "mixed: br0 holds the default route" "default via 192.168.1.254;" "$(rt br0)"
+t "mixed: mgmt holds the other two" "10.0.0.0/8 via 192.168.2.150;172.16.0.0/12 via 192.168.2.151;" "$(rt mgmt)"
+t "mixed: the key is not off" "0" "$(off "$out")"
+# the key changes: what it no longer lists goes
+keysr 2104 192.168.2.254/24 "10.0.0.0/8 via 192.168.2.150"
+run addr > /dev/null
+t "changed key: mgmt keeps only the listed route" "10.0.0.0/8 via 192.168.2.150;" "$(rt mgmt)"
+t "changed key: br0 route removed" "" "$(rt br0)"
+keysr 2104 192.168.2.254/24 "default via 192.168.1.254"
+out=$(run addr)
+t "no VLAN route left: mgmt routes removed" "" "$(rt mgmt)"
+t "no VLAN route left: says so" "1" "$(echo "$out" | grep -c 'static routes on mgmt removed')"
+
+# a gateway on the VLAN network while the VLAN is not configured: the key is off
+rm -rf "$T/sys/mgmt" "$T/rt"; mkdir -p "$T/rt"; echo 0 > "$T/param"
+keysr - - "default via 192.168.1.254,10.0.0.0/8 via 192.168.2.150"
+out=$(run addr)
+t "no MGMT_VLAN: a gateway in 192.168.2.0/24 turns the key off" "1 " "$(off "$out") $(rt br0)"
+keysr 2104 - "10.0.0.0/8 via 192.168.2.150"
+out=$(run addr)
+t "MGMT_VLAN without its address: the key is off" "1 " "$(off "$out") $(rt mgmt)"
+keysr 5000 192.168.2.254/24 "10.0.0.0/8 via 192.168.2.150"
+out=$(run addr)
+t "MGMT_VLAN out of range: the key is off" "1 " "$(off "$out") $(rt mgmt)"
+
+# the VLAN refused because the OLT uses the VID: the key stays on, only the
+# VLAN routes are skipped, with a line
+rm -rf "$T/sys/mgmt" "$T/rt"; mkdir -p "$T/rt"; echo 0 > "$T/param"
+echo 2104 > "$T/svc"
+keysr 2104 192.168.2.254/24 "default via 192.168.1.254,10.0.0.0/8 via 192.168.2.150"
+out=$(run addr)
+t "service VID: no VLAN device" "none 0" "$(dev) $(param)"
+t "service VID: the br0 route is still installed" "default via 192.168.1.254;" "$(rt br0)"
+t "service VID: the key is not turned off" "0" "$(off "$out")"
+t "service VID: the skipped route is named" "1" "$(echo "$out" | grep -c 'LAN_ROUTES via the management VLAN not applied, it is off: 10.0.0.0/8 via 192.168.2.150')"
+t "service VID: nothing on mgmt" "" "$(rt mgmt)"
+# the OLT lets go: the next apply brings the routes
+: > "$T/svc"
+run vlan > /dev/null
+t "released: the VLAN route is installed" "10.0.0.0/8 via 192.168.2.150;" "$(rt mgmt)"
+# a suspended VLAN (driver clash) keeps its device and its routes
+echo 2104 > "$T/svc"; echo 2104 > "$T/clash"
+run addr > /dev/null
+t "suspended: the routes stay on mgmt" "10.0.0.0/8 via 192.168.2.150;" "$(rt mgmt)"
+: > "$T/svc"; : > "$T/clash"
+
+# the VLAN turned off: the device goes, and its routes with it
+keysr - - "default via 192.168.1.254"
+run vlan > /dev/null
+t "VLAN off: device and routes gone" "none " "$(dev) $(rt mgmt)"
+# a stray static route on mgmt with no device wanted is not left behind
+keysr 2104 192.168.2.254/24 "10.0.0.0/8 via 192.168.2.150"
+run vlan > /dev/null
+keysr 2104 192.168.2.254/24 "default via 192.168.1.254"
+echo "stale via 1.1.1.1" > "$T/rt/mgmt.static"
+run vlan > /dev/null
+t "a route on mgmt that LAN_ROUTES no longer lists is flushed" "" "$(rt mgmt)"
+
+# checks that keep the VLAN network like the others
+keysr 2104 192.168.2.254/24 "192.168.2.0/24 via 192.168.1.254"
+out=$(run addr)
+t "a destination that is the VLAN network is refused" "1" "$(echo "$out" | grep -c 'is the network the stick is on')"
+keysr 2104 192.168.2.254/24 "10.0.0.0/8 via 192.168.2.254"
+out=$(run addr)
+t "the stick own VLAN address is not a gateway" "1" "$(off "$out")"
+keysr 2104 192.168.2.254/24 "10.0.0.0/8 via 192.168.2.255"
+t "the VLAN broadcast address is not a gateway" "1" "$(off "$(run addr)")"
+keysr 2104 192.168.2.254/24 "10.0.0.0/8 via 192.168.2.150,10.0.0.0/8 via 192.168.1.9"
+t "the same destination twice across the two devices is refused" "1" "$(off "$(run addr)")"
+keysr 2104 192.168.2.254/24 "10.0.0.0/8 via 192.168.2.150"
+rm -rf "$T/rt"; mkdir -p "$T/rt"
+: > "$T/safe-mode"
+out=$(run addr)
+t "safe mode: no VLAN, no route on mgmt" "none " "$(dev) $(rt mgmt)"
+rm -f "$T/safe-mode"
+
+# an address trial reads LAN_ROUTES from the trial file, VLAN gateway included
+keysr 2104 192.168.2.254/24 ""
+printf 'LAN_IP_ADDR=192.168.1.1\nLAN_SUBNET=255.255.255.0\nLAN_ENABLE_IP2=0\nLAN_IP_ADDR2=\nLAN_SUBNET2=\nLAN_ROUTES=10.5.0.0/16 via 192.168.2.150\nKEEP_IP=\nKEEP_MASK=\n' > "$T/trial"
+rm -rf "$T/rt"; mkdir -p "$T/rt"
+out=$(run addr -n); rc=$?
+t "trial dry run: a VLAN gateway is accepted" "0" "$rc"
+out=$(run addr)
+t "trial: the route of the trial file is on mgmt" "10.5.0.0/16 via 192.168.2.150;" "$(rt mgmt)"
+rm -f "$T/trial"
+run addr > /dev/null
+t "trial over: the stored (empty) routes are back, mgmt flushed" "" "$(rt mgmt)"
+keysr 2104 192.168.2.254/24 "10.0.0.0/8 via 192.168.2.150"
+# the trial on a VLAN-less store: a gateway there is refused in the dry run
+keysr - - ""
+printf 'LAN_IP_ADDR=192.168.1.1\nLAN_SUBNET=255.255.255.0\nLAN_ENABLE_IP2=0\nLAN_IP_ADDR2=\nLAN_SUBNET2=\nLAN_ROUTES=10.5.0.0/16 via 192.168.2.150\nKEEP_IP=\nKEEP_MASK=\n' > "$T/trial"
+out=$(run addr -n); rc=$?
+t "trial dry run, no VLAN configured: the VLAN gateway is refused" "1 1" "$rc $(off "$out")"
+rm -f "$T/trial"
+
+# the second subnet in vlan mode (secondary never ran): its gateways stay valid
+second 1
+sed -i.bak 's/LAN_IP_ADDR2" Value="[^"]*"/LAN_IP_ADDR2" Value="10.9.9.1"/' "$T/cs.xml"
+keysr 2104 192.168.2.254/24 "10.0.0.0/8 via 10.9.9.254,172.16.0.0/12 via 192.168.2.150"
+rm -rf "$T/rt"; mkdir -p "$T/rt"
+out=$(run vlan)
+t "vlan mode: a key with a second-subnet gateway is not turned off" "0 172.16.0.0/12 via 192.168.2.150;" "$(off "$out") $(rt mgmt)"
+second 0
 
 echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

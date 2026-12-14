@@ -13,7 +13,9 @@
 #                        docs/SETTINGS.md), which network.sh installs on the
 #                        management device after the addresses: the routes of
 #                        proto static on it are flushed and the stored ones
-#                        replaced; nothing else is touched, and a safe-mode
+#                        replaced (the entries whose gateway is on the
+#                        management VLAN go on the VLAN device the same way,
+#                        once it is up); nothing else is touched, and a safe-mode
 #                        boot applies none. Prints the plan, then applies it one
 #                        second later, in the background -- moving the
 #                        primary drops the connection that asked for it, so
@@ -27,7 +29,9 @@
 #                        (MGMT_VLAN, MGMT_VLAN_ADDR, docs/SETTINGS.md):
 #                        network.sh vlan puts the switch rule of the VID in,
 #                        then the VLAN device and its address, or takes them
-#                        out; the addresses of br0 are not touched. Prints the
+#                        out, and re-installs the LAN_ROUTES entries whose
+#                        gateway is on the VLAN network on it; the addresses
+#                        and the other routes of br0 are not touched. Prints the
 #                        plan, then applies it one second later, in the
 #                        background, as network does: a client on the VLAN
 #                        loses the connection that asked for the change.

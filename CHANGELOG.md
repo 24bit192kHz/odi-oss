@@ -48,6 +48,30 @@ listed here.
   and the row order in `test/odi_switch_bdgconn_extvlan_test.c`. Not run on
   a stick: no line we have provisions such a table.
 
+- LAN_ROUTES: a gateway on the management VLAN network is now accepted while
+  the management VLAN is configured (`MGMT_VLAN` 2 to 4094 and a valid
+  `MGMT_VLAN_ADDR`), for example `10.0.0.0/8 via 192.168.2.150` with
+  `MGMT_VLAN_ADDR=192.168.2.254/24`. It used to turn the whole key off ("not
+  a host address in the management subnets"). `network.sh` installs those
+  entries on the VLAN device `mgmt`, not on `br0`, after the VLAN step, so at
+  boot, on `apply.sh network`, on `apply.sh mgmt-vlan` (`network.sh vlan`) and
+  in an address trial; each of the two devices has its routes of `proto
+  static` flushed and replaced the same way, so an entry the key no longer
+  lists goes. The VLAN network counts as one of the stick own networks for
+  the other checks: a destination that is that network, and a gateway that is
+  the stick VLAN address or the network or broadcast address of it, are
+  refused. With the VLAN not up (refused because the OLT uses the VID,
+  no `odi_switch.mgmt_vlan`, no `eth0.2`) the entries that need it are
+  skipped with one `network: LAN_ROUTES via the management VLAN not applied,
+  it is off: ...` line and the other entries are installed; a VLAN the
+  switch driver suspends keeps its device and its routes. Removing
+  `MGMT_VLAN` while a stored entry uses the VLAN network turns the whole key
+  off at the next apply, as removing the second address does for a gateway on
+  it (the web UI refuses that write, odi-ui). Tests:
+  `test/network_vlan_test.sh`, section 16 (VLAN on, mixed key, changed key,
+  refused VLAN, suspended, VLAN off, trial, safe mode). Not run on a stick.
+  Refs #457
+
 - Management VLAN: a stick the OLT never provisioned (no fibre, the laser
   off, or before the first bridge rule) now answers on it tagged. The frames
   it sent on `mgmt` left the host port untagged there, so the router received

@@ -46,7 +46,8 @@
 # still reaches the stick with the routes in place, which is the one thing a
 # route change risks. A trial that changes an address key too follows the rule
 # above. A LAN_ROUTES network.sh would turn off (malformed, a duplicate DEST, a
-# gateway outside the management subnets) is refused by try, so that
+# gateway outside the management subnets, the management VLAN network included
+# while MGMT_VLAN is configured) is refused by try, so that
 # no such value is ever stored.
 #
 # A reboot during the trial undoes it. The keys are written only by confirm,
