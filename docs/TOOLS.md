@@ -1889,7 +1889,8 @@ Applies a change of `LAN_IP_ADDR`, `LAN_SUBNET`, `LAN_ENABLE_IP2`,
 `LAN_IP_ADDR2`, `LAN_SUBNET2` and `LAN_ROUTES` (`docs/SETTINGS.md`, "Management
 address trial") without storing it. `LAN_ROUTES` (`try LAN_ROUTES="default via
 192.168.1.253"`, an empty value clears it) is applied by `network.sh addr` on
-the management device after the addresses, and a trial that changes only it
+the management device after the addresses (the entries whose gateway is on
+the management VLAN network, on the VLAN device `mgmt` once it is up), and a trial that changes only it
 is confirmed from any client, as `docs/SETTINGS.md` says; `try` refuses a
 `LAN_ROUTES` that `network.sh` would turn off. `try` takes the keys it changes as `KEY=VALUE`
 words, reads the rest from the store, has `network.sh addr -n` judge the
@@ -2247,7 +2248,7 @@ that `--full` keeps the identifiers but still no secret; and that the
 | `/etc/scripts/safe-mode.sh status` | the safe mode: this boot, the record, the boot count | yes: read-only |
 | `/etc/scripts/network.sh addr [-n]` | only the addresses: the primary and the second one (`br0:2`), and the management VLAN, live; `-n` says what it would change | yes; this is `apply.sh network` |
 | `/etc/scripts/network.sh vlan-status` | one line: the management VLAN on, off, or suspended because the OLT uses its VID for a service (`odi_switch.mgmt_vlan_clash`) | no, reads only |
-| `/etc/scripts/network.sh vlan [-n]` | only the management VLAN (`MGMT_VLAN`, `MGMT_VLAN_ADDR`): the switch rule of the VID (`odi_switch.mgmt_vlan`) and the VLAN device `mgmt` on `eth0.2` with its address, put in, moved or taken out, live; `-n` says what it would change | yes; this is `apply.sh mgmt-vlan` |
+| `/etc/scripts/network.sh vlan [-n]` | only the management VLAN (`MGMT_VLAN`, `MGMT_VLAN_ADDR`): the switch rule of the VID (`odi_switch.mgmt_vlan`) and the VLAN device `mgmt` on `eth0.2` with its address, put in, moved or taken out, live, then the `LAN_ROUTES` entries whose gateway is on the VLAN network on `mgmt`; `-n` says what it would change | yes; this is `apply.sh mgmt-vlan` |
 | `/etc/scripts/gpon-hold.sh status\|clear` | the kept Emergency Stop (`GPON_KEEP_DISABLE`, `docs/SETTINGS.md`): `status` is key, marker file and what the driver holds; `clear` removes `/etc/config/gpon-hold` and releases the hold now. The kernel runs `gpon-hold.sh sync` itself to write or remove the marker | `status` yes: read-only; `clear` yes |
 | `/etc/scripts/mount-config.sh [name] [dir]` | find mtd `config` by name, mount it jffs2 | only if it is not mounted |
 | `/etc/scripts/respawn.sh <oom> <log> <cmd...>` | not run directly: exec-ed by each `svc-*.sh` inittab entry, sets `oom_score_adj` then execs the daemon in place | n/a |
