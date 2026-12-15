@@ -5,6 +5,11 @@ listed here.
 
 ## Unreleased
 
+**Automated dependency bump.**
+- linux 6.18.67 -> 6.18.68
+- dropbear 2026.94 -> 2026.95
+
+
 - Boot log levels: the lines rcS writes to the kernel log while the stick
   boots (`rcS: pon step gponact: ret 0`, `rcS: pon steps done`, ...) carried no
   level, so the kernel filed them at its default, warning, and a good boot

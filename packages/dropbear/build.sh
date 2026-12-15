@@ -19,14 +19,14 @@ ROOT=$(cd ../.. && pwd)
 
 # 2026.94 confirmed still the newest release on
 # https://matt.ucc.asn.au/dropbear/releases/ at the time of this build.
-VERSION=2026.94
+VERSION=2026.95
 URL=https://matt.ucc.asn.au/dropbear/releases/dropbear-$VERSION.tar.bz2
 # The upstream host is one person machine. dropbear.nl carries the same
 # releases and answered on 2026-09-15; the sha256 below means it does not
 # matter which one we get it from.
 ALT_URLS="https://dropbear.nl/mirror/releases/dropbear-$VERSION.tar.bz2"
 export ALT_URLS
-SHA256=e098034a843699200c8c977a991fff73159735bf795d5f72ef672c41a6b1ae81
+SHA256=931b8ed5e8f5493951af656bf0e52164e7cc49a073f8942fabb580472680ad36
 
 # Built against our sysroot, in the uclibc toolchain image (toolchain/images.env);
 # oss-env.sh pulls it on first use and says what to do when it cannot.
