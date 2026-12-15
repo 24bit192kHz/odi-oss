@@ -21,6 +21,7 @@ listed here.
   changed on Config > VLAN (both experimental, off by default). The asset hashes in
   src/release-sha256.txt are the release SHA256SUMS, checked by `make releases`;
   source.tar.gz is the GitHub tag archive.
+
 - Boot log levels: the lines rcS writes to the kernel log while the stick
   boots (`rcS: pon step gponact: ret 0`, `rcS: pon steps done`, ...) carried no
   level, so the kernel filed them at its default, warning, and a good boot
