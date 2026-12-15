@@ -14,6 +14,14 @@ listed here.
   iproute2-7.3.0.tar.xz and the CI image build stopped there. The tarball is
   hash-pinned, so the source does not change what is built.
 
+- Releases: confd v1.25.0. A value the Config page refuses now says why in words
+  under its field, and is marked invalid for screen readers; the backup records the
+  ONU identity switch and restore offers each identity item, and the switch, as its
+  own tick box, all unticked; `OMCI_MCAST_VID` and `SVLAN_TPID_8100` can be seen and
+  changed on Config > VLAN (both experimental, off by default). The asset hashes in
+  src/release-sha256.txt are the release SHA256SUMS, checked by `make releases`;
+  source.tar.gz is the GitHub tag archive.
+
 - Boot log levels: the lines rcS writes to the kernel log while the stick
   boots (`rcS: pon step gponact: ret 0`, `rcS: pon steps done`, ...) carried no
   level, so the kernel filed them at its default, warning, and a good boot
