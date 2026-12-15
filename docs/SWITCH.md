@@ -1103,9 +1103,10 @@ stock register table where the table says anything.
 | `CLASSIFY_SETUP` bits 1:0 apply to downstream frames too (value 2 drops those no row matches). We write 1 | other |
 
 A frame with two C-tags cannot be told from one with a single C-tag, so a rule
-on a double-C filter is refused by omcid before it gets here, except with the
-S-VLAN TPID at 0x8100, where the outer one is the S-tag
-([S-VLAN TPID 0x8100](#s-vlan-tpid-0x8100)).
+on a double-C filter does not get here: omcid leaves that entry out and applies
+the rest of the table (a table of such entries only comes to nothing,
+transparent), except with the S-VLAN TPID at 0x8100, where the outer one is the
+S-tag ([S-VLAN TPID 0x8100](#s-vlan-tpid-0x8100)).
 
 #### Shapes
 

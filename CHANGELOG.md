@@ -12,8 +12,9 @@ listed here.
   `N entries left out (a double-tag rule on two tags of one kind), the rest
   applied`. Any other refused row still makes the table transparent, and so does
   a table in which every row is left out or refused. The log line of the
-  left-out rows now names its own reason. README: Fiber 1G on the Luleey
-  LL-XS2510 works in a UniFi Cloud Gateway Fiber with the defaults.
+  left-out rows now names its own reason. README and docs/QUALIFICATION.md:
+  Fiber 1G on the Luleey LL-XS2510 works in a UniFi Cloud Gateway Fiber with the
+  defaults.
   Refs [#637](https://github.com/AndreZiviani/odi-oss/issues/637).
 
 ## v1.21.0 (2026-12-15)
