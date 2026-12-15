@@ -1064,6 +1064,22 @@ int main(void)
 		   evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u),
 		   "#637 entries 5 and 6: a default row is refused by the planner, for another reason");
 
+		/* A C-tag outside an S-tag (outer 0x8100, inner the input TPID
+		 * 0x88a8) is two tags of different kinds: still a refusal of the
+		 * table, not the sentinel a caller leaves a row out on. */
+		build(e, 8, 41, EVTOCD_F_TPID_8100,  8, 4096, EVTOCD_F_TPID_INPUT, 0,
+		      1, 15, 4096, 0,  0, 41, 3);
+		evtocd_decode(e, &t);
+		why = evtocd_plan_stag(&t, 0x88a8, 0x88a8, 0, &u);
+		ok(why && why != evtocd_one_kind && contains(why, "C-tag outside an S-tag"),
+		   "a C-tag outside an S-tag (stag8100 0) is refused, and is not the left-out sentinel");
+		/* Both 0x88a8 is two tags of one kind as well. */
+		build(e, 8, 41, EVTOCD_F_TPID_INPUT,  8, 4096, EVTOCD_F_TPID_INPUT, 0,
+		      1, 15, 4096, 0,  0, 41, 3);
+		evtocd_decode(e, &t);
+		ok(evtocd_plan_stag(&t, 0x88a8, 0x88a8, 0, &u) == evtocd_one_kind,
+		   "two 0x88a8 tags (stag8100 0): two tags of one kind, the sentinel");
+
 		/* The #520 shape: a single-tag rule that adds VLAN 1001 with the
 		 * priority copied from a tag the filter does not name. The
 		 * S-tag priority cannot be copied (docs/SWITCH.md, "Extended
