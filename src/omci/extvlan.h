@@ -272,10 +272,15 @@ const char *evtocd_plan(const struct evtocd_entry *e, uint16_t input_tpid,
  *  - a rule that leaves the frame only a tag of its own is refused (it would
  *    come back as an S-tag to a C-tag rule), and so is any 0x88a8 tag, and
  *    an added tag that becomes the S-tag with its priority from the DSCP.
- * A rule that leaves three tags returns evtocd_three_tags in either mode. */
+ * A rule that leaves three tags returns evtocd_three_tags in either mode. With
+ * stag8100 0 a double-tag filter whose two tags are both 0x8100 (or both
+ * 0x88a8) returns evtocd_one_kind: the filter names no S-tag. Both are
+ * sentinels, so a caller compares pointers (apply_bridge.c leaves such a
+ * row out and applies the rest of the table). */
 const char *evtocd_plan_stag(const struct evtocd_entry *e, uint16_t input_tpid,
 			     uint16_t output_tpid, int stag8100, struct evtocd_plan *p);
 extern const char evtocd_three_tags[];
+extern const char evtocd_one_kind[];
 
 /* What an entry that discards the frames it matches comes to: the classifier
  * has no drop action, the ACL has one, and it compares the C-tag's VID and

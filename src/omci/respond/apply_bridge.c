@@ -1428,8 +1428,9 @@ struct ev_drop {
 
 struct ev_ing {
 	int active, nrules, ndrops;
-	int nskip;               /* entries left out: they leave three tags */
-	uint8_t skip_entry;      /* the first of them, for the log */
+	int nskip;               /* entries left out (ev_skip()) */
+	const char *skip_why;    /* the reason of the first of them, for the log */
+	uint8_t skip_entry;      /* that first one */
 	uint16_t skip_inst;
 	struct ev_ctl ctl;
 	struct ev_rule rules[EV_RULES_MAX];
@@ -1490,11 +1491,11 @@ static void ev_bad(const char *why, int entry, uint16_t inst)
 	ev_bad_inst = inst;
 }
 
-/* An entry left out because it leaves three tags (ev_read()), counted, the
- * first kept for the log. */
-static void ev_skip3(struct ev_ing *ev, int entry, uint16_t inst)
+/* An entry left out (ev_read()), counted, the first kept for the log. */
+static void ev_skip(struct ev_ing *ev, const char *why, int entry, uint16_t inst)
 {
 	if (!ev->nskip) {
+		ev->skip_why = why;
 		ev->skip_entry = (uint8_t)entry;
 		ev->skip_inst = inst;
 	}
@@ -1502,16 +1503,20 @@ static void ev_skip3(struct ev_ing *ev, int entry, uint16_t inst)
 }
 
 /* The entries of one class 171 instance into `ev`. Returns the rules it added.
- * `skip3`: with the S-VLAN TPID at 0x8100, an entry that leaves three tags on
- * the frame is left out and counted in ev->nskip instead of refusing the
- * table. The classifier acts on two tag positions, so there is no rule for it
- * (G.988 9.3.13 allows a third tag); the table categories are separate, so
- * leaving it out changes only frames of its own category; and the UNI, not an
- * S-VLAN uplink, is not expected to tell a router frame with two 0x8100 tags
- * from one with a single tag (docs/SWITCH.md, "Extended VLAN rules"), so those
- * frames would meet the single-tag rule of their outer tag anyway. */
+ * `skip`: an entry that has no rule is left out and counted in ev->nskip
+ * instead of refusing the table, for two reasons only. With the S-VLAN TPID
+ * at 0x8100, an entry that leaves three tags on the frame: the classifier acts
+ * on two tag positions (G.988 9.3.13 allows a third tag). With it at 0x88a8,
+ * a double-tag filter on two tags of one kind (both 0x8100): the filter names
+ * no S-tag, and the classifier tells a tag by its TPID. The table categories
+ * are separate, so leaving an entry out changes only frames of its own
+ * category; and the UNI, not an S-VLAN uplink, is not expected to tell a
+ * router frame with two 0x8100 tags from one with a single tag
+ * (docs/SWITCH.md, "Extended VLAN rules"), so those frames would meet the
+ * single-tag rule of their outer tag anyway. Any other refusal still refuses
+ * the table. */
 static int ev_read(const struct omci_class *c171, struct mib_row *r, struct ev_ing *ev,
-		   int skip3)
+		   int skip)
 {
 	uint16_t in_tpid = (uint16_t)row_u32(r, c171, 3), out_tpid = (uint16_t)row_u32(r, c171, 4);
 	uint8_t dsmode = (uint8_t)row_u32(r, c171, 5);
@@ -1544,9 +1549,9 @@ static int ev_read(const struct omci_class *c171, struct mib_row *r, struct ev_i
 			if (a.discard) {
 				if (dt == 1)
 					ev->ctl.skip_tagged = 1;
-			} else if (skip3 && ev_s8100 &&
+			} else if (skip && ev_s8100 &&
 				   a.tags_in - a.tags_removed + a.tags_added > 2) {
-				ev_skip3(ev, place[i], r->inst);
+				ev_skip(ev, evtocd_three_tags, place[i], r->inst);
 			} else if (!a.transparent) {
 				ev_bad("a default rule adds or removes tags", place[i], r->inst);
 			}
@@ -1577,8 +1582,9 @@ static int ev_read(const struct omci_class *c171, struct mib_row *r, struct ev_i
 		}
 		er = &ev->rules[ev->nrules];
 		why = evtocd_plan_stag(&e, in_tpid, out_tpid, ev_s8100, &er->u);
-		if (why == evtocd_three_tags && skip3 && ev_s8100) {
-			ev_skip3(ev, place[i], r->inst);
+		if (skip && ((why == evtocd_three_tags && ev_s8100) ||
+			     (why == evtocd_one_kind && !ev_s8100))) {
+			ev_skip(ev, why, place[i], r->inst);
 			continue;
 		}
 		if (why) {
@@ -1720,11 +1726,15 @@ static void ev_note_bad(void)
 	ev_said_inst = ev_bad_inst;
 }
 
-/* Say the entries a table that was not refused left out (ev_read(), skip3),
- * once, and again only when what was left out changes. */
+/* Say the entries a table that was not refused left out (ev_read(), skip),
+ * once, and again only when what was left out changes. The reason is the
+ * first one's: one build leaves out for one reason, which one depends on
+ * ev_s8100. */
 static void ev_note_skip(int ning)
 {
 	static int said_n, said_entry = -1, said_inst = -1;
+	static const char *said_why;
+	const char *why = 0;
 	int n = 0, entry = -1, inst = -1, active = 0;
 
 	for (int g = 0; g < ning; g++) {
@@ -1732,20 +1742,22 @@ static void ev_note_skip(int ning)
 		if (!ev_tab[g].nskip)
 			continue;
 		if (!n) {
+			why = ev_tab[g].skip_why;
 			entry = ev_tab[g].skip_entry;
 			inst = ev_tab[g].skip_inst;
 		}
 		n += ev_tab[g].nskip;
 	}
-	if (n == said_n && entry == said_entry && inst == said_inst)
+	if (n == said_n && entry == said_entry && inst == said_inst && why == said_why)
 		return;
 	if (n)
 		out_fmt("   ext vlan 171/%04x entry %d: %d entr%s left out (%s), %s\n",
-			(long)inst, (long)entry, (long)n, n == 1 ? "y" : "ies", evtocd_three_tags,
+			(long)inst, (long)entry, (long)n, n == 1 ? "y" : "ies", why,
 			active ? "the rest applied" : "nothing else to apply");
 	said_n = n;
 	said_entry = entry;
 	said_inst = inst;
+	said_why = why;
 }
 
 /* ---- an IP host's table, on the host lane

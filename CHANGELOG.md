@@ -5,6 +5,17 @@ listed here.
 
 ## Unreleased
 
+- OMCI: an extended VLAN table (class 171) with a double-tag row on two 0x8100
+  tags, which names no S-tag (`SVLAN_TPID_8100` off), no longer leaves the whole
+  table transparent. That row is left out and the rest of the table applied,
+  as for a row that leaves three tags with `SVLAN_TPID_8100`; omcid logs once
+  `N entries left out (a double-tag rule on two tags of one kind), the rest
+  applied`. Any other refused row still makes the table transparent, and so does
+  a table in which every row is left out or refused. The log line of the
+  left-out rows now names its own reason. README: Fiber 1G on the Luleey
+  LL-XS2510 works in a UniFi Cloud Gateway Fiber with the defaults.
+  Refs [#637](https://github.com/AndreZiviani/odi-oss/issues/637).
+
 ## v1.21.0 (2026-12-15)
 
 **Automated dependency bump.**

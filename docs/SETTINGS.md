@@ -390,7 +390,11 @@ omcid. Two ways, tried in this order:
    for untagged frames names an EtherType, it keeps forward-all, and the
    untagged frames of the other EtherTypes pass as they come. The table is applied whole or not at all: one entry the classifier
    cannot carry out, or more than the 34 entries omcid reads in one
-   instance, leaves every frame as it comes, and omcid logs once
+   instance, leaves every frame as it comes, with one exception: a double-tag
+   filter on two 0x8100 tags (no S-tag to name, `SVLAN_TPID_8100` off) is left
+   out and the rest of the table applied, omcid logging once `ext vlan
+   171/<instance> entry <n>: <count> entries left out (a double-tag rule on
+   two tags of one kind), the rest applied`. Otherwise omcid logs once
    `ext vlan 171/<instance> entry <n>: OLT rule not applied (<reason>),
    transparent`; that line is what to report.
 

@@ -2266,9 +2266,13 @@ check "its downstream half: S 1001 priority 3 over a C-tag, the S-tag taken off"
 run171s qinq0 0 /tmp/s171-qinq.txt
 run171s qinqn none /tmp/s171-qinq.txt
 check "stag8100 0, the same table: transparent, as before" "$(rebuild /tmp/omcid-171-qinq0.log 0)" "$TRANSPARENT"
-check "and refused on the first double-tag row, once" \
-	"$(grep -c 'ext vlan 171/0001 entry [0-9]*: OLT rule not applied (a double-tag rule on two tags of one kind), transparent' \
+# The double-tag rows are left out (nothing names an S-tag), but a single-tag
+# row that adds a 0x8100 tag in front of a 0x8100 one leaves two tags of one
+# kind, which is still a refusal of the table.
+check "and refused on a single-tag row (two tags of one kind left), once" \
+	"$(grep -c 'ext vlan 171/0001 entry [0-9]*: OLT rule not applied (a rule that leaves two tags of one kind, or a C-tag outside an S-tag), transparent' \
 		/tmp/omcid-171-qinq0.log)" "1"
+check "and no entry is said to be left out" "$(grep -c 'left out' /tmp/omcid-171-qinq0.log)" "0"
 check "stag8100 0: every descriptor and log line as with no stag8100 line" \
 	"$(dryblock /tmp/omcid-171-qinq0.log; grep -o 'ext vlan.*' /tmp/omcid-171-qinq0.log)" \
 	"$(dryblock /tmp/omcid-171-qinqn.log; grep -o 'ext vlan.*' /tmp/omcid-171-qinqn.log)"
@@ -2297,8 +2301,35 @@ check "and only the three-tag rows are left out, as with the discards" \
 	"$(grep -c 'ext vlan 171/0001 entry [0-9]*: 8 entries left out (a rule that leaves three tags on the frame), the rest applied' \
 		/tmp/omcid-171-qinqd.log)" "1"
 run171s qinqd0 0 /tmp/s171-qinqd.txt
-check "stag8100 0, the same table: refused on the double-tag rows, as without defaults" \
-	"$(grep -c 'OLT rule not applied (a double-tag rule on two tags of one kind), transparent' /tmp/omcid-171-qinqd0.log)" "1"
+check "stag8100 0, the same table: refused on a single-tag row, as without defaults" \
+	"$(grep -c 'OLT rule not applied (a rule that leaves two tags of one kind, or a C-tag outside an S-tag), transparent' /tmp/omcid-171-qinqd0.log)" "1"
+
+# The #637 table (input and output TPID 0x8100, filter TPID field 5): two
+# double-tag rows on two 0x8100 tags (VID 41 and VID 0 outside), two single-tag
+# rows (VID 41, VID 0), the untagged row, and the two default discards. The
+# double-tag rows are left out, as with the #586 table, the rest applied.
+ent() { # <fop fov fot fip fiv fit et rt top tov tot tip tiv tit>: one entry, as build() in test/extvlan_test.c
+	printf '%08x%08x%08x%08x' \
+		$((($1 << 28) | ($2 << 15) | ($3 << 12))) \
+		$((($4 << 28) | ($5 << 15) | ($6 << 12) | $7)) \
+		$((($8 << 30) | ($9 << 16) | (${10} << 3) | ${11})) \
+		$((((${12}) << 16) | (${13} << 3) | ${14}))
+}
+T637="$(ent 8 41 5 8 4096 0 0 1 15 4096 0 0 41 3) $(ent 15 4096 0 8 41 5 0 1 15 4096 0 0 41 2)"
+T637="$T637 $(ent 8 0 5 8 4096 0 0 1 15 4096 0 0 41 3) $(ent 15 4096 0 8 0 5 0 1 15 4096 0 0 41 2)"
+T637="$T637 $(ent 15 4096 0 15 41 5 0 0 15 4096 0 0 41 2) $DEF1 $DEF2"
+# shellcheck disable=SC2086 # T637 is one entry a word on purpose
+sessionx 8100 8100 $T637 > /tmp/s171-t637.txt
+run171s t637 none /tmp/s171-t637.txt
+check "the #637 table: the single-tag rows and the untagged row applied (a rule each), the two double-tag rows left out" \
+	"$(rebuild /tmp/omcid-171-t637.log 0)" "47/0ffe gem 4094 rule forward-all vid -1 pri -1
+47/1002 gem 657 rule ext-vlan vid -1 pri -1
+47/1002 gem 657 rule ext-vlan vid 0 pri -1
+47/1002 gem 657 rule ext-vlan vid 41 pri -1"
+check "and the two are said to be left out, once" \
+	"$(grep -c 'ext vlan 171/0001 entry [0-9]*: 2 entries left out (a double-tag rule on two tags of one kind), the rest applied' \
+		/tmp/omcid-171-t637.log)" "1"
+check "and nothing is said about a rule not applied" "$(grep -c 'OLT rule not applied' /tmp/omcid-171-t637.log)" "0"
 
 # A refusal other than three tags still refuses the table: the #586 table and
 # a row that passes C-VID 7 on alone, which would come back as an S-tag.

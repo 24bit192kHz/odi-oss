@@ -1036,6 +1036,34 @@ int main(void)
 		   evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u) == evtocd_three_tags,
 		   "two tags added to a single-tagged frame: three tags, in either mode");
 
+		/* The #637 table, from the issue (input and output TPID 0x8100,
+		 * filter TPID field 5): two double-tag rows on two 0x8100 tags,
+		 * one with VID 41 outside and one with VID 0, are refused with
+		 * the reason the caller leaves a row out on; the single-tag rows
+		 * and the untagged row are plans; the default rows are not. */
+		build(e, 8, 41, 5,  8, 4096, 0, 0,   1, 15, 4096, 0,  0, 41, 3);
+		evtocd_decode(e, &t);
+		ok(evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u) == evtocd_one_kind,
+		   "#637 entry 0: double-tag on VID 41 and any: two tags of one kind, the sentinel");
+		build(e, 15, 4096, 0,  8, 41, 5, 0,   1, 15, 4096, 0,  0, 41, 2);
+		evtocd_decode(e, &t);
+		ok(!evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u), "#637 entry 1: single-tag on VID 41 is a plan");
+		build(e, 8, 0, 5,  8, 4096, 0, 0,   1, 15, 4096, 0,  0, 41, 3);
+		evtocd_decode(e, &t);
+		ok(evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u) == evtocd_one_kind,
+		   "#637 entry 2: double-tag on VID 0 and any: the same reason");
+		build(e, 15, 4096, 0,  8, 0, 5, 0,   1, 15, 4096, 0,  0, 41, 2);
+		evtocd_decode(e, &t);
+		ok(!evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u), "#637 entry 3: single-tag on VID 0 is a plan");
+		build(e, 15, 4096, 0,  15, 41, 5, 0,   0, 15, 4096, 0,  0, 41, 2);
+		evtocd_decode(e, &t);
+		ok(!evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u), "#637 entry 4: the untagged row is a plan");
+		build(e, 14, 4096, 0,  14, 4096, 0, 0,   3, 15, 4096, 0,  15, 4096, 0);
+		evtocd_decode(e, &t);
+		ok(evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u) != evtocd_one_kind &&
+		   evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u),
+		   "#637 entries 5 and 6: a default row is refused by the planner, for another reason");
+
 		/* The #520 shape: a single-tag rule that adds VLAN 1001 with the
 		 * priority copied from a tag the filter does not name. The
 		 * S-tag priority cannot be copied (docs/SWITCH.md, "Extended
