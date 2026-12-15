@@ -5,6 +5,13 @@ listed here.
 
 ## Unreleased
 
+- Releases: confd v1.25.0. A value the Config page refuses now says why in words
+  under its field, and is marked invalid for screen readers; the backup records the
+  ONU identity switch and restore offers each identity item, and the switch, as its
+  own tick box, all unticked; `OMCI_MCAST_VID` and `SVLAN_TPID_8100` can be seen and
+  changed on Config > VLAN (both experimental, off by default). The asset hashes in
+  src/release-sha256.txt are the release SHA256SUMS, checked by `make releases`;
+  source.tar.gz is the GitHub tag archive.
 **Automated dependency bump.**
 - linux 6.18.67 -> 6.18.68
 - dropbear 2026.94 -> 2026.95
