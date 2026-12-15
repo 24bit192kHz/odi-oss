@@ -9,6 +9,10 @@ listed here.
 - linux 6.18.67 -> 6.18.68
 - dropbear 2026.94 -> 2026.95
 
+- Build: iproute2 is also fetched from cdn.kernel.org when the kernel.org edge
+  mirror does not answer; on 2026-12-15 the mirror returned 404 for
+  iproute2-7.3.0.tar.xz and the CI image build stopped there. The tarball is
+  hash-pinned, so the source does not change what is built.
 
 - Boot log levels: the lines rcS writes to the kernel log while the stick
   boots (`rcS: pon step gponact: ret 0`, `rcS: pon steps done`, ...) carried no

@@ -28,6 +28,10 @@ ROOT=$(cd ../.. && pwd)
 # supposed to lift, and it lifted.
 VERSION=7.3.0
 URL=https://mirrors.edge.kernel.org/pub/linux/utils/net/iproute2/iproute2-$VERSION.tar.xz
+# The edge mirror answered 404 for this file on 2026-12-15 while the kernel.org
+# CDN served it; the hash below makes any of them safe (see ../fetch.sh).
+ALT_URLS="https://cdn.kernel.org/pub/linux/utils/net/iproute2/iproute2-$VERSION.tar.xz"
+export ALT_URLS
 SHA256=5c1789d290bba048a6135ed1ab81b0402dd0fb528d1f1421765c42b1fc3d6289
 
 # Built against our sysroot, in the uclibc toolchain image (toolchain/images.env);
