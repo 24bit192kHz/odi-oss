@@ -5,6 +5,8 @@ listed here.
 
 ## Unreleased
 
+## v1.21.0 (2026-12-15)
+
 **Automated dependency bump.**
 - linux 6.18.67 -> 6.18.68
 - dropbear 2026.94 -> 2026.95
