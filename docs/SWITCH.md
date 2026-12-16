@@ -1103,9 +1103,10 @@ stock register table where the table says anything.
 | `CLASSIFY_SETUP` bits 1:0 apply to downstream frames too (value 2 drops those no row matches). We write 1 | other |
 
 A frame with two C-tags cannot be told from one with a single C-tag, so a rule
-on a double-C filter is refused by omcid before it gets here, except with the
-S-VLAN TPID at 0x8100, where the outer one is the S-tag
-([S-VLAN TPID 0x8100](#s-vlan-tpid-0x8100)).
+on a double-C filter does not get here: omcid leaves that entry out and applies
+the rest of the table (a table of such entries only comes to nothing,
+transparent), except with the S-VLAN TPID at 0x8100, where the outer one is the
+S-tag ([S-VLAN TPID 0x8100](#s-vlan-tpid-0x8100)).
 
 #### Shapes
 
@@ -1130,7 +1131,7 @@ read has measured.
 | one tag replaced, or one or both pushed | done; both pushed on an untagged frame is the measured row above, a replace together with a push of the other tag in the same row is **unproven** | |
 | pop and push of the same tag (a replace with the priority assigned, 0 included) | done, one row that rewrites the tag with the assigned priority (C-VID 410 priority 5 to 2002 priority 0: 100 of 100 left as 2002 priority 0); the row writes priority 0 as an assignment | measured by another implementation |
 | filter on the S-VID and the C-VID of one frame | refused: the classifier compares one tag per row | needs a second compare nobody has measured |
-| double C-tag (both 0x8100) | refused: a frame with two C-tags cannot be told from one with one. With `SVLAN_TPID_8100=1` the outer one is the S-tag and the row is planned as S over C ([S-VLAN TPID 0x8100](#s-vlan-tpid-0x8100)) | |
+| double C-tag (both 0x8100) | left out, the rest of the table applied: a frame with two C-tags cannot be told from one with one, so the row names no S-tag (a table of such rows only comes to nothing, transparent). With `SVLAN_TPID_8100=1` the outer one is the S-tag and the row is planned as S over C ([S-VLAN TPID 0x8100](#s-vlan-tpid-0x8100)) | |
 | a tag added to a double-tagged frame, or two to a single-tagged one (three tags out) | refused; with `SVLAN_TPID_8100=1` left out, the rest of the table applied | the classifier acts on two tag positions |
 | filter or treatment TPID 0x9100, 0x9200 | refused | the second S-VLAN TPID register (0x0230c8) reads disabled; nothing says it can be used |
 | filter on the DEI bit, or an added tag with DEI 1 | refused | no DEI field in the classifier is known |
@@ -1244,9 +1245,17 @@ rows:
   takes.
 
 A table is applied whole: one entry in the refused rows leaves every frame as
-it comes and the log names the entry and the reason once. The one exception is
-the entries that leave three tags with `SVLAN_TPID_8100=1`, which are left out
-([S-VLAN TPID 0x8100](#s-vlan-tpid-0x8100)).
+it comes and the log names the entry and the reason once. There are two
+exceptions, left out one by one with the rest of the table applied, the log
+saying once how many and the first entry (`N entries left out (<reason>), the
+rest applied`): the entries that leave three tags with `SVLAN_TPID_8100=1`
+([S-VLAN TPID 0x8100](#s-vlan-tpid-0x8100)), and, without it, a double-tag
+filter on two tags of one kind (both 0x8100, as in the table of #637),
+which names no S-tag. The UNI does not tell a router frame with two
+0x8100 tags from one with a single tag (the argument under "S-VLAN TPID
+0x8100"), so those frames meet the single-tag rule of their outer tag either
+way. When every entry is left out or refused, nothing is applied and the line
+stays transparent.
 
 The discards and the EtherType rows have their own descriptors (rule_gen
 `OMCI_VLAN_OPER_EXTVLAN_DROP`, and `ethertype` of a rule_gen 7 descriptor

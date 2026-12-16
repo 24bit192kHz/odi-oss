@@ -402,6 +402,7 @@ static const struct evtag *copy_src(const struct evtag *tags, int n, int inner)
 }
 
 const char evtocd_three_tags[] = "a rule that leaves three tags on the frame";
+const char evtocd_one_kind[] = "a double-tag rule on two tags of one kind";
 
 const char *evtocd_plan(const struct evtocd_entry *e, uint16_t input_tpid,
 			uint16_t output_tpid, struct evtocd_plan *p)
@@ -451,8 +452,10 @@ const char *evtocd_plan_stag(const struct evtocd_entry *e, uint16_t input_tpid,
 		 * is the S-tag. */
 		if (stag8100 && in[0].kind == KIND_C && in[1].kind == KIND_C)
 			in[0].kind = KIND_S;
-		if (in[0].kind != KIND_S || in[1].kind != KIND_C)
-			return "a double-tag rule on two tags of one kind";
+		if (in[0].kind == in[1].kind)
+			return evtocd_one_kind;
+		if (in[0].kind != KIND_S)
+			return "a double-tag rule with a C-tag outside an S-tag";
 		if ((in[0].vid >= 0 || in[0].pri >= 0) && (in[1].vid >= 0 || in[1].pri >= 0))
 			return "a filter on both the S-tag and the C-tag behind it";
 	} else if (e->f_in_pri != EVTOCD_F_PRI_IGNORE_OTHER) {

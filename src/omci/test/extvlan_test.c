@@ -1036,6 +1036,50 @@ int main(void)
 		   evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u) == evtocd_three_tags,
 		   "two tags added to a single-tagged frame: three tags, in either mode");
 
+		/* The #637 table, from the issue (input and output TPID 0x8100,
+		 * filter TPID field 5): two double-tag rows on two 0x8100 tags,
+		 * one with VID 41 outside and one with VID 0, are refused with
+		 * the reason the caller leaves a row out on; the single-tag rows
+		 * and the untagged row are plans; the default rows are not. */
+		build(e, 8, 41, 5,  8, 4096, 0, 0,   1, 15, 4096, 0,  0, 41, 3);
+		evtocd_decode(e, &t);
+		ok(evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u) == evtocd_one_kind,
+		   "#637 entry 0: double-tag on VID 41 and any: two tags of one kind, the sentinel");
+		build(e, 15, 4096, 0,  8, 41, 5, 0,   1, 15, 4096, 0,  0, 41, 2);
+		evtocd_decode(e, &t);
+		ok(!evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u), "#637 entry 1: single-tag on VID 41 is a plan");
+		build(e, 8, 0, 5,  8, 4096, 0, 0,   1, 15, 4096, 0,  0, 41, 3);
+		evtocd_decode(e, &t);
+		ok(evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u) == evtocd_one_kind,
+		   "#637 entry 2: double-tag on VID 0 and any: the same reason");
+		build(e, 15, 4096, 0,  8, 0, 5, 0,   1, 15, 4096, 0,  0, 41, 2);
+		evtocd_decode(e, &t);
+		ok(!evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u), "#637 entry 3: single-tag on VID 0 is a plan");
+		build(e, 15, 4096, 0,  15, 41, 5, 0,   0, 15, 4096, 0,  0, 41, 2);
+		evtocd_decode(e, &t);
+		ok(!evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u), "#637 entry 4: the untagged row is a plan");
+		build(e, 14, 4096, 0,  14, 4096, 0, 0,   3, 15, 4096, 0,  15, 4096, 0);
+		evtocd_decode(e, &t);
+		ok(evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u) != evtocd_one_kind &&
+		   evtocd_plan_stag(&t, 0x8100, 0x8100, 0, &u),
+		   "#637 entries 5 and 6: a default row is refused by the planner, for another reason");
+
+		/* A C-tag outside an S-tag (outer 0x8100, inner the input TPID
+		 * 0x88a8) is two tags of different kinds: still a refusal of the
+		 * table, not the sentinel a caller leaves a row out on. */
+		build(e, 8, 41, EVTOCD_F_TPID_8100,  8, 4096, EVTOCD_F_TPID_INPUT, 0,
+		      1, 15, 4096, 0,  0, 41, 3);
+		evtocd_decode(e, &t);
+		why = evtocd_plan_stag(&t, 0x88a8, 0x88a8, 0, &u);
+		ok(why && why != evtocd_one_kind && contains(why, "C-tag outside an S-tag"),
+		   "a C-tag outside an S-tag (stag8100 0) is refused, and is not the left-out sentinel");
+		/* Both 0x88a8 is two tags of one kind as well. */
+		build(e, 8, 41, EVTOCD_F_TPID_INPUT,  8, 4096, EVTOCD_F_TPID_INPUT, 0,
+		      1, 15, 4096, 0,  0, 41, 3);
+		evtocd_decode(e, &t);
+		ok(evtocd_plan_stag(&t, 0x88a8, 0x88a8, 0, &u) == evtocd_one_kind,
+		   "two 0x88a8 tags (stag8100 0): two tags of one kind, the sentinel");
+
 		/* The #520 shape: a single-tag rule that adds VLAN 1001 with the
 		 * priority copied from a tag the filter does not name. The
 		 * S-tag priority cannot be copied (docs/SWITCH.md, "Extended
