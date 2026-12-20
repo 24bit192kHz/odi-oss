@@ -7,7 +7,8 @@ listed here.
 
 - Docs: the bug report form now asks for the diagnostics bundle first, says
   why it matters, how to make it (web UI, or `diag-bundle.sh` and `scp -O`
-  when the button fails) and to take it before a reboot. CONTRIBUTING.md
+  when the button fails) and to take it before a reboot or power-cycle
+  (a power-cycle wipes the previous-boot kernel log). CONTRIBUTING.md
   "Reporting an issue" names the bundle too.
   Refs [#641](https://github.com/AndreZiviani/odi-oss/issues/641).
 

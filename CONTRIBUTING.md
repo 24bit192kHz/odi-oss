@@ -20,7 +20,7 @@ Open an issue with:
 - what you did and what happened, including whether it was a trial boot
   and where the stick came back up;
 - the diagnostics bundle (web UI: System, Logs & tools, "Download diagnostics", or
-  `/etc/scripts/diag-bundle.sh` over ssh), taken before you reboot: it masks
+  `/etc/scripts/diag-bundle.sh` over ssh), taken before you reboot or power-cycle: it masks
   the serial number, MACs and LOID and removes passwords;
 - any other evidence you have: `/proc/odi_ramlog_prev` or a `tools/memprobe`
   read of the ramlog after a failed trial, `/etc/config/breadcrumbs`,
