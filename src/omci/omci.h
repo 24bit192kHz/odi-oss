@@ -24,6 +24,18 @@
 #define OMCI_TRAILER     0x00000028u
 #define OMCI_DEVICE_ID   0x0a
 
+/* The extended message format (G.988 Annex A): device identifier 0x0b, a
+ * 10-byte header whose last two bytes are the contents length, then the
+ * contents, then a 4-byte trailer. 1980 bytes is the whole frame, so the
+ * length field holds at most 1966. Confirmed from two independent open
+ * sources: OpenOMCI's omci-lib-go (omci.go, ExtendedIdent 0x0B,
+ * MaxExtendedLength 1980, "Length > MaxExtendedLength-10-4") and the
+ * OMCI Wireshark dissectors (hack-gpon/omci-wireshark-dissector,
+ * device id 0x0b skips the two length bytes before the contents). */
+#define OMCI_DEVICE_ID_EXT 0x0b
+#define OMCI_EXT_FRAME_MAX 1980
+#define OMCI_EXT_CLEN_MAX  1966
+
 #define OMCI_AR          0x40
 #define OMCI_AK          0x20
 #define OMCI_DB          0x80

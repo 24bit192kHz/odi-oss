@@ -211,7 +211,9 @@ static void usage(void)
 	out("  --rmq KEY       remove a message queue left by a killed client\n");
 	out("  --inject HEX    feed a 48-byte OMCI frame in as if it arrived\n"
 	    "                  off the line; the answer goes out the line\n"
-	    "                  (trailer and CRC are filled in; omcid drops a bad one)\n"
+	    "                  (trailer and CRC are filled in; omcid drops a bad one).\n"
+	    "                  Device id 0x0b marks an extended frame: header and\n"
+	    "                  contents, any length, the CRC is appended\n"
 	    "  --inject-raw HEX  the same, bytes exactly as given, any length\n"
 	    "  --inject-file F the same for every frame in F, one per line\n");
 	out("\nThe list above is the stock daemon's. When omcid is listening its\n"
@@ -813,10 +815,30 @@ static long inject_queue(void)
  * session file or a test builds its frames with those fields zero or stale, so
  * by default the baseline trailer (00 00 00 28) is written into bytes 40-43
  * and the CRC of bytes 0-43 into bytes 44-47 here. Every other byte, device
- * identifier included, goes as given. `--inject-raw` sends the bytes exactly
- * as given, of any length, which is how a frame omcid must drop (bad trailer,
- * bad CRC, truncated) is injected. */
+ * identifier included, goes as given. A frame whose device identifier is
+ * 0x0b is an extended one (G.988 A.3): it is given as the 10-byte header and
+ * the contents, and the CRC of those bytes is appended at the length the
+ * header declares. `--inject-raw` sends the bytes exactly as given, of any
+ * length, which is how a frame omcid must drop (bad trailer, bad CRC,
+ * truncated) is injected. */
 static int inject_raw;
+
+/* The CRC of an extended frame covers the header and contents, so it lands
+ * at the length the header declares rather than at a fixed offset. */
+static int inject_ext_crc(uint8_t *f, unsigned n)
+{
+	uint32_t clen = ((uint32_t)f[8] << 8) | f[9];
+	uint32_t crc;
+
+	if (clen > OMCI_EXT_CLEN_MAX || n != 10 + clen)
+		return 1;
+	crc = omci_crc(f, 10 + clen);
+	f[10 + clen] = (uint8_t)(crc >> 24);
+	f[10 + clen + 1] = (uint8_t)(crc >> 16);
+	f[10 + clen + 2] = (uint8_t)(crc >> 8);
+	f[10 + clen + 3] = (uint8_t)crc;
+	return 0;
+}
 
 static int inject_frame(long q, const char *h)
 {
@@ -825,7 +847,7 @@ static int inject_frame(long q, const char *h)
 
 	for (unsigned i = 0; i < sizeof m; i++)
 		((uint8_t *)&m)[i] = 0;
-	while (*h && n < OMCI_MQ_PAYLOAD) {
+	while (*h && n < OMCI_MQ_PAYLOAD_MAX) {
 		int hi, lo;
 
 		while (*h == ' ' || *h == ':' || *h == '-' || *h == '\r')
@@ -841,13 +863,20 @@ static int inject_frame(long q, const char *h)
 		}
 		m.p[n++] = (uint8_t)((hi << 4) | lo);
 	}
-	if (inject_raw ? n == 0 : n != OMCI_FRAME_LEN) {
-		out_fmt("%% a baseline OMCI frame is %d bytes; got %d\n",
-			(long)OMCI_FRAME_LEN, (long)n);
-		out_flush();
-		return 1;
-	}
-	if (!inject_raw) {
+	if (inject_raw) {
+		if (n == 0) {
+			out("% no bytes\n");
+			out_flush();
+			return 1;
+		}
+	} else if (n >= 10 && m.p[3] == OMCI_DEVICE_ID_EXT &&
+		   inject_ext_crc(m.p, n) == 0) {
+		n += 4;                     /* the CRC inject_ext_crc() wrote */
+	} else if (n == OMCI_FRAME_LEN) {
+		/* The baseline frame, device identifier included as given: a
+		 * 48-byte frame with 0x0b there is exactly the frame a test
+		 * uses to reach the device-identifier check, and it keeps
+		 * going as one. */
 		uint32_t crc;
 
 		m.p[40] = (uint8_t)(OMCI_TRAILER >> 24);
@@ -860,6 +889,11 @@ static int inject_frame(long q, const char *h)
 		m.p[45] = (uint8_t)(crc >> 16);
 		m.p[46] = (uint8_t)(crc >> 8);
 		m.p[47] = (uint8_t)crc;
+	} else {
+		out_fmt("%% a baseline OMCI frame is %d bytes, an extended one is its header and contents; got %d\n",
+			(long)OMCI_FRAME_LEN, (long)n);
+		out_flush();
+		return 1;
 	}
 	m.mtype   = OMCI_MQ_MTYPE;
 	m.msgType = OMCI_MQ_TYPE_FRAME;
@@ -872,9 +906,14 @@ static int inject_frame(long q, const char *h)
 	 * was lost. Here the caller is a test or an operator replaying a
 	 * file, who wants every frame in, in order, so a full queue is waited
 	 * out for INJECT_WAIT_ROUNDS half seconds (30 s) -- a daemon that is
-	 * not draining at all still ends it, with the error. */
+	 * not draining at all still ends it, with the error. A frame longer
+	 * than the vendor protocol's 240-byte payload is sent with its own
+	 * length instead: the 260-byte message is what a stock daemon reads,
+	 * and an extended frame is ours alone. */
 	for (int round = 0;; round++) {
-		long rc = mq_send(q, &m);
+		long rc = n > OMCI_MQ_PAYLOAD ?
+			  mq_snd_bounded(q, &m, OMCI_MQ_HDR - 4 + n) :
+			  mq_send(q, &m);
 
 		if (rc >= 0)
 			return 0;

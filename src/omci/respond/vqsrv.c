@@ -421,7 +421,7 @@ int vq_poll(void)
 	 * oversize message is left in the queue rather than consumed -- every
 	 * later poll would retrieve the same unreadable message and the vendor
 	 * CLI would be dead until this daemon restarts. */
-	rc = mq_rcv_flags(vq, &vreq, OMCI_MQ_LEN - 4, -2, IPC_NOWAIT | MSG_NOERROR);
+	rc = mq_rcv_flags(vq, &vreq, OMCI_MQ_LEN_MAX - 4, -2, IPC_NOWAIT | MSG_NOERROR);
 	if (rc < 0) {
 		/* EIDRM/EINVAL: somebody removed it under us. Go back to
 		 * looking for a chance to create it again. This used to test

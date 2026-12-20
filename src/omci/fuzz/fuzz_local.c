@@ -39,6 +39,7 @@
 
 #include "sys_host.h"
 #include "harness.h"
+#include "../omci.h"
 #include "../omci_msgq.h"
 #include "../omci_cli_proto.h"
 
@@ -121,8 +122,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 			memset(&m->vq, 0, sizeof m->vq);
 			m->vq.mtype = OMCI_MQ_MTYPE;
 			m->vq.msgType = OMCI_MQ_TYPE_FRAME;
-			m->vq.len = (uint32_t)(len > OMCI_MQ_PAYLOAD ?
-					       OMCI_MQ_PAYLOAD : len);
+			m->vq.len = (uint32_t)(len > OMCI_MQ_PAYLOAD_MAX ?
+					       OMCI_MQ_PAYLOAD_MAX : len);
 			memcpy(m->vq.p, d, m->vq.len);
 			if (m->vq.len == 48 && m->vq.p[3] == 0x0a) {
 				uint32_t c = fk_crc32(m->vq.p, 44);
@@ -131,6 +132,21 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 				m->vq.p[45] = (uint8_t)(c >> 16);
 				m->vq.p[46] = (uint8_t)(c >> 8);
 				m->vq.p[47] = (uint8_t)c;
+			} else if (m->vq.p[3] == 0x0b && m->vq.len >= 14) {
+				/* An extended frame as omcli --inject sends
+				 * it: the CRC lands at the length the header
+				 * declares, when that fits the frame. */
+				uint32_t clen = ((uint32_t)m->vq.p[8] << 8) | m->vq.p[9];
+
+				if (clen <= OMCI_EXT_CLEN_MAX &&
+				    14 + clen <= m->vq.len) {
+					uint32_t c = fk_crc32(m->vq.p, 10 + clen);
+
+					m->vq.p[10 + clen] = (uint8_t)(c >> 24);
+					m->vq.p[10 + clen + 1] = (uint8_t)(c >> 16);
+					m->vq.p[10 + clen + 2] = (uint8_t)(c >> 8);
+					m->vq.p[10 + clen + 3] = (uint8_t)c;
+				}
 			}
 			ev[n].kind = FK_VQ_MSG;
 			ev[n].data = (const uint8_t *)&m->vq;

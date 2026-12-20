@@ -3,6 +3,10 @@
 
 /* The omcicli transport: one System V message queue, one 260-byte message.
  *
+ * One exception: an injected OMCI frame (msgType 0) may be longer, up to the
+ * 1980 bytes of an extended frame (OMCI_MQ_PAYLOAD_MAX); it is sent with its
+ * own length, and everything below that says 260 is about the CLI messages.
+ *
  * `omci_app` owns queue key 0x800 and creates it; a client opens it without
  * IPC_CREAT and would rather fail than invent one. A command that answers does
  * so on a *second* queue, whose key the request carries, so the client makes
@@ -35,8 +39,15 @@
 #define OMCI_MQ_TYPE_CLI   4
 #define OMCI_MQ_TYPE_FRAME 0        /* a raw OMCI frame, as from the line */
 #define OMCI_MQ_PAYLOAD    240
+/* One injected frame may be an extended OMCI frame (device identifier 0x0b,
+ * omci.h): 10 bytes of header plus up to 1966 of contents plus the 4-byte
+ * trailer. The vendor protocol's own messages keep the 240-byte payload; a
+ * larger read length takes both, since msgrcv returns the message's own
+ * size, not the buffer's. */
+#define OMCI_MQ_PAYLOAD_MAX 1984
 #define OMCI_MQ_HDR        20
 #define OMCI_MQ_LEN        (OMCI_MQ_HDR + OMCI_MQ_PAYLOAD)
+#define OMCI_MQ_LEN_MAX     (OMCI_MQ_HDR + OMCI_MQ_PAYLOAD_MAX)
 
 /* msgrcv flag. Without it an oversize message is NOT consumed: msgrcv returns
  * -E2BIG and leaves it in the queue, so every later receive retrieves the same
@@ -70,7 +81,7 @@ struct omci_msg {
 	uint32_t msgType;
 	uint32_t replyKey;
 	uint32_t len;
-	uint8_t  p[OMCI_MQ_PAYLOAD];
+	uint8_t  p[OMCI_MQ_PAYLOAD_MAX];
 };
 
 static inline void mq_put32(uint8_t *b, uint32_t v)
