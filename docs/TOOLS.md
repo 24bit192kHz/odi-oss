@@ -2099,6 +2099,9 @@ became of the default root account file).
 
     /etc/scripts/diag-bundle.sh [--full] [OUT]   default OUT: /tmp/odi-diag.tar.gz
 
+For the user view (how to make it, what is masked), see
+[`DIAGNOSTICS.md`](DIAGNOSTICS.md); this section is the reference.
+
 Collects what a bug report needs into one tar.gz, `odi-diag/` inside, and
 prints OUT: the previous boot ramlog (`/proc/odi_ramlog_prev`), the tail of
 every `/var/log` file (256 KB each, 1 MB in all), `dmesg`, `/etc/odi-build`,
@@ -2181,13 +2184,13 @@ interrupted. Without the bus (qemu, or a build without the adapter)
 every `module/` step is listed in `MANIFEST.txt` with a failing status
 and the bundle still succeeds.
 
-**Redaction.** In the copies of `lastgood.xml`, `lastgood_hs.xml` and
-`odi.conf`, the value of every key below is replaced by `REDACTED` (an empty
+**Redaction.** In the copies of `lastgood.xml`, `lastgood_hs.xml`, `odi.conf` and
+`config-reseeded` (when present), the value of every key below is replaced by `REDACTED` (an empty
 value stays empty, so "not set" still shows):
 
 - by name: `GPON_PLOAM_PASSWD`, `LOID_PASSWD`, `LOID_PASSWD_OLD`,
   `USER_PASSWORD`, `SUSER_PASSWORD`, `E8BDUSER_PASSWORD`, `SUPER_PASSWORD`,
-  `MAC_KEY`, `HW_FON_KEYWORD`;
+  `MAC_KEY`, `HW_FON_KEYWORD`, `OMCI_FIXED_ME`;
 - and any key whose name contains `PASS`, `PWD`, `PSK`, `SECRET`, `TOKEN`,
   `KEY`, `COMMUNITY` or `CRED`.
 

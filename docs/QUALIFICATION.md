@@ -235,14 +235,15 @@ Open an issue on this repository (the bug template has the fields) with:
   line provisions (internet, IPTV, voice).
 - **What you ran:** which rows above, and what you saw. A negative result is
   as useful as a positive one.
-- **A diagnostics bundle**, from the web UI (Admin, download diagnostics) or
+- **A diagnostics bundle** ([`DIAGNOSTICS.md`](DIAGNOSTICS.md)), from the web UI
+  (System > Logs & tools, "Download diagnostics") or
   `/etc/scripts/diag-bundle.sh`, **without** `--full`. In that default mode
   it redacts every password, key and secret in the configuration and scrubs
   them from every file as text and hex, and it masks the serial number, the
   MACs, the LOID, the module serial and the phone numbers to `MASKED-` and
   their last four characters. The web UI never passes `--full`. Read it once
-  before you attach it: the bundle holds your public address range and your
-  ISP's names in logs, which are not masked.
+  before you attach it: addresses and the names in logs and settings are not
+  masked.
 
 A maintainer then adds or updates the row, with your issue linked and the
 release you used.

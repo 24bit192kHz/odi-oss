@@ -73,7 +73,8 @@ few close relatives of the stick on the same SoC, listed below.
 - **Something to look at when it goes wrong.** A system log with one
   greppable `event=` line per link or provisioning event, a Prometheus
   exporter, GPON line counters sampled every second, records of the time
-  around a drop out of O5, and a one-click diagnostics bundle.
+  around a drop out of O5, and a one-click diagnostics bundle
+  ([what is in it](docs/DIAGNOSTICS.md)).
 - **Tested before it reaches a stick.** Host tests against register
   models, the OMCI daemon replayed under qemu against captures from two
   ISPs, CI on every pull request.
@@ -462,6 +463,8 @@ the timings and their conditions, and the remote-build option.
   or interrupt the internet connection, and the safe mode.
 - [`docs/TOOLS.md`](docs/TOOLS.md): every CLI and daemon: what it does, how
   to run and restart it, what it reads, where it logs, who starts it.
+- [`docs/DIAGNOSTICS.md`](docs/DIAGNOSTICS.md): the diagnostics bundle for
+  bug reports: how to make it, what is in it, what is masked.
 - [`docs/QUALIFICATION.md`](docs/QUALIFICATION.md): what has been checked
   on which board, optics, host, SerDes mode and OLT line, who checked it,
   on which release, and what a path must pass to be called supported.
@@ -510,7 +513,8 @@ contribution: several OLT behaviours were found only on a user's line.
 version, what you did, the evidence) and what a pull request must pass
 (`make test`, and an entry under `## Unreleased` in `CHANGELOG.md`). Remove
 serial numbers, MAC addresses, LOIDs and passwords before you post a log;
-the diagnostics bundle masks them by default.
+the diagnostics bundle masks them by default
+([`docs/DIAGNOSTICS.md`](docs/DIAGNOSTICS.md) says what it holds and what it does not mask).
 
 The web UI and the exporter are separate projects
 ([Related repositories](#related-repositories)); report their issues there.
