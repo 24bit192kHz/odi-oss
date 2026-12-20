@@ -5,6 +5,14 @@ listed here.
 
 ## Unreleased
 
+- OMCI: `omcli --inject` and the frames ring carry a whole extended frame
+  (device identifier `0x0b`, up to 1980 bytes). `omcli frames` shows one in full
+  instead of its first 48 bytes, masked by the extended layout, so a capture
+  from an OLT that tries the extended set is usable. omcid still drops the
+  format; nothing changes for baseline frames or the CLI protocol. 124 KB more
+  for the second ring. Refs
+  [#552](https://github.com/AndreZiviani/odi-oss/issues/552).
+
 - OMCI: an extended VLAN table (class 171) with a double-tag row on two 0x8100
   tags, which names no S-tag (`SVLAN_TPID_8100` off), no longer leaves the whole
   table transparent. That row is left out and the rest of the table applied,

@@ -243,7 +243,11 @@ for f in /tmp/frames-batch1 /tmp/frames-batch2; do
 done
 sync_send "$log"
 last=$($Q cli/build/omcli frames | tail -1)
-check "the ring keeps the last 2048" "$(printf '%s' "$last" | cut -d' ' -f1-3)" "2048 frames, masked,"
+# 2048 baseline frames in the main ring, and the extended-device-id frame of
+# the case above still whole in the extended ring: it is older than every
+# baseline frame here and was never evicted.
+check "the ring keeps the last 2048, and the extended frame whole" \
+      "$(printf '%s' "$last" | cut -d' ' -f1-3)" "2049 frames, masked,"
 check "and counts every one" \
       "$(test "$(printf '%s' "$last" | cut -d' ' -f4)" -gt 2048 && echo yes)" "yes"
 check "the newest is the last line" \
