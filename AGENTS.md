@@ -22,7 +22,7 @@ behind every rule here.
     test/                    host-side and qemu-based test harnesses
     tools/                   developer tooling: remote-build.sh, kernel-footprint.sh, objdiff.sh, fetch-refs.sh, memprobe, regdump, regtrace, lint helpers
       regtrace/tables/       the register replay tables as text, the source of /lib/firmware/odi/*.bin
-    docs/                    HACKING.md (contributor guide), BOOT.md, KERNEL.md, SWITCH.md, TOOLS.md, SETTINGS.md, BUILDING.md, FLASHING.md, ACCESS.md, CROSS-COMPILING.md, COMPARISON.md, QUALIFICATION.md, IMPROVEMENTS.md, LICENSING.md, REFERENCES.md; kb/ field notes
+    docs/                    HACKING.md (contributor guide), BOOT.md, KERNEL.md, SWITCH.md, TOOLS.md, SETTINGS.md, BUILDING.md, FLASHING.md, ACCESS.md, DIAGNOSTICS.md, CROSS-COMPILING.md, COMPARISON.md, QUALIFICATION.md, IMPROVEMENTS.md, LICENSING.md, REFERENCES.md; kb/ field notes
 
 ## Build and test commands
 
