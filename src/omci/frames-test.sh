@@ -305,6 +305,22 @@ check "an extended frame sits between the baseline frames around it" \
       "$(frames --full | grep '^<- 500[123]' | cut -c4-7 | tr '\n' ' ')" \
       "5001 5002 5003 "
 
+# The largest one: 1966 bytes of contents, 1980 on the line, through the
+# queue, the ring, the text list and the pcap; and one byte more is refused.
+zeros=$(printf '%03932d' 0)
+$Q cli/build/omcli --inject "6001290b01000000""07ae$zeros" > /dev/null 2>&1
+sync_send "$log"
+big=$(frames --full | line '<-' 6001290b)
+check "the largest extended frame is kept whole: 1980 bytes" \
+      "$(printf '%s' "$big" | wc -c | tr -d ' ')" "3960"
+check "and its CRC is the last four bytes, not zero" \
+      "$(test "$(printf '%s' "$big" | cut -c3953-3960)" != 00000000 && echo set)" "set"
+$Q cli/build/omcli frames --pcap "$pc" --full > /dev/null 2>&1
+check "its pcap record holds all 1980 bytes and the 14 of Ethernet" \
+      "$(od -An -v -tx1 "$pc" | tr -d ' \n' | grep -c 000007ca000007ca)" "1"
+$Q cli/build/omcli --inject "6002290b01000000""07af${zeros}00" > /dev/null 2>&1
+check "one byte more than an extended frame holds is refused" "$?" "1"
+
 # 70 more extended frames: the extended ring keeps the last 64 of them.
 : > /tmp/frames-ext
 i=0
