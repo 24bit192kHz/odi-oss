@@ -5,6 +5,12 @@ listed here.
 
 ## Unreleased
 
+- Docs: the bug report form now asks for the diagnostics bundle first, says
+  why it matters, how to make it (web UI, or `diag-bundle.sh` and `scp -O`
+  when the button fails) and to take it before a reboot. CONTRIBUTING.md
+  "Reporting an issue" names the bundle too.
+  Refs [#641](https://github.com/AndreZiviani/odi-oss/issues/641).
+
 - OMCI: an extended VLAN table (class 171) with a double-tag row on two 0x8100
   tags, which names no S-tag (`SVLAN_TPID_8100` off), no longer leaves the whole
   table transparent. That row is left out and the rest of the table applied,

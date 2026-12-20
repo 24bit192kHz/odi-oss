@@ -19,7 +19,10 @@ Open an issue with:
   which slot it ran from (`cat /proc/cmdline`);
 - what you did and what happened, including whether it was a trial boot
   and where the stick came back up;
-- the evidence you have: `/proc/odi_ramlog_prev` or a `tools/memprobe`
+- the diagnostics bundle (web UI: System, Logs & tools, "Download diagnostics", or
+  `/etc/scripts/diag-bundle.sh` over ssh), taken before you reboot: it masks
+  the serial number, MACs and LOID and removes passwords;
+- any other evidence you have: `/proc/odi_ramlog_prev` or a `tools/memprobe`
   read of the ramlog after a failed trial, `/etc/config/breadcrumbs`,
   `dmesg`, `/var/log/omcid.log`, `omcli state`.
 
