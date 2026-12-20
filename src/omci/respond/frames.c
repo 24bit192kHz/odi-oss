@@ -321,6 +321,9 @@ static void frames_mask_ext(uint8_t *f, uint32_t len)
 	/* A checksum of the original values can disclose what was hidden. */
 	if (mask_dirty)
 		nl_put32(f + 10 + clen, 0);
+	/* Whatever follows the declared trailer belongs to no layout. */
+	for (unsigned i = 14u + clen; i < len && i < OMCI_EXT_FRAME_MAX; i++)
+		f[i] = MASK_BYTE;
 }
 
 /* --------------------------------------------------------------------- CLI */

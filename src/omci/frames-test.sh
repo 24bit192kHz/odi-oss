@@ -289,6 +289,13 @@ check "extended MIB upload next: both blocks masked by their own layout" \
       "$(printf '%s' "$masked" | cut -c21-100)" \
       "000c01000000a000${ext_vals_masked}000c01000001a000${ext_vals_masked}"
 
+# Bytes after the declared trailer are not part of any layout: masked.
+$Q cli/build/omcli --inject-raw "0012290b010000000000000000001122334455667788" \
+	> /dev/null 2>&1
+sync_send "$log"
+check "bytes past the trailer of an extended frame are masked" \
+      "$(frames | line '<-' 0012290b | cut -c29-)" "eeeeeeeeeeeeeeee"
+
 # The two rings are printed merged, oldest first.
 send "$log" 5001 49 0100 0000 8000
 $Q cli/build/omcli --inject "5002290b010000000000" > /dev/null 2>&1
