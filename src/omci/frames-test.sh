@@ -255,6 +255,62 @@ check "the newest is the last line" \
 check "oldest first" \
       "$($Q cli/build/omcli frames | head -1 | sed 's/^[0-9]*\.[0-9]* //' | cut -c1-3)" "<- "
 
+# ------------------------------------------- extended frames, whole
+# An extended frame (device id 0b) is kept whole and masked by its own
+# layout (G.988 A.3, as OpenOMCI omci-lib-go builds it): the contents length
+# at bytes 8-9, the contents, then the 4-byte CRC that omcli --inject adds.
+# omcid drops the format, so these frames are only recorded.
+ext_hdr_get="0010290b010000000013"
+ext_get="00a00000000000"
+ext_vals="4f4449544f44495400000001"
+ext_vals_masked="4f444954eeeeeeeeeeeeeeee"
+# Get answer of ONU-G: result, mask, two error masks, then the values.
+$Q cli/build/omcli --inject "$ext_hdr_get$ext_get$ext_vals" > /dev/null 2>&1
+sync_send "$log"
+full=$(frames --full | line '<-' 0010290b)
+masked=$(frames | line '<-' 0010290b)
+check "an extended frame is kept whole, CRC appended" \
+      "$(printf '%s' "$full" | cut -c1-58):$(printf '%s' "$full" | wc -c)" \
+      "$ext_hdr_get$ext_get$ext_vals:66"
+check "its CRC is not zero" \
+      "$(test "$(printf '%s' "$full" | cut -c59-66)" != 00000000 && echo set)" "set"
+check "masked by the extended Get layout: serial hidden, CRC removed" \
+      "$(printf '%s' "$masked" | cut -c1-66)" \
+      "$ext_hdr_get$ext_get${ext_vals_masked}00000000"
+
+# MIB upload next, two entity blocks: a two-byte length of the values, then
+# class, instance, mask, values. The length counts the values only.
+blk0="000c01000000a000$ext_vals"
+blk1="000c01000001a000$ext_vals"
+$Q cli/build/omcli --inject "00112e0b000200000028$blk0$blk1" > /dev/null 2>&1
+sync_send "$log"
+masked=$(frames | line '<-' 00112e0b)
+check "extended MIB upload next: both blocks masked by their own layout" \
+      "$(printf '%s' "$masked" | cut -c21-100)" \
+      "000c01000000a000${ext_vals_masked}000c01000001a000${ext_vals_masked}"
+
+# The two rings are printed merged, oldest first.
+send "$log" 5001 49 0100 0000 8000
+$Q cli/build/omcli --inject "5002290b010000000000" > /dev/null 2>&1
+sync_send "$log"
+send "$log" 5003 49 0100 0000 8000
+check "an extended frame sits between the baseline frames around it" \
+      "$(frames --full | grep '^<- 500[123]' | cut -c4-7 | tr '\n' ' ')" \
+      "5001 5002 5003 "
+
+# 70 more extended frames: the extended ring keeps the last 64 of them.
+: > /tmp/frames-ext
+i=0
+while [ "$i" -lt 70 ]; do
+	printf '%04x290b010000000000\n' $((0x4000 + i)) >> /tmp/frames-ext
+	i=$((i + 1))
+done
+$Q cli/build/omcli --inject-file /tmp/frames-ext > /dev/null 2>&1
+sync_send "$log"
+check "the extended ring keeps the last 64, oldest first" \
+      "$(frames --full | grep -c '^<- ....290b'):$(frames --full | grep '^<- ....290b' | sed -n '1p;$p' | cut -c4-7 | tr '\n' ' ')" \
+      "64:4006 4045 "
+
 # ------------------------------------------- a file with CR LF line ends
 # A blank line of such a file is a lone CR, and an indented comment is still a
 # comment: neither ends the file.

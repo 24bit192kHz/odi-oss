@@ -291,15 +291,16 @@ static void frames_mask_ext(uint8_t *f, uint32_t len)
 				fill_end(f, 13, end, end);
 			break;
 		case OMCI_MT_MIB_UPLOAD_NEXT: {
-			/* entity blocks: two-byte value length, class,
-			 * instance, mask, values */
+			/* entity blocks: a two-byte length of the values
+			 * alone (not of the class, instance and mask before
+			 * them), then class, instance, mask, values. */
 			unsigned off = 10;
 
-			while (off + 2 <= end) {
+			while (off + 8 <= end) {
 				unsigned alen = nl_get16(f + off);
-				unsigned bend = off + 2 + alen;
+				unsigned bend = off + 8 + alen;
 
-				if (alen < 4 || bend > end)
+				if (bend > end)
 					break;
 				mask_values(f, nl_get16(f + off + 2),
 					    nl_get16(f + off + 6), off + 8, bend);
