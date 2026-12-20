@@ -903,13 +903,29 @@ static void line_frame_check(const uint8_t *f, uint32_t len)
 			fprintf(stderr, "%02x", f[i]);
 		fputc('\n', stderr);
 	}
-	if (len != 48)
-		die("omcid put a frame on the line that is not 48 bytes");
-	if (nl_get32(f + 44) != fk_crc32(f, 44))
-		die("omcid put a frame on the line with a wrong CRC");
-	if (f[3] != 0x0a || nl_get32(f + 40) != 0x28)
-		die("omcid put a frame on the line with a wrong device id or trailer");
-	mix(f, 48);
+	/* By the device id and not by the length: an extended frame with 34
+	 * bytes of contents is 48 bytes long too. */
+	if (len == 48 && f[3] != 0x0b) {
+		if (nl_get32(f + 44) != fk_crc32(f, 44))
+			die("omcid put a frame on the line with a wrong CRC");
+		if (f[3] != 0x0a || nl_get32(f + 40) != 0x28)
+			die("omcid put a frame on the line with a wrong device id or trailer");
+	} else {
+		/* The extended format (respond/extmsg.c): 10 bytes of header,
+		 * the two-byte contents length, the contents, a 4-byte CRC. */
+		uint32_t clen;
+
+		if (len < 14)
+			die("omcid put a frame on the line that is neither 48 nor extended");
+		clen = ((uint32_t)f[8] << 8) | f[9];
+		if (clen > 1966 || 14 + clen != len)
+			die("omcid put an extended frame on the line with a bad length");
+		if (f[3] != 0x0b)
+			die("omcid put a frame on the line with a wrong device id");
+		if (nl_get32(f + 10 + clen) != fk_crc32(f, 10 + clen))
+			die("omcid put an extended frame on the line with a wrong CRC");
+	}
+	mix(f, len);
 	fk.stats.frames_sent++;
 }
 

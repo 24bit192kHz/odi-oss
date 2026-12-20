@@ -24,6 +24,7 @@ struct stick {
 	int unknown_me_ok;       /* OMCI_UNKNOWN_ME_OK=1 */
 	int no_veip;             /* OMCI_VEIP=0 */
 	int uni_lock;            /* OMCI_UNI_LOCK=1 */
+	int ext_msg;             /* OMCC_VER 176 reported: the extended set */
 	int accept_reboot;       /* OMCI_ACCEPT_REBOOT: 0 absent, else value + 1 */
 	int respawn;             /* an omcid ran before this one: -r */
 	int client_queues;       /* the two reply queues below exist */

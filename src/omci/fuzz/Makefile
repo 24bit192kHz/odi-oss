@@ -23,12 +23,13 @@ DIAG    := ../../diag
 UAPI    := $(TOP)/kernel/extra/drivers/net/ethernet/odi/uapi
 BUILD   := build
 
-TARGETS      ?= olt local
+TARGETS      ?= olt local ext
 FUZZ_CC      ?= clang
 FUZZ_SECONDS ?= 60
 FUZZ_JOBS    ?= 1
-# The longest input: 320 records of fuzz_olt.c. A session fixture is 269.
-FUZZ_MAX_LEN ?= 15360
+# The longest input: 320 records of fuzz_olt.c, or 64 records of fuzz_ext.c
+# (up to 1986 bytes each). A session fixture is 269.
+FUZZ_MAX_LEN ?= 32768
 OBJCOPY      ?= objcopy
 
 # The translation units of omcid: SRCS of ../respond/Makefile, kept in step

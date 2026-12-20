@@ -62,21 +62,31 @@ static const char gpon_counters[] =
 	"ctr ds_fec_corrected_cw 2530000\n"
 	"ctr ds_fec_uncorrectable_cw 2\n";
 
-static const char store_vlan[] =
+/* The config store, when the stick has one: these lines inside MIB_TABLE. */
+static const char store_head[] =
 	"<Config Name=\"ROOT\">\n"
-	"\t<Dir Name=\"MIB_TABLE\">\n"
+	"\t<Dir Name=\"MIB_TABLE\">\n";
+
+static const char store_tail[] =
+	"\t</Dir>\n"
+	"</Config>\n";
+
+/* 0xb0: the OMCC version that offers the extended message set. Reported only
+ * with the identity switch, which stick_run() sets beside it. */
+static const char store_omcc[] =
+	"\t\t<Value Name=\"OMCC_VER\" Value=\"176\"/>\n";
+
+static const char store_vlan[] =
 	"\t\t<Value Name=\"VLAN_CFG_TYPE\" Value=\"1\"/>\n"
 	"\t\t<Value Name=\"VLAN_MANU_MODE\" Value=\"1\"/>\n"
 	"\t\t<Value Name=\"VLAN_MANU_TAG_VID\" Value=\"11\"/>\n"
-	"\t\t<Value Name=\"VLAN_MANU_TAG_PRI\" Value=\"0\"/>\n"
-	"\t</Dir>\n"
-	"</Config>\n";
+	"\t\t<Value Name=\"VLAN_MANU_TAG_PRI\" Value=\"0\"/>\n";
 
 /* Byte 0: 1 dry run, 2 a phone port, 4 unknown entities answered ok, 8 a
  * manual VLAN in the store, 16 a driver that never answers, 32 no /proc,
  * and in the top two bits OMCI_ACCEPT_REBOOT (absent, 0, 1, 2). Byte 1: the
  * driver command that fails, counted from 1. Byte 2: 1 no VEIP, 2 the UNI
- * lock, 4 started as a restart (-r). */
+ * lock, 4 started as a restart (-r), 8 OMCC version 0xb0 reported. */
 void stick_from_bytes(const uint8_t b[3], struct stick *s)
 {
 	s->dry_run = b[0] & 1;
@@ -90,6 +100,7 @@ void stick_from_bytes(const uint8_t b[3], struct stick *s)
 	s->no_veip = b[2] & 1;
 	s->uni_lock = !!(b[2] & 2);
 	s->respawn = !!(b[2] & 4);
+	s->ext_msg = !!(b[2] & 8);
 }
 
 static void put(const char *path, const char *text)
@@ -166,7 +177,7 @@ void stick_run(const struct stick *s, const struct stick_file *files,
 {
 	char *argv[5] = { "omcid", "-d", 0, 0, 0 };
 	int argc = 2, restarted = 0;
-	char conf[256];
+	char conf[256], store[1024];
 	const struct fk_stats *st;
 	struct fk_opts os = s->os;
 	static int echo = -1;
@@ -186,8 +197,14 @@ void stick_run(const struct stick *s, const struct stick_file *files,
 		put("/sys/module/odi_switch/parameters/host_link", "1\n");
 		put("/sys/class/net/eth0/address", "02:00:00:00:00:01\n");
 	}
-	if (s->manual_vlan)
-		put("/var/config/lastgood.xml", store_vlan);
+	if (s->manual_vlan || s->ext_msg) {
+		snprintf(store, sizeof store, "%s%s%s%s", store_head,
+			 s->ext_msg ? store_omcc : "",
+			 s->manual_vlan ? store_vlan : "", store_tail);
+		put("/var/config/lastgood.xml", store);
+	}
+	if (s->ext_msg)
+		put("/var/config/omci-identity.on", "\n");
 	snprintf(conf, sizeof conf, "%s%s%s%s",
 		 s->pots ? "OMCI_POTS_PORTS=1\n" : "",
 		 s->unknown_me_ok ? "OMCI_UNKNOWN_ME_OK=1\n" : "",

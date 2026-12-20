@@ -63,7 +63,13 @@ def pause(seconds):
 
 # Expectations of generated seeds, by name, as `# expect:` lines are for
 # the files under corpus/.
-EXPECT = {}
+EXPECT = {
+    # The frames reach the extended handlers, rather than rx_accept()'s drop.
+    "ext-test": "class 257   Ont2g                  inst 0 [ext]\n",
+    "suite-ext-test": " in 6 answers\n"
+                      "upload-next 0: 85 record(s) from 0 on, 1955 bytes\n"
+                      "upload-next 5: ",
+}
 
 
 def olt_seeds():
@@ -102,6 +108,76 @@ def olt_seeds():
         frames = frame.findall(sh.read_text())
         if frames:
             out["suite-" + sh.stem] = bytes.fromhex("".join(frames))
+    return out
+
+
+def ext_record(frame):
+    """fuzz_ext.c: records of a two-byte little-endian length, then the
+    frame. The harness writes an extended frame's CRC at 10 + the length its
+    header declares, and only where the record has room for it: a frame given
+    as header and contents, as omcli --inject takes it, gets four bytes here.
+    Without them every such frame is dropped for its length."""
+    if len(frame) >= 10 and frame[3] == 0x0B and \
+            len(frame) == 10 + int.from_bytes(frame[8:10], "big"):
+        frame += bytes(4)
+    return bytes([len(frame) & 0xFF, len(frame) >> 8]) + frame
+
+
+def ext_seeds():
+    """fuzz_ext.c: sessions of frames of any length, most of them extended.
+
+    Besides the provisioning sessions (baseline frames, run through the same
+    daemon), the frames are taken from src/omci/ext-test.sh: every literal
+    injected there whose device identifier is 0x0b, as the suite itself
+    sends it, plus a few the suite builds with printf and this assembles by
+    hand -- a Get whose declared length outruns the frame, a device id that
+    is neither format, an extended Get of ONU2-G with its real mask.
+    """
+    out = {}
+    fix = TOP / "test" / "fixtures"
+    for name in ("isp1", "isp2"):
+        p = fix / f"omci-session-{name}.txt"
+        if p.exists():
+            data = session(p)
+            out["session-" + name] = b"".join(
+                ext_record(data[i:i + REC])
+                for i in range(0, len(data), REC))
+    hand = [
+        "035e490b010100000002fffc",              # ONU2-G attributes 1-14
+        "0101440b013501000000",                  # Create 309/1, no values
+        "0102480b0135010000320200" + "4001" + bytes.fromhex(
+            "00fa0064e0000001e00000ff").hex().ljust(44, "0"),
+        "0103490b013501000002 0200".replace(" ", ""),  # Get the ACL table
+        "01045a0b01350100000402000000",          # Get-Next, seq 0
+        "01134f0b000200000000",                  # MIB reset
+        "01144d0b000200000000",                  # MIB upload
+        "01164e0b0002000000020000",              # MIB upload next, seq 0
+        "01174e0b0002000000020005",              # and the last one
+        "01204b0b00020000000100",                # Get all alarms
+        "01214c0b0002000000020001",              # Get all alarms next
+        "0122580b01000000000707e20c0101301b",     # Synchronize time
+        "0123590b01000000000100",                # Reboot, condition 0
+        "0124520b01078001000100",                # Test on the ANI-G
+        "0130530b0007000100080000000064010001",  # Start software download
+        "0133550b00070001000100",                # Activate image 0
+        # Declared length past the frame; unknown device id; a frame one
+        # byte short of its own header and trailer.
+        "035e490b01010000ffff00000000",
+        "035e490c010100000002fffc00000000",
+        "035e490b0101000000",
+    ]
+    out["suite-ext-test"] = b"".join(
+        ext_record(bytes.fromhex(h)) for h in hand)
+    sh = TOP / "src" / "omci" / "ext-test.sh"
+    suite = []
+    for h in re.findall(r'inj (?:"([0-9a-f]+)"|([0-9a-f]{8,}))', sh.read_text()):
+        text = h[0] or h[1]
+        if len(text) >= 20 and len(text) % 2 == 0:
+            frame = bytes.fromhex(text)
+            if len(frame) >= 4 and frame[3] == 0x0B:
+                suite.append(ext_record(frame))
+    if suite:
+        out["ext-test"] = b"".join(suite)
     return out
 
 
@@ -206,12 +282,13 @@ def main():
             for i in range(0, len(data), REC):
                 print(data[i:i + REC].hex())
         return 0
-    if len(sys.argv) != 3 or sys.argv[1] not in ("olt", "local"):
+    if len(sys.argv) != 3 or sys.argv[1] not in ("olt", "local", "ext"):
         sys.stderr.write(__doc__)
         return 2
     target, outdir = sys.argv[1], Path(sys.argv[2])
     outdir.mkdir(parents=True, exist_ok=True)
-    seeds = olt_seeds() if target == "olt" else local_seeds()
+    seeds = (olt_seeds() if target == "olt" else
+             ext_seeds() if target == "ext" else local_seeds())
     expect = {k: v for k, v in EXPECT.items() if k in seeds}
     for txt in sorted((HERE / "corpus" / target).glob("*.txt")):
         text = txt.read_text()

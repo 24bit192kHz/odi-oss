@@ -1,0 +1,6 @@
+# An extended Get of ONU-G whose answer has 34 bytes of contents, so the whole
+# frame is 48 bytes, the length of a baseline one. Found by fuzz_ext: the
+# fakeos check of what goes on the line told the formats apart by length.
+# expect: class 256   Ontg                   inst 0 [ext]
+# The record length (16, little-endian), the frame, room for the CRC.
+1000 0204490b01000000000200cb 00000000

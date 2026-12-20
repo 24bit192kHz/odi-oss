@@ -5,6 +5,12 @@ listed here.
 
 ## Unreleased
 
+- Tests: a third fuzz target, `fuzz_ext`, for the extended message set:
+  sessions of frames of any length, aimed at the lengths and the CRC offset an
+  extended frame declares. `fuzz_olt` and `fuzz_local` can report OMCC version
+  `0xb0` too. Refs
+  [#552](https://github.com/AndreZiviani/odi-oss/issues/552).
+
 - OMCI: the extended message set of G.988 Annex A (device identifier `0x0b`,
   frames up to 1980 bytes), decided by `OMCC_VER` alone. While the OMCC version
   reported is one that offers it (`0x96`, or `0xb0` and up, with
