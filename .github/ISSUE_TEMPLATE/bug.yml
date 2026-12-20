@@ -44,6 +44,8 @@ body:
         most logs are kept in RAM and are lost at a reboot. After a reboot the bundle still
         holds the kernel log of the previous boot, but a power-cycle wipes that too.
 
+        What it contains and what is masked: https://github.com/AndreZiviani/odi-oss/blob/main/docs/DIAGNOSTICS.md
+
         Then drag the .tar.gz file into this box. Passwords are removed, and the serial
         number, MACs and LOID are cut to their last four characters, so it can go in a public
         issue. Look it over before posting anyway. If the stick cannot boot our image, say

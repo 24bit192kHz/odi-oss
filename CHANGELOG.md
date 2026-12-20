@@ -9,7 +9,12 @@ listed here.
   why it matters, how to make it (web UI, or `diag-bundle.sh` and `scp -O`
   when the button fails) and to take it before a reboot or power-cycle
   (a power-cycle wipes the previous-boot kernel log). CONTRIBUTING.md
-  "Reporting an issue" names the bundle too.
+  "Reporting an issue" names the bundle too. New `docs/DIAGNOSTICS.md`, a
+  short user guide to the bundle (how to make it, what is inside, what is
+  masked and what is not), linked from the form, CONTRIBUTING.md, the README
+  and `docs/QUALIFICATION.md` (whose path to the button was stale: it is
+  System > Logs & tools); `docs/TOOLS.md` now lists `OMCI_FIXED_ME` and
+  `config-reseeded` among the redacted config copies, as the script does.
   Refs [#641](https://github.com/AndreZiviani/odi-oss/issues/641).
 
 - OMCI: an extended VLAN table (class 171) with a double-tag row on two 0x8100
