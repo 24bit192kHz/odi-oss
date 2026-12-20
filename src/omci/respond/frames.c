@@ -40,13 +40,16 @@
  * A frame that is not a baseline frame and not an extended one either
  * (any other device id, or shorter than the format's header) has
  * everything after its header masked: there is no layout to read it by.
- * An extended frame is masked by its own layout (extmsg.c's answer
- * builders are the shapes it walks): the two-byte length, the masks and
+ * An extended frame is masked by its own layout (G.988 A.3, as OpenOMCI
+ * omci-lib-go writes the answers): the two-byte length, the masks and
  * result codes stay, attribute values are masked as in a baseline frame,
  * and a MIB upload next answer's entity blocks are walked one by one.
  *
  * Size: FRAMES_RING records of 64 bytes, 128 KB, plus FRAMES_EXT_RING whole
- * extended frames, 64 x 1980, another 124 KB of the 32 MB. A registration
+ * extended frames, 64 x 1980, another 124 KB of the 32 MB. Both are static
+ * zero-initialised memory, which the kernel gives a page at a time when
+ * first written, so a line that never receives an extended frame never
+ * touches the second ring. A registration
  * on ISP2, MIB upload included, is about 900 frames, so the ring holds one
  * whole and what followed it, not a whole day; a capture is meant to be
  * taken right after the problem shows.
@@ -244,9 +247,9 @@ void frames_mask(uint8_t *f, uint32_t len)
 		nl_put32(f + 44, 0);
 }
 
-/* The extended layouts (G.988 A.3; extmsg.c composes the answers by the same
- * shapes): contents are bytes 10 to 10 + length - 1, and the trailer follows
- * the declared length. */
+/* The extended layouts (G.988 A.3, as OpenOMCI omci-lib-go writes them):
+ * contents are bytes 10 to 10 + length - 1, and the trailer follows the
+ * declared length. */
 static void frames_mask_ext(uint8_t *f, uint32_t len)
 {
 	uint8_t mt = OMCI_MT(f[2]);

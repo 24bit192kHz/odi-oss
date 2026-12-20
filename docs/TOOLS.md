@@ -1289,11 +1289,14 @@ omcid also keeps the contents of a Create or Set of those classes but ONU-G
 out of its log, and those of the TR-069 server (340) and IP host (134)
 entities, which the dump shows. The diag bundle never passes `--secrets`.
 
-`omcli frames` prints the last 2048 OMCI frames omcid received or sent,
+`omcli frames` prints the last 2048 OMCI frames omcid received or sent (and
+the last 64 extended ones, device id 0x0b, which it keeps whole, up to 1980
+bytes, and prints merged with the others),
 oldest first, one line each: the time (stick clock, seconds and
 microseconds), `<-` for a frame from the OLT and `->` for one to it, and the
 bytes in hex, CRC included. Frames omcid dropped (bad CRC, extended device
-id) are there too. omcid keeps them in a fixed ring in RAM (120 KB), filled
+id) are there too. omcid keeps them in fixed rings in RAM (128 KB, and 124 KB
+for the extended ones, which the kernel only backs as frames arrive), filled
 where it already receives and sends, so nothing else reads the channel and
 nothing is written until asked; after a reboot or a restart of omcid the
 ring starts empty. A MIB upload alone is a few hundred frames each way, so
@@ -1311,7 +1314,8 @@ port learned (class 50). Headers, attribute
 masks and result codes stay, so the capture still decodes. A frame whose
 values are masked has its CRC zeroed too: the original checksum can reveal
 hidden values. `--full` preserves the original CRC. A frame that is not a
-baseline frame has everything after its header masked. `--full` keeps every
+baseline frame or an extended one has everything after its header masked; an
+extended frame is masked by its own layout, with the same rules. `--full` keeps every
 byte, for a capture shared privately.
 
 `omcli voip` follows the pointers between the SIP entities an OLT provisions
