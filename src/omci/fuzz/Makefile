@@ -33,7 +33,7 @@ OBJCOPY      ?= objcopy
 
 # The translation units of omcid: SRCS of ../respond/Makefile, kept in step
 # with it by `check-srcs` below, and the objects that Makefile adds to them.
-SRCS := main mibstore drv apply apply_qos apply_uni apply_bridge show clisrv vqsrv omcimsg cfgstore snapshot events swimage reload rereg alarm mcast pm voip frames
+SRCS := main mibstore drv apply apply_qos apply_uni apply_bridge show clisrv vqsrv omcimsg extmsg cfgstore snapshot events swimage reload rereg alarm mcast pm voip frames
 OMCID := $(SRCS) io extvlan mcastvlan omci_mib omci_autonomous omci_defaults omci_drv omci_bdgconn
 HARNESS := fakeos stick state
 

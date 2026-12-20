@@ -454,7 +454,7 @@ int vq_poll(void)
 		if (rx_accept(vreq.p, vreq.len)) {
 			out_fmt("[mq] injected frame, %d bytes\n",
 				(long)vreq.len);
-			handle((int)nl_fd, nl_tid, vreq.p);
+			handle((int)nl_fd, nl_tid, rx_view(vreq.p));
 			out_flush();
 		} else {
 			/* Counted and logged by rx_accept(). */

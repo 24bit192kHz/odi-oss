@@ -341,6 +341,9 @@ int main(int argc, char **argv)
 		out("multicast: downstream tag stripped whatever the OLT sets (OMCI_CUSTOM_MCAST bit 1)\n");
 	cfg_load_pots_ports();
 	aut_rebuild();
+	if (omcc_ext_msg())
+		out_fmt("extended message set: accepted (OMCC_VER %d, device id 0x0b)\n",
+			(long)report.omccVer);
 	if (!veip_on)
 		out("VEIP: none (OMCI_VEIP=0), the ONU presents its PPTP Ethernet UNI only\n");
 	else
@@ -639,7 +642,8 @@ int main(int argc, char **argv)
 		    rx_accept(rxbuf + NLMSG_HDR + NL_FRAME_OFF,
 			      (uint32_t)plen - NL_FRAME_OFF)) {
 			n++;
-			handle((int)fd, tid, rxbuf + NLMSG_HDR + NL_FRAME_OFF);
+			handle((int)fd, tid,
+			       rx_view(rxbuf + NLMSG_HDR + NL_FRAME_OFF));
 		}
 		out_flush();
 	}

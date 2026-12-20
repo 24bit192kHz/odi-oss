@@ -597,22 +597,24 @@ void ev_config_write(uint8_t mt, uint16_t cls, uint16_t inst)
 }
 
 /* The MIB upload: its count, and the Next that answers its last entity. An
- * upload the OLT abandons half way has a begin and no end. */
+ * upload the OLT abandons half way has a begin and no end. `commands` is how
+ * many Nexts it takes: one per entity, fewer when extended answers pack them. */
 static struct {
 	int open;
-	uint16_t total;
+	uint16_t total, commands;
 	struct ev_time first;
 } upl;
 
-void ev_mib_upload(uint16_t total)
+void ev_mib_upload(uint16_t entities, uint16_t commands)
 {
 	struct evline e;
 
 	upl.open = 1;
-	upl.total = total;
+	upl.total = entities;
+	upl.commands = commands;
 	upl.first = ev_now();
 	ev_begin(&e, "mib_upload_begin");
-	ev_num(&e, "entities", total);
+	ev_num(&e, "entities", entities);
 	ev_emit(&e, EV_SEV_INFO);
 }
 
@@ -620,7 +622,7 @@ void ev_mib_upload_next(uint16_t seq)
 {
 	struct evline e;
 
-	if (!upl.open || (unsigned)seq + 1 != upl.total)
+	if (!upl.open || (unsigned)seq + 1 != upl.commands)
 		return;
 	upl.open = 0;
 	ev_begin(&e, "mib_upload_end");

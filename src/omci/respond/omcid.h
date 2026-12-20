@@ -304,6 +304,16 @@ unsigned tbl_rows(const struct mib_row *r, unsigned k);
  * index comes off the message struct's first halfword, which is the OMCC
  * instance, and this device has one. */
 #define GETNEXT_CHUNK  29                /* baseline: 32 - result - mask */
+/* Baseline Get response: three bytes of result and mask, then 25 of values,
+ * and the two attribute masks at 28-31 (G.988 11.2; zero unless result 9). */
+#define GET_VALUES_END 28u
+/* The attribute bytes an extended Get answer can carry: 1966 of contents,
+ * less result, mask and the two attribute masks (extmsg.c). */
+#define EXT_GET_VALUES_MAX (OMCI_EXT_CLEN_MAX - 7u)
+/* Extended: 1980 - header 10 - result 1 - mask 2 - trailer 4 (G.988 A.3;
+ * omci.go's MaxAttributeGetNextExtendedLength, 1980 - 13 - 4, rounds this
+ * down by one). */
+#define GETNEXT_CHUNK_EXT 1963
 #define GETNEXT_MAX    (MIB_TBL_NODES * MIB_TBL_ENTRY)
 
 struct getnext_ctx {
@@ -312,6 +322,7 @@ struct getnext_ctx {
 	uint16_t attr;                       /* 1-based, as the mask counts */
 	uint16_t len;
 	uint16_t chunks;
+	uint16_t chunk;                      /* bytes per Get-Next answer */
 	uint8_t  primed;
 	uint8_t  data[GETNEXT_MAX];
 };
@@ -582,10 +593,31 @@ extern long vfile;
 void vq_ensure(void);
 int vq_poll(void);
 extern uint8_t rxbuf[2048];
-extern uint8_t frame[OMCI_FRAME_LEN];
+/* The answer being composed. Baseline frames are the 48 bytes of omci.h; an
+ * extended one is up to 1980, and frame_len says which of that is live. */
+extern uint8_t frame[OMCI_EXT_FRAME_MAX];
+extern uint16_t frame_len;
 extern volatile int nl_fd;
 extern volatile uint32_t nl_tid;
 void handle(int fd, uint32_t tid, const uint8_t *f);
+/* extmsg.c: the extended message format, accepted while the OMCC version
+ * reported names it (omcc_ext_msg(), mibstore.c). rx_accept()
+ * normalizes an extended request into a baseline-shaped view (contents at
+ * +8), answers are composed in the format the request arrived in, and the
+ * Get-class and multi-entity answers have their own builders. */
+int omcc_ext_msg(void);
+void ext_forget(void);
+int ext_accept(const uint8_t *f, uint32_t len);
+const uint8_t *rx_view(const uint8_t *f);
+int req_is_ext(void);
+uint16_t req_contents(void);
+void send_get_resp(int fd, uint32_t tid, const uint8_t *req, uint8_t result,
+		   uint16_t mask, const uint8_t *vals, uint16_t vlen,
+		   uint16_t unsup, uint16_t failed);
+uint16_t ext_upload_count(void);
+int ext_upload_next(int fd, uint32_t tid, const uint8_t *f, uint16_t seq);
+uint16_t ext_alarms_count(uint16_t records);
+int ext_alarms_next(int fd, uint32_t tid, const uint8_t *f, uint16_t seq);
 /* OMCI frames handle() has taken, from the line or injected: the main loop
  * times the quiet second before its rebuilds on this, not on CLI traffic. */
 extern unsigned long omci_frames_handled;
@@ -625,7 +657,7 @@ void ev_rx_msg(uint8_t mt, uint16_t cls, uint16_t inst);
 #define MIBLOOP_WINDOW_S  600
 void ev_mib_reset_counts(unsigned long *olt, unsigned long *local,
 			 unsigned *recent, int *loop, unsigned long *loops);
-void ev_mib_upload(uint16_t total);
+void ev_mib_upload(uint16_t entities, uint16_t commands);
 void ev_mib_upload_next(uint16_t seq);
 void ev_config_write(uint8_t mt, uint16_t cls, uint16_t inst);
 void ev_olt_command(uint8_t mt, uint16_t cls, uint16_t inst, const char *result);

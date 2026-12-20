@@ -11,7 +11,10 @@ uint8_t rxbuf[2048];
 
 static uint8_t txbuf[2048];
 
-uint8_t frame[OMCI_FRAME_LEN];
+/* The answer being composed; frame_len says how much of it is live (48 for
+ * a baseline frame, 14 + contents for an extended one). */
+uint8_t frame[OMCI_EXT_FRAME_MAX];
+uint16_t frame_len;
 
 /* The netlink socket this process answers on, and the transaction id it
  * registered with. Set once, before the main loop.
@@ -28,7 +31,7 @@ volatile int nl_fd = -1;
 
 volatile uint32_t nl_tid;
 
-/* A retransmission cache for the messages that change the MIB.
+/* The retransmission cache for the messages that change the MIB.
  *
  * The OLT repeats a request, with the same transaction id, when it has not
  * seen the answer in time. Run again, a Set would count a second MIB data
@@ -38,15 +41,20 @@ volatile uint32_t nl_tid;
  * each for RETX_AGE_S seconds, which is longer than an OLT keeps retrying;
  * a MIB reset empties it, as the OLT restarts its transaction ids there.
  * Only an identical frame counts as a repeat: the same id carrying other
- * contents is a new request. */
+ * contents is a new request. A baseline request is compared over the 40
+ * bytes it has always been compared over; an extended one over its whole
+ * normalized contents, since two Sets can share the first 40 bytes and
+ * differ after them. */
 #define RETX_SLOTS 4
 #define RETX_AGE_S 10
 
 static struct {
 	uint8_t used;
 	long at;                       /* CLOCK_MONOTONIC seconds when answered */
-	uint8_t req[40];               /* the request, header and contents */
-	uint8_t rsp[OMCI_FRAME_LEN];
+	uint16_t req_len;              /* bytes of req a repeat must match */
+	uint16_t rsp_len;              /* bytes of rsp to replay */
+	uint8_t req[OMCI_EXT_FRAME_MAX]; /* the request, normalized */
+	uint8_t rsp[OMCI_EXT_FRAME_MAX];
 } retx[RETX_SLOTS];
 
 static unsigned retx_next;
@@ -75,18 +83,18 @@ static void emit_frame(int fd, uint32_t tid)
 {
 	uint16_t i;
 
-	frames_note(FRAME_TX, frame, OMCI_FRAME_LEN);
+	frames_note(FRAME_TX, frame, frame_len);
 	if (fd < 0) {
 		/* No line side -- an injected frame on a bench, or qemu. The
 		 * answer is the thing being tested, so print it rather than
 		 * writing it to a socket that does not exist. */
 		out("-> ");
-		for (i = 0; i < OMCI_FRAME_LEN; i++)
+		for (i = 0; i < frame_len; i++)
 			out_hex(frame[i], 2);
 		out_char('\n');
 		return;
 	}
-	nl_send_frame(fd, tid, txbuf, frame, OMCI_FRAME_LEN);
+	nl_send_frame(fd, tid, txbuf, frame, frame_len);
 }
 
 /* Answer a repeated request with the stored answer. Returns 1 when it did. */
@@ -101,23 +109,19 @@ static int retx_replay(int fd, uint32_t tid, const uint8_t *f)
 
 		if (!retx[i].used || t - retx[i].at > RETX_AGE_S)
 			continue;
-		for (j = 0; j < sizeof retx[i].req; j++)
+		for (j = 0; j < retx[i].req_len; j++)
 			if (retx[i].req[j] != f[j])
 				break;
-		if (j < sizeof retx[i].req)
+		if (j < retx[i].req_len)
 			continue;
-		for (j = 0; j < OMCI_FRAME_LEN; j++)
+		for (j = 0; j < retx[i].rsp_len; j++)
 			frame[j] = retx[i].rsp[j];
+		frame_len = retx[i].rsp_len;
 		emit_frame(fd, tid);
 		return 1;
 	}
 	return 0;
 }
-
-/* End of the attribute values in a Get response's contents: three bytes of
- * result and mask, then 25 of values (G.988, the Get response layout).
- * The two masks of result 9 follow at 28 and 30. */
-#define GET_VALUES_END 28u
 
 /* Whether an answer is a result code. The upload and alarm walks answer
  * with a count or a record instead, never a single byte, and their Next
@@ -132,16 +136,22 @@ static int answer_is_result(uint8_t mt, uint16_t clen)
 }
 
 /* Whether an answer is a Get whose result 9 says only that some attributes
- * did not fit. The failed mask of a Get names the attributes the 25 bytes of
- * values had no room for (handle(), "It does not fit"), and G.988 has the
- * OLT ask for those again on their own: an answer in two parts, not a
- * refusal. An attribute the class does not have is in the unsupported mask,
- * and that is still refused. */
+ * did not fit. The failed mask of a Get names the attributes the values had
+ * no room for (handle(), "It does not fit"), and G.988 has the OLT ask for
+ * those again on their own: an answer in two parts, not a refusal. An
+ * attribute the class does not have is in the unsupported mask, and that is
+ * still refused. The masks sit at different places in the two formats
+ * (omcimsg.c's Get builders): baseline contents have the values first and
+ * the masks at 28-31, an extended answer puts them right after the mask
+ * answered (extmsg.c, send_get_resp). */
 static int get_split_only(uint8_t mt, const uint8_t *c, uint16_t clen)
 {
-	return (mt == OMCI_MT_GET || mt == OMCI_MT_GET_CURRENT_DATA) &&
-	       c[0] == OMCI_ERR_ATTR_FAILED && clen >= GET_VALUES_END + 4 &&
-	       !nl_get16(c + GET_VALUES_END);
+	if (!(mt == OMCI_MT_GET || mt == OMCI_MT_GET_CURRENT_DATA) ||
+	    c[0] != OMCI_ERR_ATTR_FAILED)
+		return 0;
+	if (req_is_ext())
+		return clen >= 7 && !nl_get16(c + 3);
+	return clen >= GET_VALUES_END + 4 && !nl_get16(c + GET_VALUES_END);
 }
 
 /* The attributes a refusal names: for a Set the unsupported and the failed
@@ -152,18 +162,84 @@ static uint16_t rejected_attrs(uint8_t mt, const uint8_t *c, uint16_t clen)
 {
 	if (mt == OMCI_MT_SET && clen >= 5)
 		return (uint16_t)(nl_get16(c + 1) | nl_get16(c + 3));
-	if ((mt == OMCI_MT_GET || mt == OMCI_MT_GET_CURRENT_DATA) &&
-	    clen >= GET_VALUES_END + 4)
-		return nl_get16(c + GET_VALUES_END);
+	if (mt == OMCI_MT_GET || mt == OMCI_MT_GET_CURRENT_DATA) {
+		if (req_is_ext())
+			return clen >= 5 ? nl_get16(c + 3) : 0;
+		return clen >= GET_VALUES_END + 4 ? nl_get16(c + GET_VALUES_END)
+						  : 0;
+	}
 	if (mt == OMCI_MT_CREATE && clen >= 3)
 		return nl_get16(c + 1);
 	return 0;
+}
+
+static void build_base_frame(const uint8_t *req, const uint8_t *contents,
+			     uint16_t clen)
+{
+	uint16_t i;
+
+	for (i = 0; i < OMCI_FRAME_LEN; i++)
+		frame[i] = 0;
+	frame[0] = req[0];                       /* echo the transaction id */
+	frame[1] = req[1];
+	frame[2] = (uint8_t)(OMCI_MT(req[2]) | OMCI_AK);
+	frame[3] = OMCI_DEVICE_ID;
+	frame[4] = req[4];                       /* echo class and instance */
+	frame[5] = req[5];
+	frame[6] = req[6];
+	frame[7] = req[7];
+	for (i = 0; i < clen && 8 + i < 40; i++)
+		frame[8 + i] = contents[i];
+	nl_put32(frame + 40, OMCI_TRAILER);
+	nl_put32(frame + 44, omci_crc(frame, 44));
+	frame_len = OMCI_FRAME_LEN;
+}
+
+/* The least an extended answer holds. A handler that refuses gives the result
+ * code alone, which a baseline frame follows with zeros to its 32 bytes; an
+ * extended one ends where its length says, and a Get answer has its three
+ * masks, a Get next answer its one, whatever the result (omci-lib-go get.go,
+ * getcurrent.go and getnext.go take a shorter one for a truncated frame). */
+static uint16_t ext_contents_min(uint8_t mt)
+{
+	if (mt == OMCI_MT_GET || mt == OMCI_MT_GET_CURRENT_DATA)
+		return 7;
+	return mt == OMCI_MT_GET_NEXT ? 3 : 0;
+}
+
+/* The same contents as an extended frame: the two-byte length at 8-9, the
+ * contents at 10, the trailer where the length says (G.988 A.3; on G-PON
+ * the CRC-32, the same polynomial as the baseline trailer -- XG-PON puts a
+ * MIC there instead, which this line never sees). */
+static void build_ext_frame(const uint8_t *req, const uint8_t *contents,
+			    uint16_t clen)
+{
+	uint16_t i, least = ext_contents_min(OMCI_MT(req[2]));
+
+	if (clen > OMCI_EXT_CLEN_MAX)
+		clen = OMCI_EXT_CLEN_MAX;
+	frame[0] = req[0];
+	frame[1] = req[1];
+	frame[2] = (uint8_t)(OMCI_MT(req[2]) | OMCI_AK);
+	frame[3] = OMCI_DEVICE_ID_EXT;
+	frame[4] = req[4];
+	frame[5] = req[5];
+	frame[6] = req[6];
+	frame[7] = req[7];
+	for (i = 0; i < clen; i++)
+		frame[10 + i] = contents[i];
+	for (; clen < least; clen++)
+		frame[10 + clen] = 0;
+	nl_put16(frame + 8, clen);
+	nl_put32(frame + 10 + clen, omci_crc(frame, 10 + clen));
+	frame_len = (uint16_t)(14 + clen);
 }
 
 void send_resp(int fd, uint32_t tid, const uint8_t *req,
 	       const uint8_t *contents, uint16_t clen)
 {
 	uint16_t i;
+	uint16_t req_len;
 	uint8_t mt = (uint8_t)OMCI_MT(req[2]);
 
 	/* Counted here, where every answer passes, and only here: a
@@ -180,20 +256,15 @@ void send_resp(int fd, uint32_t tid, const uint8_t *req,
 		ev_rejected(nl_get16(req + 4), mt, contents[0],
 			    rejected_attrs(mt, contents, clen));
 
-	for (i = 0; i < OMCI_FRAME_LEN; i++)
-		frame[i] = 0;
-	frame[0] = req[0];                       /* echo the transaction id */
-	frame[1] = req[1];
-	frame[2] = (uint8_t)(OMCI_MT(req[2]) | OMCI_AK);
-	frame[3] = OMCI_DEVICE_ID;
-	frame[4] = req[4];                       /* echo class and instance */
-	frame[5] = req[5];
-	frame[6] = req[6];
-	frame[7] = req[7];
-	for (i = 0; i < clen && 8 + i < 40; i++)
-		frame[8 + i] = contents[i];
-	nl_put32(frame + 40, OMCI_TRAILER);
-	nl_put32(frame + 44, omci_crc(frame, 44));
+	if (req_is_ext()) {
+		build_ext_frame(req, contents, clen);
+		/* The whole normalized request, contents included: a repeat
+		 * is the same request, not the same first 40 bytes. */
+		req_len = (uint16_t)(8 + req_contents());
+	} else {
+		build_base_frame(req, contents, clen);
+		req_len = 40;            /* what the cache has always compared */
+	}
 	if (retx_kind(OMCI_MT(req[2]))) {
 		/* Kept before sending, so the stored answer is the one the
 		 * OLT was given. */
@@ -201,9 +272,11 @@ void send_resp(int fd, uint32_t tid, const uint8_t *req,
 
 		retx[s].used = 1;
 		retx[s].at = now_s();
-		for (i = 0; i < sizeof retx[s].req; i++)
+		retx[s].req_len = req_len;
+		retx[s].rsp_len = frame_len;
+		for (i = 0; i < req_len; i++)
 			retx[s].req[i] = req[i];
-		for (i = 0; i < OMCI_FRAME_LEN; i++)
+		for (i = 0; i < frame_len; i++)
 			retx[s].rsp[i] = frame[i];
 	}
 	emit_frame(fd, tid);
@@ -332,9 +405,15 @@ static void handle_test(int fd, uint32_t tid, const uint8_t *f, uint16_t cls,
 	frame[20] = 12; frame[21] = (uint8_t)(temp >> 8); frame[22] = (uint8_t)temp;
 	nl_put32(frame + 40, OMCI_TRAILER);
 	nl_put32(frame + 44, omci_crc(frame, 44));
-	frames_note(FRAME_TX, frame, OMCI_FRAME_LEN);
+	/* Baseline even for an extended Test: an autonomous message keeps the
+	 * format this daemon has always sent (extmsg.c, the file header).
+	 * G.988 defines an extended Test Result too; none has ever been
+	 * needed on this line, and the response above is in the request's
+	 * format. */
+	frame_len = OMCI_FRAME_LEN;
+	frames_note(FRAME_TX, frame, frame_len);
 	if (fd >= 0)
-		nl_send_frame(fd, tid, txbuf, frame, OMCI_FRAME_LEN);
+		nl_send_frame(fd, tid, txbuf, frame, frame_len);
 	out_fmt("-> test result: vcc %d mV, rx %d tx %d (0.002 dBuW), bias %d uA, temp %d/256 C\n",
 		(long)(volt / 10), (long)rxdb, (long)txdb, (long)(bias * 2), (long)temp);
 }
@@ -347,6 +426,15 @@ static void handle_upload_next(int fd, uint32_t tid, const uint8_t *f)
 	/* A Next with no upload before it reads the MIB as it is now. */
 	if (!upl_total)
 		mib_upload_build();
+	if (req_is_ext()) {
+		/* As many entities as fit in one answer (extmsg.c). */
+		if (ext_upload_next(fd, tid, f, seq) == 0)
+			return;
+		body[0] = OMCI_ERR_BAD_PARAM;
+		send_resp(fd, tid, f, body, 1);
+		out_fmt("-> sequence %d is past the end\n", (long)seq);
+		return;
+	}
 	if (mib_upload_record(seq, body, &len) != 0) {
 		body[0] = OMCI_ERR_BAD_PARAM;
 		send_resp(fd, tid, f, body, 1);
@@ -378,25 +466,30 @@ uint16_t alarm_snapshot;
  * Only one attribute is answered, and the mask says which: the vendor stops
  * looking at the mask the moment it finds a big attribute, and mixing four
  * bytes of length in among inline attribute values would leave the OLT parsing
- * everything after it at the wrong offset. */
+ * everything after it at the wrong offset.
+ *
+ * Extended requests keep this exchange: G.988 keeps Get Next for a table
+ * that does not fit one answer, omci-lib-go has a maximum payload for the
+ * extended Get Next too (omci.go, MaxAttributeGetNextExtendedLength), and
+ * this is the shape the OLT has always been walked through. What changes is
+ * the chunk: 1963 bytes instead of 29. */
 static void handle_get_big(int fd, uint32_t tid, const uint8_t *f,
 			   const struct omci_class *c, uint16_t inst,
 			   unsigned k)
 {
-	uint8_t body[32];
+	uint8_t len[4];
 
+	getnext.chunk = req_is_ext() ? GETNEXT_CHUNK_EXT : GETNEXT_CHUNK;
 	getnext.len = tbl_serialise(c, inst, k, getnext.data, GETNEXT_MAX);
 	getnext.classId = c->classId;
 	getnext.inst = inst;
 	getnext.attr = (uint16_t)k;
-	getnext.chunks = (uint16_t)((getnext.len + GETNEXT_CHUNK - 1)
-				    / GETNEXT_CHUNK);
+	getnext.chunks = (uint16_t)((getnext.len + getnext.chunk - 1)
+				    / getnext.chunk);
 	getnext.primed = 1;
 
-	body[0] = OMCI_OK;
-	nl_put16(body + 1, (uint16_t)(1u << (16 - k)));
-	nl_put32(body + 3, getnext.len);
-	send_resp(fd, tid, f, body, 7);
+	nl_put32(len, getnext.len);
+	send_get_resp(fd, tid, f, OMCI_OK, (uint16_t)(1u << (16 - k)), len, 4, 0, 0);
 	out_fmt("-> table get, attribute %d, %d bytes in %d chunks\n",
 		(long)k, (long)getnext.len, (long)getnext.chunks);
 }
@@ -412,7 +505,7 @@ static void handle_get_next(int fd, uint32_t tid, const uint8_t *f,
 			    const struct omci_class *c, uint16_t cls,
 			    uint16_t inst)
 {
-	uint8_t body[32];
+	static uint8_t body[OMCI_EXT_CLEN_MAX + 3];
 	uint16_t mask = nl_get16(f + 8);
 	uint16_t seq = nl_get16(f + 10);
 	uint16_t k = 0, off, n;
@@ -438,11 +531,11 @@ static void handle_get_next(int fd, uint32_t tid, const uint8_t *f,
 			(long)seq, (long)getnext.chunks);
 		return;
 	}
-	off = (uint16_t)(seq * GETNEXT_CHUNK);
+	off = (uint16_t)(seq * getnext.chunk);
 	/* The last chunk is the remainder, not a padded full one: the vendor
 	 * computes len - 29*seq only on the final sequence number. */
 	n = (uint16_t)(seq + 1 == getnext.chunks ? getnext.len - off
-						 : GETNEXT_CHUNK);
+						 : getnext.chunk);
 	body[0] = OMCI_OK;
 	nl_put16(body + 1, mask);
 	for (uint16_t i = 0; i < n; i++)
@@ -457,23 +550,34 @@ unsigned long omci_frames_handled;
 /* Frames dropped before handle(), per reason (RX_REJ_*). */
 unsigned long omci_rx_reject[RX_REJ_N];
 
-/* What omcid relies on in a received baseline frame, checked before handle()
- * reads or changes anything, for a frame off the line and an injected one
- * alike. The MAC may already have dropped a frame with a bad CRC; this does
- * not rely on it. A frame that fails is dropped with no answer, counted per
- * reason and logged (ev_rx_reject()), so the OLT retransmits or falls back
- * as it does for any lost frame.
+/* What omcid relies on in a received frame, checked before handle() reads or
+ * changes anything, for a frame off the line and an injected one alike. The
+ * MAC may already have dropped a frame with a bad CRC; this does not rely on
+ * it. A frame that fails is dropped with no answer, counted per reason and
+ * logged (ev_rx_reject()), so the OLT retransmits or falls back as it does
+ * for any lost frame.
  *
  * len is the number of bytes delivered. Dropped, in this order:
- *   length   fewer than the 48 bytes of a baseline frame;
- *   devid    byte 3 is not 0x0a. The extended format (0x0b) is not
- *            implemented here: dropping it, rather than reading it as a
- *            baseline frame, is what lets the OLT fall back to baseline;
- *   crc      the CRC-32 in bytes 44-47 does not match bytes 0-43.
+ *   length   fewer than the 48 bytes of a baseline frame -- or, for device
+ *            identifier 0x0b while the OMCC version reported offers the
+ *            extended set (omcc_ext_msg()), an extended frame shorter than
+ *            its declared contents (or a length field past 1966);
+ *   devid    byte 3 is neither 0x0a nor, under such a version, 0x0b. Under
+ *            a baseline-only version 0x0b is dropped here: the frame is not
+ *            read as a baseline one, which is what lets the OLT fall back;
+ *   crc      the CRC-32 does not match: bytes 44-47 over 0..43 for a
+ *            baseline frame, the four bytes after the declared contents
+ *            over the header and contents for an extended one.
  * Not dropped: bytes 40-43 other than 00 00 00 28, which is what our OLT
  * sends. They are inside the CRC, so with a valid CRC the OLT sent them on
  * purpose; the frame is answered and only counted and logged (action=accepted),
- * so an OLT that fills those fields differently is not silenced. */
+ * so an OLT that fills those fields differently is not silenced. Nor are
+ * bytes a received frame carries past its declared length: a capture of
+ * this line shows a 48-byte frame delivered as 52 bytes, and the extended
+ * trailer sits where the header says, not where the buffer ends.
+ *
+ * An accepted extended frame is normalized for handle() by ext_accept()
+ * (extmsg.c); rx_view() hands the view out. */
 int rx_accept(const uint8_t *f, uint32_t len)
 {
 	int why = -1;
@@ -481,14 +585,22 @@ int rx_accept(const uint8_t *f, uint32_t len)
 	/* Kept as it came, refused or not: a frame the OLT sent that omcid
 	 * drops is as much a part of the exchange. */
 	frames_note(FRAME_RX, f, len);
-	if (len < OMCI_FRAME_LEN)
+	ext_forget();
+	if (len > 3 && f[3] == OMCI_DEVICE_ID_EXT && omcc_ext_msg()) {
+		/* The extended message set (G.988 A.3), only under an OMCC
+		 * version that offers it; any other keeps the drop below. */
+		why = ext_accept(f, len);
+		if (why < 0)
+			return 1;
+	} else if (len < OMCI_FRAME_LEN) {
 		why = RX_REJ_LENGTH;
-	else if (f[3] != OMCI_DEVICE_ID)
+	} else if (f[3] != OMCI_DEVICE_ID) {
 		why = RX_REJ_DEVID;
-	else if (nl_get32(f + 44) != omci_crc(f, 44))
+	} else if (nl_get32(f + 44) != omci_crc(f, 44)) {
 		why = RX_REJ_CRC;
-	else if (nl_get32(f + 40) != OMCI_TRAILER)
+	} else if (nl_get32(f + 40) != OMCI_TRAILER) {
 		why = RX_REJ_TRAILER;
+	}
 	if (why < 0)
 		return 1;
 	omci_rx_reject[why]++;
@@ -646,7 +758,7 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 	omci_frames_handled++;
 	if (mt == OMCI_MT_MIB_UPLOAD_NEXT)
 		ev_mib_upload_next(nl_get16(f + 8));
-	if (mt == OMCI_MT_MIB_UPLOAD_NEXT && nl_get16(f + 8) > 2 &&
+	if (mt == OMCI_MT_MIB_UPLOAD_NEXT && !req_is_ext() && nl_get16(f + 8) > 2 &&
 	    (unsigned)nl_get16(f + 8) + 1 < upl_total) {
 		handle_upload_next(fd, tid, f);   /* ~400 of these; do not log */
 		return;
@@ -656,7 +768,7 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		sw_handle(fd, tid, f, c);
 		return;
 	}
-	out_fmt("<- %-16s tci %-5d class %-5d %-22s inst %d\n",
+		out_fmt("<- %-16s tci %-5d class %-5d %-22s inst %d%s\n",
 		mt == OMCI_MT_GET ? "get" :
 		mt == OMCI_MT_MIB_RESET ? "mib-reset" :
 		mt == OMCI_MT_MIB_UPLOAD ? "mib-upload" :
@@ -675,7 +787,8 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		mt == OMCI_MT_COMMIT_SW ? "commit-image" :
 		mt == OMCI_MT_REBOOT ? "reboot" :
 		mt == OMCI_MT_TEST ? "test" : "?",
-		(long)nl_get16(f), (long)cls, c ? c->name : "(unknown)", (long)inst);
+		(long)nl_get16(f), (long)cls, c ? c->name : "(unknown)", (long)inst,
+		req_is_ext() ? " [ext]" : "");
 	/* Anything unnamed is what phase 4 has to learn, so show the type and
 	 * enough of the contents to recognise it -- except where the contents
 	 * are the line's own secrets. The tail of this OLT's provisioning sets
@@ -748,7 +861,7 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		/* The table the Next commands read, and the sequence number
 		 * it reset, are kept for a respawn in the middle of them. */
 		snapshot_save();
-		nl_put16(body, n);
+		nl_put16(body, req_is_ext() ? ext_alarms_count(n) : n);
 		send_resp(fd, tid, f, body, 2);
 		out_fmt("-> %d entities with alarms\n", (long)n);
 		return;
@@ -757,10 +870,14 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		/* Class id, instance id and the 28-byte alarm bitmap -- the
 		 * whole 32-byte contents field (0x412c58). Past the end of the
 		 * snapshot the stock answer is a failure result, not a
-		 * zero-filled record. */
+		 * zero-filled record. Extended answers pack several records
+		 * (extmsg.c): 32 bytes each, as many as fit. */
 		uint16_t seq = nl_get16(f + 8);
 
-		if (alarm_get_next(seq, body) == 0) {
+		if (req_is_ext()) {
+			if (ext_alarms_next(fd, tid, f, seq) == 0)
+				return;
+		} else if (alarm_get_next(seq, body) == 0) {
 			send_resp(fd, tid, f, body, 32);
 			out_fmt("-> get-all-alarms-next %d: class %d inst %04x\n",
 				(long)seq, (long)nl_get16(body), (long)nl_get16(body + 2));
@@ -790,13 +907,17 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		 * hardware it has. Reporting zero left the OLT with nothing to
 		 * work with, and it simply started the cycle again. */
 		unsigned total = mib_upload_build();
+		uint16_t cmds = req_is_ext() ? ext_upload_count() : (uint16_t)total;
 
-		nl_put16(body, (uint16_t)total);
+		nl_put16(body, cmds);
 		send_resp(fd, tid, f, body, 2);
-		ev_mib_upload((uint16_t)total);
-		out_fmt("-> %d upload records (%d autonomous, %d held, %d fixed)\n",
+		ev_mib_upload((uint16_t)total, cmds);
+		out_fmt("-> %d upload records (%d autonomous, %d held, %d fixed)",
 			(long)total, (long)aut_count,
 			(long)mib_count(), (long)fixed_me_upload(-1, 0, 0));
+		if (req_is_ext())
+			out_fmt(" in %d answers", (long)cmds);
+		out_char('\n');
 		return;
 	}
 	if (mt == OMCI_MT_MIB_UPLOAD_NEXT) {
@@ -813,27 +934,29 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 	 * per entity, so both answer from it. An OLT that polls with it got
 	 * "not supported" once a minute (a reporter's bundle, 2026-10). */
 	if ((mt == OMCI_MT_GET || mt == OMCI_MT_GET_CURRENT_DATA) && c) {
+		static uint8_t vals[OMCI_EXT_CLEN_MAX];
 		uint16_t mask = nl_get16(f + 8);
 		uint16_t got = 0, unsup = 0, failed = 0;
-		uint16_t n = 0, vlen;
+		uint16_t n = 0;
+		uint16_t cap = req_is_ext() ? EXT_GET_VALUES_MAX : 25;
 
 		/* A big attribute takes the whole message: the vendor breaks
 		 * out of the mask walk at the first one it finds and hands the
 		 * message to the Get-Next state machine. Doing this before the
 		 * inline loop, not inside it, is what keeps the answer's shape
-		 * single-valued. */
+		 * single-valued. Extended requests walk the same way, with
+		 * 1963-byte chunks (handle_get_big). */
 		for (unsigned k = 1; k <= 16; k++)
 			if ((mask & (1u << (16 - k))) && attr_is_big(c, k)) {
 				handle_get_big(fd, tid, f, c, inst, k);
 				return;
 			}
 
-		/* G.988 lays a Get response out as the result, the mask
-		 * answered, 25 bytes of attribute values (contents 3 to 27),
-		 * then the optional-attribute mask (28-29) and the attribute
-		 * execution mask (30-31), which only result 9 uses. Values stop
-		 * at byte 27, so they never run into the two masks. */
-		n = 3;
+		/* The values go into the answer in mask order. Baseline: 25
+		 * bytes of them (G.988, contents 3 to 27) and the two masks of
+		 * result 9 at 28-31; extended: up to 1959 and no split, the
+		 * whole mask answered in one message unless the values pass
+		 * the frame. */
 		/* A PM entity answers its completed interval to a Get and the
 		 * one in progress to Get current data (pm.c). */
 		pm_view(mt == OMCI_MT_GET_CURRENT_DATA);
@@ -848,14 +971,14 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 				unsup |= bit;   /* past nattr, or unsized */
 				continue;
 			}
-			if (failed || n + w > GET_VALUES_END) {
+			if (failed || n + w > cap) {
 				/* It does not fit; nor does anything after
 				 * it, so the values stay in mask order and the
 				 * OLT asks for these again on their own. */
 				failed |= bit;
 				continue;
 			}
-			attr_value(c, inst, k, body + n);
+			attr_value(c, inst, k, vals + n);
 			got |= bit;
 			n = (uint16_t)(n + w);
 		}
@@ -867,25 +990,15 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		 * wrong offset. handle_upload_next builds its mask the same
 		 * way. Anything left out is result 9, attribute(s) failed or
 		 * unknown, with the two masks saying which and why. */
-		nl_put16(body + 1, got);
-		vlen = (uint16_t)(n - 3);
-		if (unsup || failed) {
-			body[0] = OMCI_ERR_ATTR_FAILED;
-			for (unsigned b = n; b < GET_VALUES_END; b++)
-				body[b] = 0;
-			nl_put16(body + GET_VALUES_END, unsup);
-			nl_put16(body + GET_VALUES_END + 2, failed);
-			n = GET_VALUES_END + 4;
-		} else {
-			body[0] = OMCI_OK;
-		}
-		send_resp(fd, tid, f, body, n);
-		if (body[0] == OMCI_OK)
+		send_get_resp(fd, tid, f, (unsup || failed) ?
+			      OMCI_ERR_ATTR_FAILED : OMCI_OK,
+			      got, vals, n, unsup, failed);
+		if (!unsup && !failed)
 			out_fmt("-> ok, mask %04x", (long)mask);
 		else
 			out_fmt("-> attribute failed, mask %04x (answered %04x, unsupported %04x, failed %04x)",
 				(long)mask, (long)got, (long)unsup, (long)failed);
-		out_fmt(", %d bytes\n", (long)vlen);
+		out_fmt(", %d bytes\n", (long)n);
 		return;
 	}
 	/* A class OMCI_FIXED_ME names, when omcid has no model of its own for
@@ -897,7 +1010,9 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		 * in mask order, under the mask actually answered, as for a
 		 * modelled entity above. Another instance of the class does
 		 * not exist. */
-		uint16_t mask = nl_get16(f + 8), got = 0, failed = 0, n = 3, vlen;
+		static uint8_t vals[OMCI_EXT_CLEN_MAX];
+		uint16_t mask = nl_get16(f + 8), got = 0, failed = 0, n = 0;
+		uint16_t cap = req_is_ext() ? EXT_GET_VALUES_MAX : GET_VALUES_END - 3;
 
 		if (!fixed_me_has_inst(cls, inst)) {
 			body[0] = OMCI_ERR_UNKNOWN_INST;
@@ -905,7 +1020,6 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 			out("-> unknown instance (OMCI_FIXED_ME)\n");
 			return;
 		}
-		body[0] = OMCI_OK;
 		for (unsigned k = 1; k <= 16; k++) {
 			const struct fixed_me *x;
 
@@ -914,7 +1028,7 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 			x = fixed_me_attr(cls, inst, k);
 			if (!x)
 				continue;
-			if (failed || n + x->len > GET_VALUES_END) {
+			if (failed || n + x->len > cap) {
 				/* It does not fit, nor does anything after it,
 				 * as for a modelled entity: result 9 with the
 				 * failed mask, and the OLT asks again. */
@@ -922,26 +1036,17 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 				continue;
 			}
 			for (int i = 0; i < x->len; i++)
-				body[n + i] = x->data[i];
+				vals[n + i] = x->data[i];
 			got |= (uint16_t)(1u << (16 - k));
 			n = (uint16_t)(n + x->len);
 		}
-		nl_put16(body + 1, got);
-		vlen = (uint16_t)(n - 3);
-		if (failed) {
-			body[0] = OMCI_ERR_ATTR_FAILED;
-			for (unsigned b = n; b < GET_VALUES_END; b++)
-				body[b] = 0;
-			nl_put16(body + GET_VALUES_END, 0);
-			nl_put16(body + GET_VALUES_END + 2, failed);
-			n = GET_VALUES_END + 4;
-		}
-		send_resp(fd, tid, f, body, n);
+		send_get_resp(fd, tid, f, failed ? OMCI_ERR_ATTR_FAILED : OMCI_OK,
+			      got, vals, n, 0, failed);
 		out_fmt(failed ? "-> attribute failed, mask %04x" : "-> ok, mask %04x",
 			(long)mask);
 		if (got != mask)
 			out_fmt(" (answered %04x)", (long)got);
-		out_fmt(", %d bytes (OMCI_FIXED_ME)\n", (long)vlen);
+		out_fmt(", %d bytes (OMCI_FIXED_ME)\n", (long)n);
 		return;
 	}
 	if ((mt == OMCI_MT_GET || mt == OMCI_MT_GET_CURRENT_DATA) && !c) {
@@ -950,11 +1055,8 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		if (fx) {
 			uint16_t mask = nl_get16(f + 8);
 
-			body[0] = OMCI_OK;
-			nl_put16(body + 1, mask);
-			for (int i = 0; i < fx->len; i++)
-				body[3 + i] = fx->data[i];
-			send_resp(fd, tid, f, body, (uint16_t)(3 + fx->len));
+			send_get_resp(fd, tid, f, OMCI_OK, mask, fx->data,
+				      (uint16_t)fx->len, 0, 0);
 			out_fmt("-> ok, mask %04x, %d bytes (OMCI_FIXED_ME)\n",
 				(long)mask, (long)fx->len);
 			return;
@@ -1025,7 +1127,8 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		 * (mcast.c says which are judged). A Create response has no
 		 * result 9: G.988 uses the mask only with result 3. */
 		if (c && cls == 309) {
-			uint16_t bad = mcast_value_reject(c, create_mask(c), f + 8, 32);
+			uint16_t bad = mcast_value_reject(c, create_mask(c), f + 8,
+							  req_contents());
 
 			if (bad) {
 				body[0] = OMCI_ERR_BAD_PARAM;
@@ -1049,7 +1152,7 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		 * order shifts everything after it: the port id came out as
 		 * 4095 before this. */
 		mask = create_mask(c);
-		lost = mib_write(r, c, mask, 0, f + 8, 32);
+		lost = mib_write(r, c, mask, 0, f + 8, req_contents());
 		/* An attribute the store had no room for (the wide-row or the
 		 * table pool full) is left out and the entity is created all
 		 * the same, as a Set stores the attributes that fit, so the
@@ -1083,9 +1186,13 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 			mbcd_add(inst);
 		/* Saved before the answer: once the OLT is told the entity
 		 * exists, a respawn must find it. Saved again after the apply,
-		 * which may add what it programmed. */
+		 * which may add what it programmed. The execution mask is part
+		 * of a baseline Create response and is not part of an extended
+		 * one (G.988 A.3; omci-lib-go create.go writes it only for
+		 * result 3, and the parameter-error answer above sends it in
+		 * both formats). */
 		snapshot_save();
-		send_resp(fd, tid, f, body, 3);
+		send_resp(fd, tid, f, body, req_is_ext() ? 1 : 3);
 		ev_config_write(mt, cls, inst);
 		apply_entity(c, inst, r, mask, 1);
 		snapshot_save();
@@ -1103,17 +1210,27 @@ void handle(int fd, uint32_t tid, const uint8_t *f)
 		int done;
 
 		/* The same for a Set of a multicast profile: the attribute with
-		 * the undefined value is refused, the others go through. */
-		if (r && cls == 309)
-			failed |= mcast_value_reject(c, mask, f + 10, 30);
+		 * the undefined value is refused, the others go through. The
+		 * values start after the two-byte mask, and an extended Set may
+		 * carry more of them than a baseline one (G.988 A.3). */
+		{
+			uint16_t avail = req_contents();
 
-		if (!c && fake_unknown(fd, tid, f, mt))
-			return;
-		/* The attributes the OLT may not write (read-only, or settable
-		 * only at Create) are skipped, not stored, and named in the
-		 * answer; the rest of the Set goes through. */
-		if (r)
-			lost = mib_write(r, c, mask, failed, f + 10, 30);
+			avail = avail > 2 ? (uint16_t)(avail - 2) : 0;
+			if (r && cls == 309)
+				failed |= mcast_value_reject(c, mask, f + 10,
+							     avail);
+
+			if (!c && fake_unknown(fd, tid, f, mt))
+				return;
+			/* The attributes the OLT may not write (read-only, or
+			 * settable only at Create) are skipped, not stored, and
+			 * named in the answer; the rest of the Set goes
+			 * through. */
+			if (r)
+				lost = mib_write(r, c, mask, failed, f + 10,
+						 avail);
+		}
 		/* An attribute the store had no room for failed as well: the
 		 * OLT is told (result 9, the attribute in the failed mask)
 		 * instead of being answered success for a value that is not

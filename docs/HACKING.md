@@ -558,7 +558,7 @@ In order:
 | `make test-host` | about 140 host tests: driver logic, the on-device scripts, the replay tables and their generators | cc, bash, Python 3 |
 | `make fuzz-omci` | omcid, built for the host with ASan and UBSan, under libFuzzer for `FUZZ_SECONDS` (60) a target: nothing an OLT, a config store or a CLI client can send breaks it within that time. Not part of `make test`; its replay of the saved inputs is part of `make test-host` | clang with its libFuzzer runtime |
 | `make test-diag` | diag's parser and conversions natively, then under qemu: the conversion vectors, the L2 listing golden, **the exporter contract** | Docker |
-| `make test-omci` | builds `src/`, runs `omcid` under qemu-user (over 1,000 checks in 20 suites, `OMCI_SUITES` in the Makefile), the suites side by side | Docker |
+| `make test-omci` | builds `src/`, runs `omcid` under qemu-user (over 1,000 checks in 21 suites, `OMCI_SUITES` in the Makefile), the suites side by side | Docker |
 | `make test-qemu` | boots the real rootfs (busybox, inittab, services, dropbear, confd, metricsd) full-system under `qemu-system-mips -M malta`; checks ssh/web UI/exporter and the resilience scenarios (see below) | Docker, `qemu-system-mips`, `busybox`/`packages`/`src`/`releases` already built |
 | `make test-rcs` | the rcS action trace (what rcS executes and writes under `/proc`, for four flag sets) against its goldens; not part of `make test` | Docker with ptrace, `out/busybox` |
 | `make test` | `lint`, `test-host`, `test-diag`, `test-omci-respond`, `test-igmp`, `test-omci` (not `test-qemu`, which needs a built rootfs), run side by side: about a minute on a native x86_64 host | |
