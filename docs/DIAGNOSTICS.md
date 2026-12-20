@@ -59,7 +59,8 @@ By default (the web UI always does this):
   dropbear keys or `/etc/passwd`.
 - **The serial number, the MACs, the LOID, the module serial and phone
   numbers** are replaced by `MASKED-` and their last four characters. The
-  last four still tell two sticks apart.
+  last four still tell two sticks apart. In `module/a0.txt` the module serial
+  is blanked (`XX`) instead.
 - **The OMCI frame capture** (`pon/omci.pcap`) is left out if a secret or an
   identity value shows in it.
 - **The PLOAM bodies** that carry a password, a key or the serial number are
@@ -74,8 +75,8 @@ and the OMCI capture are left out, and `MANIFEST.txt` and `README.md` say so.
 text in the logs and in the settings, including values you typed yourself.
 **Look the bundle over before you post it in a public issue.**
 
-`diag-bundle.sh --full` keeps the serial number, the MACs and the LOID. It is
-only for sending the bundle privately. Passwords are still removed. The web
+`diag-bundle.sh --full` keeps the serial number, the MACs, the LOID and the
+module serial. It is only for sending the bundle privately. Passwords are still removed. The web
 UI never uses `--full`.
 
 ## Reading it yourself
